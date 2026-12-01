@@ -151,6 +151,7 @@ def road_masks(surfaces, grid):
     white_any = np.zeros(grid.h * grid.w, bool)
     white_any[cells[surfaces.kind[sel] == Surfaces.WHITE]] = True
     masks['white_any'] = white_any.reshape(grid.h, grid.w)
+    masks['ground'] = ground
     return masks
 
 
@@ -297,7 +298,7 @@ def smooth_loop(values, passes, weight=0.5):
     return out
 
 
-def find_loop(surfaces, min_width=7.0, debug=None, verbose=False, materials=None):
+def find_loop(surfaces, min_width=7.0, debug=None, verbose=False, materials=None, exclude=()):
     low, high = surfaces.region()
     grid = Grid(low, high, RES)
     masks = road_masks(surfaces, grid)
@@ -311,6 +312,13 @@ def find_loop(surfaces, min_width=7.0, debug=None, verbose=False, materials=None
         road, chosen_materials = race_surface(masks, surfaces, verbose)
     if verbose:
         print('  aspal:', [names[k] for k in chosen_materials])
+    # Area beraspal yang bukan lintasan balap (pit lane, chicane lama yang ditutup).
+    if exclude:
+        blocked = np.zeros(road.shape, np.uint8)
+        for polygon in exclude:
+            pts = np.array([[(x - grid.x0) / RES, (z - grid.z0) / RES] for x, z in polygon], np.int32)
+            cv2.fillPoly(blocked, [pts], 1)
+        road &= blocked == 0
     road = ndimage.binary_closing(road, structure=np.ones((3, 3)), iterations=3)
     # pertahankan hanya bagian besar
     labels, n = ndimage.label(road, structure=np.ones((3, 3)))
@@ -661,8 +669,8 @@ def wall_distances(track, xz, centre_height, normal, reach=30.0):
     ok = np.isfinite(dist)
     points, index, lo_y, hi_y = points[ok], index[ok], lo_y[ok], hi_y[ok]
     road_y = centre_height[index]
-    # penghalang menyentuh rentang tinggi bodi mobil
-    blocking = (lo_y < road_y + 0.9) & (hi_y > road_y + 0.35)
+    # penghalang menyentuh rentang tinggi bodi mobil; undakan kerb/tepi aspal (< 0,6 m) bukan dinding
+    blocking = (lo_y < road_y + 0.9) & (hi_y > road_y + 0.6)
     points, index = points[blocking], index[blocking]
     offset = points[:, [0, 2]] - xz[index]
     lateral = (offset * normal[index]).sum(1)
@@ -674,3 +682,274 @@ def wall_distances(track, xz, centre_height, normal, reach=30.0):
     left = ndimage.minimum_filter1d(left, 3, mode='wrap')
     right = ndimage.minimum_filter1d(right, 3, mode='wrap')
     return left, right
+
+
+def track_bands(xz, grid, top, track_materials, kinds, colours, reach=20.0, step=0.5, max_gap=1.5, min_width=6.0, allowed=None,
+                obstacles=None, white_break=True):
+    """Pita aspal lintasan melintang tiap titik: (awal, akhir) offset relatif garis, atau NaN.
+
+    Sel lintasan = permukaan teratas dari material aspal lintasan (dan cat di atasnya).
+    Garis putih tepi, kerb, cat hijau, kerikil, rumput, dan aspal runoff lain memutus pita (kerb selalu di tepi
+    lintasan; runoff di baliknya bisa memakai aspal yang sama). Celah kecil (bekas ban,
+    tambalan) sampai max_gap meter tetap dianggap bagian pita. Pita dipilih berkesinambungan
+    dari titik ke titik agar tidak melompat ke runoff di sebelahnya."""
+    n = len(xz)
+    tangent = np.roll(xz, -2, 0) - np.roll(xz, 2, 0)
+    tangent /= np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-9)
+    normal = np.column_stack([-tangent[:, 1], tangent[:, 0]])
+    offsets = np.arange(-reach, reach + 1e-6, step)
+    track_set = set(int(k) for k in track_materials)
+    is_track = np.zeros(len(kinds) + 1, bool)
+    is_break = np.zeros(len(kinds) + 1, bool)
+    for k in range(len(kinds) - 1):
+        if k in track_set:
+            is_track[k] = True
+        rgb = colours.get(k, (np.zeros(3), 1))[0]
+        # garis putih tepi dan kerb = batas lintasan; cat hijau = runoff
+        edge_kinds = (Surfaces.KERB, Surfaces.WHITE) if white_break else (Surfaces.KERB,)
+        if kinds[k] in edge_kinds or (rgb[1] > rgb[0] + 0.15 and rgb[1] > rgb[2]):
+            is_break[k] = True
+    probe = xz[:, None, :] + normal[:, None, :] * offsets[None, :, None]
+    i, j, ok = grid.cell(probe[..., 0], probe[..., 1])
+    material = np.full(probe.shape[:2], -1, np.int64)
+    material[ok] = top[j[ok], i[ok]]
+    track = is_track[material]
+    hard = is_break[material]
+    if obstacles is not None:
+        # tembok/tembok pit/pembatas memutus pita (pit lane di baliknya bukan lintasan)
+        wall = np.zeros(probe.shape[:2], bool)
+        wall[ok] = obstacles[j[ok], i[ok]]
+        track &= ~wall
+        hard |= wall
+    if allowed is not None:
+        # area yang dikecualikan (pit lane, chicane lama) bukan lintasan
+        inside = np.zeros(probe.shape[:2], bool)
+        inside[ok] = allowed[j[ok], i[ok]]
+        track &= inside
+        hard |= ok & ~inside
+    gap_cells = int(round(max_gap / step))
+    rows = []
+    for row in range(n):
+        runs, current, gap = [], None, 0
+        for c in range(len(offsets)):
+            if track[row, c]:
+                if current is None:
+                    current = [c, c]
+                current[1] = c
+                gap = 0
+            elif current is not None:
+                gap += 1
+                if hard[row, c] or gap > gap_cells:
+                    runs.append(current)
+                    current, gap = None, 0
+        if current is not None:
+            runs.append(current)
+        bands = []
+        for a_, b_ in runs:
+            lo, hi = offsets[a_] - step / 2, offsets[b_] + step / 2
+            if hi - lo >= min_width:
+                bands.append((lo, hi))
+        rows.append(bands)
+    start = np.full(n, np.nan)
+    end = np.full(n, np.nan)
+    # Mulai dari titik dengan pita yang jelas memuat garis, lalu ikuti berkesinambungan (2 putaran).
+    # mulai dari tengah putaran (jauh dari pit/garis start), lalu ikuti berkesinambungan
+    first = next((r % n for r in range(n // 2, n // 2 + n) if any(lo <= 0 <= hi for lo, hi in rows[r % n])), 0)
+    previous = 0.0
+    for step_ in range(2 * n):
+        row = (first + step_) % n
+        if not rows[row]:
+            continue
+        lo, hi = min(rows[row], key=lambda band: abs((band[0] + band[1]) / 2 - previous) + 0.15 * abs((band[0] + band[1]) / 2))
+        centre = (lo + hi) / 2
+        if abs(centre - previous) > 5 and step_ > 0:
+            continue  # lompatan besar: kemungkinan runoff, abaikan titik ini
+        start[row], end[row] = lo, hi
+        previous = centre
+    return start, end, normal
+
+
+def centre_on_bands(xz, grid, top, track_materials, kinds, colours, passes=2, allowed=None, obstacles=None, white_break=True):
+    """Geser garis ke tengah pita aspal lintasan (bukan runoff)."""
+    from scipy import ndimage as nd
+    for _ in range(passes):
+        start, end, normal = track_bands(xz, grid, top, track_materials, kinds, colours, allowed=allowed,
+                                         obstacles=obstacles, white_break=white_break)
+        shift = (start + end) / 2
+        valid = np.isfinite(shift)
+        shift = np.where(valid, np.clip(shift, -9, 9), 0.0)
+        weight = nd.gaussian_filter1d(valid.astype(float), 3, mode='wrap')
+        shift = nd.gaussian_filter1d(shift, 3, mode='wrap') / np.maximum(weight, 1e-3)
+        shift[weight < 0.2] = 0
+        xz = xz + normal * shift[:, None]
+    return xz
+
+
+def trace_route(surfaces, waypoints, materials, exclude=(), gap_cost=25.0, debug=None):
+    """Garis balap tertutup lewat waypoint berurutan, dicari HANYA di atas aspal lintasan.
+
+    materials: nama material aspal lintasan. Kerb/garis putih yang menempel ikut boleh dilewati.
+    Sel di luar aspal (celah kecil antar material, garis start) boleh dilewati dengan biaya tinggi
+    sampai 8 m dari aspal, supaya celah tersambung tetapi jalan pintas lewat rumput/paddock tidak dipilih.
+    """
+    low, high = surfaces.region()
+    grid = Grid(low, high, RES)
+    masks = road_masks(surfaces, grid)
+    names = {k: m.get('name', str(k)) for k, m in enumerate(surfaces.materials)}
+    chosen = [k for k, n in names.items() if n in materials]
+    road = material_mask(masks, masks['road'].shape, chosen)
+    near = ndimage.distance_transform_edt(~road) * RES < 3
+    road |= (masks['kerb_any'] | masks['white_any']) & near
+    if exclude:
+        blocked = np.zeros(road.shape, np.uint8)
+        for polygon in exclude:
+            pts = np.array([[(x - grid.x0) / RES, (z - grid.z0) / RES] for x, z in polygon], np.int32)
+            cv2.fillPoly(blocked, [pts], 1)
+        road &= blocked == 0
+    else:
+        blocked = np.zeros(road.shape, np.uint8)
+    road = ndimage.binary_closing(road, structure=np.ones((3, 3)), iterations=2) & (blocked == 0)
+    edt = ndimage.distance_transform_edt(road) * RES
+    reach = (ndimage.distance_transform_edt(~road) * RES < 8) & (blocked == 0)
+    h, w = road.shape
+    idx = np.full((h, w), -1, np.int64)
+    rj, ri = np.nonzero(reach)
+    n = len(rj)
+    idx[rj, ri] = np.arange(n)
+    on_road = road[rj, ri]
+    # tengah aspal murah, tepi mahal, di luar aspal sangat mahal
+    pix = np.where(on_road, 1.0 + 6.0 * np.exp(-edt[rj, ri] / 2.5), gap_cost)
+    rows, cols, vals = [], [], []
+    for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]:
+        step = 1.4142135 if (dr and dc) else 1.0
+        j2, i2 = rj + dr, ri + dc
+        ok = (j2 >= 0) & (j2 < h) & (i2 >= 0) & (i2 < w)
+        u = idx[rj[ok], ri[ok]]
+        v = idx[j2[ok], i2[ok]]
+        valid = v >= 0
+        u, v = u[valid], v[valid]
+        rows.append(u)
+        cols.append(v)
+        vals.append(step * 0.5 * (pix[u] + pix[v]))
+    graph = csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n))
+    # waypoint -> sel aspal terdekat yang paling dalam
+    nodes = []
+    for x, z in waypoints:
+        ci, cj, _ = grid.cell(np.array([x]), np.array([z]))
+        r_px = int(25 / RES)
+        j1, j2_ = max(0, cj[0] - r_px), min(h, cj[0] + r_px + 1)
+        i1, i2_ = max(0, ci[0] - r_px), min(w, ci[0] + r_px + 1)
+        sub = road[j1:j2_, i1:i2_] & (idx[j1:j2_, i1:i2_] >= 0)
+        if not sub.any():
+            raise RuntimeError(f'waypoint ({x}, {z}) tidak dekat aspal lintasan')
+        sj, si = np.nonzero(sub)
+        dist = np.hypot(si + i1 - ci[0], sj + j1 - cj[0]) * RES
+        score = dist - 2.0 * edt[sj + j1, si + i1]
+        k = int(np.argmin(score))
+        nodes.append(int(idx[sj[k] + j1, si[k] + i1]))
+    path = []
+    for k in range(len(nodes)):
+        u, v = nodes[k], nodes[(k + 1) % len(nodes)]
+        _, pred = dijkstra(graph, directed=False, indices=u, return_predecessors=True)
+        seg, cur = [], v
+        while cur != u and cur >= 0:
+            seg.append(cur)
+            cur = int(pred[cur])
+        if cur != u:
+            raise RuntimeError(f'waypoint {k} -> {(k + 1) % len(nodes)} tidak tersambung lewat aspal')
+        path.extend(seg[::-1])
+    xz = np.column_stack([grid.x0 + (ri[path] + 0.5) * RES, grid.z0 + (rj[path] + 0.5) * RES])
+    offroad = float((~on_road[path]).mean())
+    if debug is not None:
+        debug.update(grid=grid, road=road, masks=masks, offroad=offroad)
+    return xz, grid, road, masks, edt
+
+
+def obstacle_mask(track, grid, ground, low=0.5, high=1.6):
+    """Sel yang berisi penghalang tegak setinggi bodi mobil (tembok, tembok pit, pagar pembatas, ban)."""
+    a, b, c, m = track.triangles()
+    blend = np.array([mat.get('alphaMode') == 'BLEND' for mat in track.materials] + [False])
+    nrm = np.cross(b - a, c - a)
+    nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
+    vertical = (np.abs(nrm[:, 1]) < 0.45) & ~blend[m]
+    a, b, c = a[vertical], b[vertical], c[vertical]
+    box = (grid.x0, grid.z0, grid.x0 + grid.w * grid.res, grid.z0 + grid.h * grid.res)
+    points, owners = sample_triangles(a, b, c, grid.res * 0.5, box)
+    lo_y = np.minimum.reduce([a[:, 1], b[:, 1], c[:, 1]])[owners]
+    hi_y = np.maximum.reduce([a[:, 1], b[:, 1], c[:, 1]])[owners]
+    i, j, ok = grid.cell(points[:, 0], points[:, 2])
+    g = np.full(len(points), np.inf)
+    g[ok] = ground[j[ok], i[ok]]
+    hit = ok & np.isfinite(g) & (lo_y < g + high) & (hi_y > g + low)
+    mask = np.zeros((grid.h, grid.w), bool)
+    mask[j[hit], i[hit]] = True
+    return mask
+
+
+def edge_stripes(track, xz, material, reach=14.0):
+    """Posisi garis tepi lintasan (material garis tepi) kiri/kanan tiap titik: (kiri, kanan) atau NaN."""
+    names = [m.get('name') for m in track.materials]
+    n = len(xz)
+    left = np.full(n, np.nan)
+    right = np.full(n, np.nan)
+    if material not in names:
+        return left, right
+    a, b, c, m = track.triangles()
+    sel = m == names.index(material)
+    points, _ = sample_triangles(a[sel], b[sel], c[sel], 0.5)
+    tree = cKDTree(points[:, [0, 2]])
+    tangent = np.roll(xz, -2, 0) - np.roll(xz, 2, 0)
+    tangent /= np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-9)
+    for i in range(n):
+        idx = tree.query_ball_point(xz[i], reach)
+        if not idx:
+            continue
+        q = points[idx][:, [0, 2]] - xz[i]
+        along = q @ tangent[i]
+        lateral = q @ np.array([-tangent[i, 1], tangent[i, 0]])
+        near = np.abs(along) < 2
+        l = lateral[near & (lateral < -1.0)]
+        r = lateral[near & (lateral > 1.0)]
+        if len(l) and len(r) and 6 < r.min() - l.max() < 22:
+            left[i], right[i] = l.max(), r.min()
+    return left, right
+
+
+def centre_on_stripes(track, xz, material, passes=5):
+    """Geser garis ke tengah antara garis tepi kiri dan kanan (bila keduanya ada)."""
+    from scipy import ndimage as nd
+    for _ in range(passes):
+        left, right = edge_stripes(track, xz, material)
+        tangent = np.roll(xz, -2, 0) - np.roll(xz, 2, 0)
+        tangent /= np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-9)
+        normal = np.column_stack([-tangent[:, 1], tangent[:, 0]])
+        shift = (left + right) / 2
+        valid = np.isfinite(shift)
+        shift = np.where(valid, np.clip(shift, -6, 6), 0.0)
+        weight = nd.gaussian_filter1d(valid.astype(float), 4, mode='wrap')
+        shift = nd.gaussian_filter1d(shift, 4, mode='wrap') / np.maximum(weight, 1e-3)
+        shift[weight < 0.15] = 0
+        xz = xz + normal * shift[:, None]
+    return xz
+
+
+def smooth_jerk(xz, lam=2000.0):
+    """Haluskan garis tertutup tanpa memotong tikungan: minimalkan |p - p0|^2 + lam * |selisih ke-3|^2.
+
+    Selisih ke-3 ~ perubahan kelengkungan, jadi patahan dan zig-zag pendek hilang, sedangkan lengkung
+    berjari-jari tetap (sapuan panjang, hairpin) hampir tidak bergeser."""
+    from scipy.sparse import diags, identity
+    from scipy.sparse.linalg import spsolve
+    n = len(xz)
+    # selisih ke-3 siklik: [-1, 3, -3, 1]
+    rows = []
+    offsets = [0, 1, 2, 3]
+    coeff = [-1.0, 3.0, -3.0, 1.0]
+    from scipy.sparse import lil_matrix
+    D = lil_matrix((n, n))
+    for i in range(n):
+        for o, c in zip(offsets, coeff):
+            D[i, (i + o) % n] += c
+    D = D.tocsr()
+    A = (identity(n, format='csr') + lam * (D.T @ D)).tocsc()
+    return np.column_stack([spsolve(A, xz[:, 0]), spsolve(A, xz[:, 1])])

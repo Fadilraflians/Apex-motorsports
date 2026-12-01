@@ -9,9 +9,14 @@ const cache = new Map<number, { path: string; x: number; y: number }>();
 function outline(trackId: number) {
   let result = cache.get(trackId);
   if (result) return result;
-  const { points } = layouts[trackId];
-  const xs = points.filter((_, i) => i % 3 === 0);
-  const zs = points.filter((_, i) => i % 3 === 1);
+  const { points, rotation = 0 } = layouts[trackId];
+  // Putar (tanpa mencerminkan) agar denah tampil seperti peta resmi sirkuit.
+  const c = Math.cos(rotation);
+  const s = Math.sin(rotation);
+  const rawX = points.filter((_, i) => i % 3 === 0);
+  const rawZ = points.filter((_, i) => i % 3 === 1);
+  const xs = rawX.map((x, i) => c * x - s * rawZ[i]);
+  const zs = rawX.map((x, i) => s * x + c * rawZ[i]);
   const [minX, maxX, minZ, maxZ] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
   const scale = 92 / Math.max(maxX - minX, maxZ - minZ);
   const map = (i: number) => [50 + (xs[i] - (minX + maxX) / 2) * scale, 50 + (zs[i] - (minZ + maxZ) / 2) * scale];
@@ -49,4 +54,17 @@ export function TrackPhoto({ track }: { track: Track }) {
   return <img className="track-photo" src={trackPhotoUrl(track.id)} alt="" decoding="async" />;
 }
 
-export const trackPhotoUrl = (trackId: number) => `/tracks/${trackId}.webp`;
+const trackPhotos: Record<number, string> = {
+  1: '/tracks/circuit-of-the-americas.jpg',
+  2: '/tracks/monza.jpg',
+  3: '/tracks/barcelona-catalunya.jpg',
+  4: '/tracks/bugatti-circuit.jpg',
+  5: '/tracks/spa-francorchamps-2009.jpg',
+  6: '/tracks/spa-francorchamps-2022.jpg',
+  7: '/tracks/hungaroring.jpg',
+  8: '/tracks/nurburgring-gp-2016.jpg',
+  9: '/tracks/nurburgring-gp-2022.jpg',
+  10: '/tracks/silverstone.jpg',
+};
+
+export const trackPhotoUrl = (trackId: number) => trackPhotos[trackId] ?? `/tracks/${trackId}.webp`;

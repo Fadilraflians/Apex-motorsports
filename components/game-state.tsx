@@ -11,6 +11,8 @@ type Selection = {
   color: string | null;
   track: number;
   sound: boolean;
+  /** Jalur hijau: panah garis balap di aspal. */
+  racingLine: boolean;
   upgrades: Record<string, UpgradeLevels>;
 };
 
@@ -20,7 +22,7 @@ const MAX_UPGRADE_LEVEL = 3;
 const UPGRADE_AMOUNT = 4;
 const STAT_KEYS: UpgradeStat[] = ['speed', 'acceleration', 'handling'];
 const emptyUpgrades = (): UpgradeLevels => ({ speed: 0, acceleration: 0, handling: 0 });
-const defaults: Selection = { car: cars[14].slug, color: null, track: tracks[0].id, sound: true, upgrades: {} };
+const defaults: Selection = { car: cars[14].slug, color: null, track: tracks[0].id, sound: true, racingLine: true, upgrades: {} };
 
 function readUpgrades(value: unknown): Record<string, UpgradeLevels> {
   if (!value || typeof value !== 'object') return {};
@@ -58,6 +60,7 @@ function useSelection() {
           color: paintColors.some(c => c.value === saved.color) ? saved.color : null,
           track: tracks.some(t => t.id === saved.track) ? saved.track : defaults.track,
           sound: saved.sound !== false,
+          racingLine: saved.racingLine !== false,
           upgrades: readUpgrades(saved.upgrades),
         });
       }
@@ -106,6 +109,7 @@ function useSelection() {
       color: selection.color,
       track: tracks.find(t => t.id === selection.track)!,
       sound: selection.sound,
+      racingLine: selection.racingLine,
       upgradeLevels,
       upgradePoints,
       upgrade,

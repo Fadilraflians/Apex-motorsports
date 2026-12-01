@@ -8,8 +8,8 @@ type Look = {
 };
 
 const LOOKS: Record<string, Look> = {
-  CERAH: { top: 0x3f7fd0, horizon: 0xcfe2f2, fog: [500, 2600], sun: 0xfff0d8, sunIntensity: 2.6, sky: 0xdcecff, ground: 0x6d6450, ambient: 1.5, exposure: 1.05, rain: false },
-  BERAWAN: { top: 0x7d8ea3, horizon: 0xc9d1da, fog: [380, 2100], sun: 0xf2f2f2, sunIntensity: 1.6, sky: 0xdfe6ee, ground: 0x5f5a50, ambient: 1.9, exposure: 1.08, rain: false },
+  CERAH: { top: 0x3f7fd0, horizon: 0xcfe2f2, fog: [450, 2050], sun: 0xfff0d8, sunIntensity: 2.6, sky: 0xdcecff, ground: 0x6d6450, ambient: 1.5, exposure: 1.05, rain: false },
+  BERAWAN: { top: 0x7d8ea3, horizon: 0xc9d1da, fog: [380, 1950], sun: 0xf2f2f2, sunIntensity: 1.6, sky: 0xdfe6ee, ground: 0x5f5a50, ambient: 1.9, exposure: 1.08, rain: false },
   HUJAN: { top: 0x4c5662, horizon: 0x9aa3ad, fog: [200, 1300], sun: 0xdfe6ee, sunIntensity: 0.9, sky: 0xc5ced8, ground: 0x4b4a46, ambient: 2.1, exposure: 1.12, rain: true },
 };
 
@@ -163,6 +163,63 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
           material.dispose();
         });
       });
+    },
+  };
+}
+
+export type LightColor = 'off' | 'red' | 'yellow' | 'green';
+
+const LAMP_COLORS: Record<Exclude<LightColor, 'off'>, number> = { red: 0xff1a1a, yellow: 0xffc21a, green: 0x1aff5a };
+
+/** Lampu start di panel gantry model: 5 kolom x 2 baris, merah menyala satu per satu, lalu kuning, lalu hijau. */
+export function createStartLights(THREE: any, scene: any, panels: { x: number; y: number; z: number; width: number; height: number; heading: number }[]) {
+  const columns = 5;
+  const lamps: { column: number; core: any; glow: any }[] = [];
+  const offColor = new THREE.Color(0x1c0c0c);
+  const group = new THREE.Group();
+  for (const panel of panels) {
+    const holder = new THREE.Group();
+    holder.position.set(panel.x, panel.y, panel.z);
+    holder.rotation.y = panel.heading;
+    const spacing = panel.width / columns;
+    const radius = Math.min(spacing * 0.34, panel.height * 0.2);
+    const coreGeometry = new THREE.CircleGeometry(radius, 20);
+    const glowGeometry = new THREE.CircleGeometry(radius * 2.4, 20);
+    for (let column = 0; column < columns; column++) {
+      for (const row of [-0.22, 0.22]) {
+        const core = new THREE.Mesh(coreGeometry, new THREE.MeshBasicMaterial({ color: offColor.clone(), toneMapped: false }));
+        const glow = new THREE.Mesh(glowGeometry, new THREE.MeshBasicMaterial({
+          color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+        }));
+        const x = -panel.width / 2 + spacing * (column + 0.5);
+        core.position.set(x, row * panel.height, 0.14);
+        glow.position.set(x, row * panel.height, 0.16);
+        holder.add(core, glow);
+        lamps.push({ column, core, glow });
+      }
+    }
+    group.add(holder);
+  }
+  scene.add(group);
+  let shown = '';
+  return {
+    /** count = jumlah kolom merah yang menyala; kuning dan hijau menyalakan semua kolom. */
+    set(color: LightColor, count = columns) {
+      const key = `${color}:${count}`;
+      if (key === shown) return;
+      shown = key;
+      for (const lamp of lamps) {
+        const on = color !== 'off' && (color !== 'red' || lamp.column < count);
+        if (on) {
+          const hex = LAMP_COLORS[color as Exclude<LightColor, 'off'>];
+          lamp.core.material.color.setHex(hex).multiplyScalar(1.6);
+          lamp.glow.material.color.setHex(hex);
+          lamp.glow.material.opacity = 0.55;
+        } else {
+          lamp.core.material.color.copy(offColor);
+          lamp.glow.material.opacity = 0;
+        }
+      }
     },
   };
 }

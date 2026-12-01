@@ -11,7 +11,6 @@ export const tracks: Track[] = [
   { id: 8, name: 'Nürburgring GP 2016', country: 'JERMAN', region: 'Nürburg · Eifel', length: '5.15 km', turns: 17, laps: 3, difficulty: 'AHLI', weather: 'BERAWAN', tag: 'EIFEL', description: 'Lintasan Grand Prix Nürburgring dengan tikungan teknis dan zona pengereman berat.' },
   { id: 9, name: 'Nürburgring GP 2022', country: 'JERMAN', region: 'Nürburg · Eifel', length: '5.15 km', turns: 17, laps: 3, difficulty: 'AHLI', weather: 'BERAWAN', tag: 'EIFEL', description: 'Model tata arena Nürburgring versi 2022, dikelilingi suasana hutan Eifel.' },
   { id: 10, name: 'Silverstone Circuit', country: 'INGGRIS', region: 'Silverstone · Northamptonshire', length: '5.89 km', turns: 18, laps: 3, difficulty: 'AHLI', weather: 'BERAWAN', tag: 'HOME OF BRITISH RACING', description: 'Sirkuit cepat Inggris dengan rangkaian Maggotts-Becketts dan lintasan lurus Hangar.' },
-  { id: 11, name: 'Aventador Racing Circuit', country: 'ITALIA', region: 'APEX ? Test Circuit', length: '4.31 km', turns: 12, laps: 3, difficulty: 'PRO', weather: 'CERAH', tag: 'AVENTADOR RACING', description: 'Sirkuit teknis dari Lamborghini Aventador Racing dengan tribun besar, paddock, dan rangkaian tikungan cepat.' },
 ];
 
 export const difficultyLevel: Record<string, number> = { PRO: 2, AHLI: 3, EKSTREM: 4, LEGENDA: 5 };

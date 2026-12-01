@@ -1,8 +1,10 @@
 /* Jalannya balapan: fisika mobil pemain, lawan, hitung mundur, kamera, dan peta kecil. */
 import { carUrl, createCar } from '@/lib/car-loader';
+import { layouts } from '@/lib/track-layouts';
 import { loadTrackScene } from '@/lib/load-track';
-import { createArena, lookFor, prepareTrack } from './arena';
+import { createArena, createStartLights, lookFor, prepareTrack, type LightColor } from './arena';
 import { createAudio } from './audio';
+import { createRacingLine, racingLane } from './racing-line';
 import { buildCourse, clamp, loadCourse, speedProfile, wrapAngle } from './course';
 
 export type Stats = { speed: number; acceleration: number; handling: number };
@@ -16,9 +18,13 @@ export type RaceOptions = {
   player: Entrant & { stats: Stats };
   rivals: Entrant[];
   muted: boolean;
+  /** Jalur hijau (panah garis balap di aspal) tampil saat mulai. */
+  racingLine?: boolean;
   signal?: AbortSignal;
   onProgress: (message: string, percent: number) => void;
   onHud: (hud: Hud) => void;
+  /** Dipanggil saat jalur hijau diubah lewat keyboard (G), agar pilihannya disimpan. */
+  onRacingLine?: (on: boolean) => void;
 };
 
 export type Result = { driver: string; car: string; time: number; you: boolean };
@@ -26,6 +32,8 @@ export type Result = { driver: string; car: string; time: number; you: boolean }
 export type Hud = {
   phase: 'countdown' | 'racing' | 'finished';
   lights: number;
+  /** Warna lampu start: merah (satu per satu), kuning (siap), hijau (mulai). */
+  lightColor: LightColor;
   go: boolean;
   lap: number;
   position: number;
@@ -42,6 +50,7 @@ export type Hud = {
   camera: string;
   muted: boolean;
   assist: boolean;
+  racingLine: boolean;
   results: Result[] | null;
 };
 
@@ -115,7 +124,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const room = new RoomEnvironment();
   const environment = pmrem.fromScene(room, 0.04).texture;
   room.dispose?.();
-  const camera = new THREE.PerspectiveCamera(62, 1, 0.4, 3200);
+  // Jarak pandang sedikit di balik kabut: bagian sirkuit yang lebih jauh tidak digambar sama sekali.
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.4, 2200);
   const cockpit = new THREE.Group();
   cockpit.visible = false;
   const cockpitBlack = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.72, metalness: 0.22 });
@@ -155,6 +165,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   }
   camera.add(cockpit);
   const arena = createArena(THREE, renderer, track, options.weather);
+  // Panel lampu start di gantry model (panel kecil seperti kotak marshal diabaikan).
+  const startLights = createStartLights(THREE, arena.scene, (courseData.startLights ?? []).filter(panel => panel.width >= 2.5));
   const world = arena;
   world.scene.add(camera);
   world.scene.environment = environment;
@@ -228,6 +240,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const roomLeft = (i: number) => course.roadLeft[i];
   const roomRight = (i: number) => course.roadRight[i];
   const playerProfile = speedProfile(course, top, grip, BRAKE * 0.85);
+  let showLine = options.racingLine !== false;
+  const racingLine = createRacingLine(THREE, world.scene, course, playerProfile, showLine);
+  // Garis balap yang sudah dihaluskan: dipakai AI (sama dengan jalur hijau), bukan lengkung mentah.
+  const lineLane = racingLane(course, playerProfile);
 
   const racers = entrants.map((entrant, index) => {
     const you = index === entrants.length - 1;
@@ -237,6 +253,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       profile: you ? playerProfile : speedProfile(course, top * skill, grip * skill, BRAKE * 0.72),
       x: 0, z: 0, heading: 0, v: 0, s: 0, lane: 0, laneRate: 0, progress: 0, index: 0,
       laps: 0, lapStart: 0, best: null as number | null, finish: null as number | null, delay: 0,
+      // AI: lajur grid saat start, sisi menyalip yang sedang dipakai, dan lama jalan sudah lega
+      gridLane: 0, passSide: 0, clearTime: 0,
     };
   });
   type Racer = (typeof racers)[number];
@@ -251,6 +269,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let phase: Hud['phase'] = 'countdown';
   let countdown = 0;
   let lights = 0;
+  let lightColor: LightColor = 'off';
   let hold = 1;
   let raceTime = 0;
   let steer = 0;
@@ -268,24 +287,65 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     racer.body.group.rotation.set(-Math.atan(safeSlope * along), racer.heading, roll - Math.atan(safeBank * along));
   };
 
-  /** Kendali otomatis: mengikuti garis balap dan menghindari mobil di depan. */
+  /** Kendali otomatis: mengikuti garis balap dan menghindari mobil di depan.
+   *  Lajur berubah halus (seperti setir sungguhan), keputusan menyalip tidak berganti-ganti,
+   *  dan saat start mobil tetap di lajur grid lalu perlahan masuk ke garis balap. */
   const drive = (racer: Racer, dt: number, pace: number) => {
     const here = course.at(racer.s);
-    const ahead = course.at(racer.s + 18 + racer.v * 0.5);
-    let wanted = clamp(-ahead.curve * 240, -(roomLeft(here.i) - 2), roomRight(here.i) - 2);
-    let limit = Infinity;
+    const look = course.indexAt(racer.s + 8 + racer.v * 0.35).i;
+    const left = -(roomLeft(here.i) - 1.4);
+    const right = roomRight(here.i) - 1.4;
+    let wanted = lineLane[look];
+    // Start: tetap di lajur grid sampai iring-iringan merenggang.
+    const merge = clamp((raceTime - 2.5) / 4, 0, 1);
+    wanted = racer.gridLane + (wanted - racer.gridLane) * merge;
+
+    // Mobil paling dekat di depan pada lajur yang sama.
+    let blocker: Racer | null = null;
+    let blockGap = Infinity;
     for (const other of racers) {
       if (other === racer) continue;
       let gap = other.progress - racer.progress;
       gap -= Math.round(gap / course.length) * course.length;
-      if (gap > 0 && gap < 9 + racer.v * 0.25 && Math.abs(other.lane - racer.lane) < 2.7) {
-        wanted = other.lane + (other.lane > 0 ? -3.3 : 3.3);
-        if (gap < CAR_LENGTH + 1.5 && Math.abs(other.lane - racer.lane) < 2.1) limit = Math.max(0, other.v - 1);
+      if (gap > 0 && gap < 12 + racer.v * 0.35 && Math.abs(other.lane - racer.lane) < 2.4 && gap < blockGap) {
+        blocker = other;
+        blockGap = gap;
       }
     }
-    const change = clamp(clamp(wanted, -(roomLeft(here.i) - 1.3), roomRight(here.i) - 1.3) - racer.lane, -3.2 * dt, 3.2 * dt);
-    racer.lane += change;
-    racer.laneRate = change / Math.max(dt, 1e-3);
+    let limit = Infinity;
+    // Menyalip hanya setelah start selesai (iring-iringan sudah merenggang) dan bila memang
+    // lebih cepat dari mobil di depan. Selain itu cukup menjaga jarak di belakangnya,
+    // supaya mobil tidak banting setir begitu lampu hijau.
+    const canPass = raceTime > 6 && blocker !== null && racer.v > blocker.v + 1.5;
+    if (blocker && !canPass && !racer.passSide) {
+      if (blockGap < CAR_LENGTH + 6) limit = Math.max(0, blocker.v - (blockGap < CAR_LENGTH + 2 ? 1 : 0));
+    } else if (blocker) {
+      racer.clearTime = 0;
+      if (!racer.passSide) {
+        // pilih sisi yang lebih lapang, lalu pertahankan sampai selesai menyalip
+        const roomOnRight = right - blocker.lane;
+        const roomOnLeft = blocker.lane - left;
+        racer.passSide = roomOnRight >= roomOnLeft ? 1 : -1;
+      }
+      wanted = blocker.lane + racer.passSide * 3.4;
+      if (wanted > right || wanted < left) {
+        // sisi itu tertutup: tetap di belakang, jangan zig-zag
+        wanted = racer.lane;
+        limit = Math.max(0, blocker.v - 0.5);
+      }
+      if (blockGap < CAR_LENGTH + 2.5) limit = Math.min(limit, Math.max(0, blocker.v - 0.5));
+    } else if (racer.passSide) {
+      racer.clearTime += dt;
+      if (racer.clearTime > 1.5) racer.passSide = 0;
+      else wanted = racer.lane;
+    }
+    wanted = clamp(wanted, left, right);
+
+    // Perubahan lajur halus: kecepatan menyamping dibatasi dan berubah perlahan.
+    const desired = clamp((wanted - racer.lane) * 1.1, -2.4, 2.4);
+    racer.laneRate += (desired - racer.laneRate) * Math.min(1, dt * 2.5);
+    racer.lane = clamp(racer.lane + racer.laneRate * dt, left - 0.3, right + 0.3);
+
     const target = Math.min(limit, racer.profile[here.i] * pace);
     const gain = accel * racer.skill * Math.max(0, 1 - (racer.v / (top * 1.06)) ** 2);
     racer.v = Math.max(0, racer.v + clamp(target - racer.v, -BRAKE * dt, gain * dt));
@@ -295,7 +355,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     racer.x = p.x;
     racer.z = p.z;
     racer.index = p.i;
-    racer.heading = p.heading - Math.atan(racer.laneRate / Math.max(racer.v, 8));
+    racer.heading = p.heading - Math.atan(racer.laneRate / Math.max(racer.v, 14));
     pose(racer, p.y, p.slope, clamp(p.curve * racer.v * racer.v * 0.0012, -0.035, 0.035), p.bank);
   };
 
@@ -388,9 +448,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     racers.forEach((racer, index) => {
       // Pemain selalu start paling belakang.
       const slot = racer.you ? racers.length - 1 : index;
-      racer.progress = -5 - slot * 8 - 2.4;
+      // Kotak grid bercat di model bila ada; jika tidak, grid selang-seling 8 m.
+      const box = courseData.grid?.[slot];
+      racer.progress = box ? box.s : -5 - slot * 8 - 2.4;
       racer.s = course.length + racer.progress;
-      racer.lane = slot % 2 ? -3 : 3;
+      racer.lane = box ? box.lane : slot % 2 ? -3 : 3;
+      racer.gridLane = racer.lane;
+      racer.passSide = 0;
+      racer.clearTime = 0;
       const p = course.at(racer.s, racer.lane);
       Object.assign(racer, { x: p.x, z: p.z, heading: p.heading, index: p.i, v: 0, laneRate: 0, laps: 0, lapStart: 0, best: null, finish: null });
       racer.delay = 0.12 + Math.random() * 0.3;
@@ -400,6 +465,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     phase = 'countdown';
     countdown = 0;
     lights = 0;
+    lightColor = 'off';
+    startLights.set('off');
     hold = 0.6 + Math.random() * 1.2;
     raceTime = 0;
     steer = 0;
@@ -416,18 +483,30 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const step = (dt: number) => {
     if (phase === 'countdown') {
       countdown += dt;
+      // Merah menyala satu per satu, lalu semua kuning (siap), lalu hijau = mulai.
       const next = clamp(Math.floor((countdown - 1.4) / 0.85) + 1, 0, 5);
       if (next > lights) {
         lights = next;
+        lightColor = 'red';
         audio.beep(440);
       }
-      // Lampu padam = mulai.
-      if (countdown > 1.4 + 4 * 0.85 + hold) {
+      const ready = 1.4 + 5 * 0.85;
+      if (countdown > ready && lightColor === 'red') {
+        lightColor = 'yellow';
+        audio.beep(560, 0.25);
+      }
+      if (countdown > ready + hold) {
         phase = 'racing';
-        lights = 0;
+        lightColor = 'green';
         audio.beep(880, 0.5);
       }
+      startLights.set(lightColor, lights);
       return;
+    }
+    if (lightColor === 'green' && raceTime > 3) {
+      lightColor = 'off';
+      lights = 0;
+      startLights.set('off');
     }
     raceTime += dt;
     for (const racer of racers) {
@@ -523,18 +602,30 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const mapContext = map.getContext('2d')!;
   const SIZE = 220;
   map.width = map.height = SIZE;
+  // Peta diputar (tanpa dicerminkan) sama seperti denah di menu.
+  const rotation = layouts[options.trackId]?.rotation ?? 0;
+  const cr = Math.cos(rotation);
+  const sr = Math.sin(rotation);
+  const mx = (x: number, z: number) => cr * x - sr * z;
+  const mz = (x: number, z: number) => sr * x + cr * z;
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < course.n; i++) {
-    minX = Math.min(minX, course.x[i]);
-    maxX = Math.max(maxX, course.x[i]);
-    minZ = Math.min(minZ, course.z[i]);
-    maxZ = Math.max(maxZ, course.z[i]);
+    const tx = mx(course.x[i], course.z[i]);
+    const tz = mz(course.x[i], course.z[i]);
+    minX = Math.min(minX, tx);
+    maxX = Math.max(maxX, tx);
+    minZ = Math.min(minZ, tz);
+    maxZ = Math.max(maxZ, tz);
   }
   const mapScale = (SIZE - 24) / Math.max(maxX - minX, maxZ - minZ);
-  const toMap = (x: number, z: number): [number, number] => [
-    SIZE / 2 + (x - (minX + maxX) / 2) * mapScale,
-    SIZE / 2 + (z - (minZ + maxZ) / 2) * mapScale,
-  ];
+  const toMap = (x: number, z: number): [number, number] => {
+    const tx = mx(x, z);
+    const tz = mz(x, z);
+    return [
+      SIZE / 2 + (tx - (minX + maxX) / 2) * mapScale,
+      SIZE / 2 + (tz - (minZ + maxZ) / 2) * mapScale,
+    ];
+  };
   const outline = new Path2D();
   for (let i = 0; i < course.n; i += 3) {
     const [x, y] = toMap(course.x[i], course.z[i]);
@@ -575,6 +666,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     options.onHud({
       phase,
       lights,
+      lightColor,
       go: phase === 'racing' && raceTime < 1.4,
       lap: clamp(player.laps + 1, 1, options.laps),
       position: ordered().indexOf(player) + 1,
@@ -591,6 +683,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       camera: CAMERAS[cameraMode],
       muted,
       assist,
+      racingLine: showLine,
       results,
     });
   };
@@ -621,6 +714,12 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     publish();
     return muted;
   };
+  const toggleRacingLine = () => {
+    showLine = !showLine;
+    racingLine.setVisible(showLine);
+    publish();
+    return showLine;
+  };
   const toggleAssist = () => {
     assist = !assist;
     publish();
@@ -643,6 +742,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     if (event.code === 'KeyC') cycleCamera();
     if (event.code === 'KeyR') recover();
     if (event.code === 'KeyM') toggleMuted();
+    if (event.code === 'KeyG') options.onRacingLine?.(toggleRacingLine());
   };
   const keyup = (event: KeyboardEvent) => {
     const control = KEYS[event.code];
@@ -677,9 +777,35 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let frame = 0;
   let previous = performance.now();
   let sinceHud = 1;
+  // Resolusi adaptif: bila bingkai melambat (< ~50 fps) resolusi render diturunkan sedikit,
+  // dan dinaikkan lagi saat lancar. Gerakan tetap mulus di perangkat yang lebih lemah.
+  const maxRatio = Math.min(window.devicePixelRatio, 1.0);
+  let pixelRatio = maxRatio;
+  let perfTime = 0;
+  let perfFrames = 0;
+  const adaptResolution = (frameTime: number) => {
+    if (document.hidden || paused) return;
+    perfTime += frameTime;
+    perfFrames++;
+    if (perfTime < 1.5) return;
+    const average = perfTime / perfFrames;
+    perfTime = 0;
+    perfFrames = 0;
+    let next = pixelRatio;
+    if (average > 1 / 50) next = Math.max(0.6, pixelRatio - 0.1);
+    else if (average < 1 / 58) next = Math.min(maxRatio, pixelRatio + 0.05);
+    if (Math.abs(next - pixelRatio) > 0.001) {
+      pixelRatio = next;
+      renderer.setPixelRatio(pixelRatio);
+      resize();
+    }
+  };
+
   const loop = (now: number) => {
-    const dt = Math.min(0.05, Math.max(0, (now - previous) / 1000));
+    const frameTime = Math.max(0, (now - previous) / 1000);
+    const dt = Math.min(0.05, frameTime);
     previous = now;
+    adaptResolution(frameTime);
     if (!paused) {
       time += dt;
       // Dua langkah kecil per bingkai agar tabrakan dinding tetap stabil.
@@ -687,6 +813,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       step(dt / 2);
       moveCamera(dt);
       world.update(camera, dt);
+      racingLine.update(player.s, Math.abs(player.v));
       audio.engine(
         phase === 'countdown' ? (input.gas ? 0.75 : 0.12) : (Math.abs(player.v) % (top / 7)) / (top / 7) * 0.65 + (Math.abs(player.v) / top) * 0.35,
         input.gas ? 1 : 0,
@@ -730,6 +857,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     cycleCamera,
     toggleMuted,
     toggleAssist,
+    toggleRacingLine,
     restart() {
       release();
       place();

@@ -16,7 +16,7 @@ const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(3).padStart(6, '0')}`;
 
 export default function RaceArena({ onExit }: { onExit: () => void }) {
-  const { car, color, track, sound, update } = useGame();
+  const { car, color, track, sound, racingLine, update } = useGame();
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
@@ -25,8 +25,10 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   const [loading, setLoading] = useState({ message: 'Menyiapkan sirkuit', percent: 0 });
   const [failed, setFailed] = useState('');
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  // Menu jeda: daftar utama atau halaman Pengaturan.
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Pengaturan saat balapan dimulai; perubahan suara di tengah balapan tidak memuat ulang arena.
-  const [setup] = useState(() => ({ car, color, track, muted: !sound }));
+  const [setup] = useState(() => ({ car, color, track, muted: !sound, racingLine }));
 
   useEffect(() => setPortalTarget(document.body), []);
 
@@ -61,6 +63,8 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
             laps: setup.track.laps,
             weather: setup.track.weather,
             muted: setup.muted,
+            racingLine: setup.racingLine,
+            onRacingLine: on => !dead && update({ racingLine: on }),
             signal: controller.signal,
             player: { file: setup.car.file, car: setup.car.name, driver: 'Kamu', color: setup.color, stats: setup.car.stats },
             rivals,
@@ -112,6 +116,22 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     else frame.current?.requestFullscreen().catch(() => {});
   };
 
+  // Saat lanjut balapan, menu jeda berikutnya kembali ke daftar utama.
+  useEffect(() => {
+    if (!hud?.paused) setSettingsOpen(false);
+  }, [hud?.paused]);
+
+  // F = layar penuh (tombolnya kini hanya ada di menu jeda).
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.code !== 'KeyF' || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else frame.current?.requestFullscreen().catch(() => {});
+    };
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  }, []);
+
   const playing = hud && !failed;
 
   if (!portalTarget) return null;
@@ -136,13 +156,16 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
         </div>
 
         <div className="hud-center" aria-live="polite">
+          {hud && (hud.phase === 'countdown' || (hud.phase === 'racing' && hud.lightColor === 'green')) && (
+            <div className="start-lights" aria-label={`Lampu start ${hud.lightColor}`}>
+              {[1, 2, 3, 4, 5].map(n => (
+                <i key={n} className={hud.lightColor === 'red' ? (n <= hud.lights ? 'on red' : '') : hud.lightColor === 'off' ? '' : `on ${hud.lightColor}`} />
+              ))}
+            </div>
+          )}
           {hud?.phase === 'countdown' && (
             <>
-              <div className="start-lights" aria-label={`${hud.lights} lampu menyala`}>
-                {[1, 2, 3, 4, 5].map(n => <i key={n} className={n <= hud.lights ? 'on' : ''} />)}
-              </div>
-              <p className="hud-hint">Mulai saat semua lampu padam</p>
-              <p className="hud-keys"><kbd>W</kbd><kbd>↑</kbd> gas <kbd>S</kbd><kbd>↓</kbd> rem <kbd>A</kbd><kbd>D</kbd> belok <kbd>C</kbd> kamera <kbd>R</kbd> kembali <kbd>Esc</kbd> jeda</p>
+              <p className="hud-hint">{hud.lightColor === 'yellow' ? 'Siap…' : 'Mulai saat lampu hijau'}</p>
             </>
           )}
           {hud?.go && <strong className="hud-go">GO!</strong>}
@@ -160,13 +183,9 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
           </div>
         </div>
 
-        <div className="hud-tools">
-          <button onClick={press(() => race.current?.setPaused(true))}>❚❚ Jeda</button>
-          <button onClick={press(() => race.current?.cycleCamera())}>Kamera: {hud?.camera}</button>
-          <button aria-pressed={hud?.assist} onClick={press(() => race.current?.toggleAssist())}>Bantuan kemudi {hud?.assist ? 'on' : 'off'}</button>
-          <button onClick={press(() => { const muted = race.current?.toggleMuted(); if (muted !== undefined) update({ sound: !muted }); })}>Suara {hud?.muted ? 'off' : 'on'}</button>
-          <button onClick={press(fullscreen)}>Layar penuh</button>
-        </div>
+        {/* Tombol pengaturan disembunyikan saat balapan (ada di menu jeda / Esc). Hanya layar sentuh yang
+            mendapat tombol jeda kecil karena tidak punya tombol Esc. */}
+        <button className="hud-pause-touch" aria-label="Jeda" onClick={press(() => race.current?.setPaused(true))}>❚❚</button>
 
         <div className="hud-touch">
           <div><button aria-label="Belok kiri" {...hold('left')}>◀</button><button aria-label="Belok kanan" {...hold('right')}>▶</button></div>
@@ -193,14 +212,30 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
       )}
 
       {hud?.paused && (
-        <div className="arena-panel" role="dialog" aria-label="Jeda">
-          <div>
-            <p className="eyebrow">{setup.track.name}</p>
-            <h2>Jeda</h2>
-            <button className="button primary" autoFocus onClick={press(() => race.current?.setPaused(false))}>Lanjutkan</button>
-            <button className="button ghost" onClick={press(() => race.current?.restart())}>Ulangi balapan</button>
-            <button className="button ghost" onClick={onExit}>Keluar dari arena</button>
-          </div>
+        <div className="arena-panel" role="dialog" aria-label={settingsOpen ? 'Pengaturan' : 'Jeda'}>
+          {settingsOpen ? (
+            <div>
+              <p className="eyebrow">{setup.track.name}</p>
+              <h2>Pengaturan</h2>
+              <div className="arena-settings">
+                <button onClick={press(() => race.current?.cycleCamera())}>Kamera <b>{hud.camera}</b><kbd>C</kbd></button>
+                <button aria-pressed={hud.assist} onClick={press(() => race.current?.toggleAssist())}>Bantuan kemudi <b>{hud.assist ? 'On' : 'Off'}</b></button>
+                <button aria-pressed={!hud.muted} onClick={press(() => { const muted = race.current?.toggleMuted(); if (muted !== undefined) update({ sound: !muted }); })}>Suara <b>{hud.muted ? 'Off' : 'On'}</b><kbd>M</kbd></button>
+                <button aria-pressed={hud.racingLine} onClick={press(() => { const on = race.current?.toggleRacingLine(); if (on !== undefined) update({ racingLine: on }); })}>Jalur hijau <b>{hud.racingLine ? 'On' : 'Off'}</b><kbd>G</kbd></button>
+                <button onClick={press(fullscreen)}>Layar penuh <kbd>F</kbd></button>
+              </div>
+              <button className="button primary" autoFocus onClick={press(() => setSettingsOpen(false))}>Kembali</button>
+            </div>
+          ) : (
+            <div>
+              <p className="eyebrow">{setup.track.name}</p>
+              <h2>Jeda</h2>
+              <button className="button primary" autoFocus onClick={press(() => race.current?.setPaused(false))}>Lanjutkan</button>
+              <button className="button ghost" onClick={press(() => setSettingsOpen(true))}>Pengaturan</button>
+              <button className="button ghost" onClick={press(() => race.current?.restart())}>Ulangi balapan</button>
+              <button className="button ghost" onClick={onExit}>Keluar dari arena</button>
+            </div>
+          )}
         </div>
       )}
 

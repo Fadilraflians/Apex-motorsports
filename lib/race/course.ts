@@ -1,3 +1,4 @@
+import { TRACK_DATA_VERSION } from '@/lib/load-track';
 /* Geometri lintasan dalam meter, diukur langsung dari model GLB sirkuit
  * (lihat scripts/build_track_models.py): garis tengah aspal, lebar aspal,
  * jarak ke dinding, dan tinggi permukaan di kiri-kanan garis. */
@@ -16,14 +17,20 @@ export type CourseData = {
   lateral: number[];
   /** Tinggi relatif garis tengah dalam cm, n x lateral.length. */
   heights: number[];
+  /** Panel lampu start di model: pusat (x, y, z), ukuran, dan arah hadap ke grid. */
+  startLights?: StartLightPanel[];
+  /** Kotak grid bercat: posisi pusat mobil (meter sebelum garis start) dan lane (+kanan). */
+  grid?: { s: number; lane: number }[];
 };
+
+export type StartLightPanel = { index: number; x: number; y: number; z: number; width: number; height: number; heading: number };
 
 export type Course = ReturnType<typeof buildCourse>;
 
 export const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export const clamp = (v: number, low: number, high: number) => Math.max(low, Math.min(high, v));
 
-export const courseUrl = (trackId: number) => `/tracks/3d/${trackId}.json`;
+export const courseUrl = (trackId: number) => `/tracks/3d/${trackId}.json?v=${TRACK_DATA_VERSION}`;
 
 export async function loadCourse(trackId: number, signal?: AbortSignal): Promise<CourseData> {
   const response = await fetch(courseUrl(trackId), { signal });

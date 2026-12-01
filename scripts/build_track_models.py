@@ -18,8 +18,8 @@ from pathlib import Path
 import numpy as np
 
 from track_cache import CACHE, draw_map
-from track_course import (RES, Surfaces, centre_on_road, orient, resample, road_profile,
-                          smooth_loop, trace_waypoints, wall_distances)
+from track_course import (RES, Surfaces, centre_on_bands, centre_on_stripes, smooth_jerk, edge_stripes, obstacle_mask, centre_on_road, find_loop, track_bands, orient, resample, road_profile,
+                          smooth_loop, trace_route, trace_waypoints, wall_distances)
 from track_files import FILES
 from track_glb import ROOT, Track
 from track_model import build_model
@@ -31,15 +31,26 @@ LATERAL = np.arange(-30, 30.01, 2.5)
 # Waypoint berurutan searah balap (wp[0] -> wp[1] = garis start lurus menuju tikungan 1).
 TRACK_SPECS = {
     1: {
-        'closing': 3, 'radius': 24.0,
-        'not_road': ('cota_pits_40', 'cota_pits_86', 'cota_pits_73', 'cota_pits_95', 'cota_pits_84', 'cota_pits_82', 'cota_pits_18'),
-        'wps': [
-            (-476, 762), (-375, 900), (-125, 1065), (-160, 700), (130, 290), (460, 300),
-            (945, 25), (190, 155), (-215, 200), (-290, 285), (-115, 415),
-            (-260, 610), (-605, 465), (-825, 560), (-670, 575), (-575, 635),
-        ],
+        # cota_pits_22 sendirian membentuk seluruh putaran lintasan; material lain = tambalan,
+        # jalan servis, pit, dan paddock (cota_pits_29 sangat luas).
+        'method': 'medial',
+        'materials': ('cota_pits_22',),
+        'exclude': 'track_exclude_1.json',
+        'straighten': 'auto',
+        'map_rotation': 'auto',
+        # lurusan utama menuju T1 (hairpin menanjak), searah jarum jam berlawanan
+        'wps': [(-500, 795), (-420, 847)],
     },
     2: {
+        # Aspal GP: apsh-shader-norm (juga dipakai oval lama) + variasinya di lurusan belakang.
+        # Rute mengikuti garis panduan rapat agar oval/jalan servis tidak terambil.
+        'method': 'route',
+        'materials': ('apsh-shader-norm.005', 'apsh-shader-scuro.005', 'apsh-shader2.005'),
+        'guide': 'guides/2.json',
+        # lurusan utama Monza penuh garis putih (garis pit, kotak grid): garis putih bukan batas
+        'white_break': False,
+        'straighten': 'auto',
+        'map_rotation': 'auto',
         'closing': 3, 'radius': 24.0,
         'wps': [
             (-178, 187), (-158, -270), (-115, -810), (95, -1125), (955, -1290),
@@ -48,23 +59,62 @@ TRACK_SPECS = {
         ],
     },
     3: {
-        'closing': 3, 'radius': 22.0,
-        'wps': [
-            (225, 75), (345, -135), (435, -400), (405, -475), (255, -605),
-            (115, -545), (95, -455), (205, -420), (315, -420), (270, -330),
-            (-20, -250), (-115, -150), (-150, -10), (-115, 110), (-15, 190),
-            (-75, 365), (-225, 465), (-425, 485), (-220, 525), (-115, 515),
-            (45, 325),
-        ],
+        # Garis tengah diukur otomatis dari pita aspal (find_loop). Start di lurusan utama,
+        # arah balap searah jarum jam: lurusan -> T1 (kanan) -> T2 -> T3 ... -> T14 -> lurusan.
+        'method': 'medial',
+        # Pita aspal lintasan di GLB (MOTOROLA_96 mengelilingi seluruh sirkuit, dua lainnya sambungan kecil).
+        'materials': ('MOTOROLA_96', 'MOTOROLA_53', 'MOTOROLA_8'),
+        # Cat di atas aspal (kotak grid, garis start): tetap bagian lintasan saat mencari pita aspal.
+        'paint': ('MOTOROLA_80',),
+        # Pit lane memakai material aspal yang sama dengan lurusan, dan chicane lama sebelum T13
+        # (ditutup tembok sejak 2023) masih beraspal: keduanya dikeluarkan dari pencarian garis.
+        'exclude': 'track_exclude_3.json',
+        # Bagian lurus (lurusan utama, lurusan belakang) diluruskan: runoff beraspal dan garis
+        # start membuat garis tengah hasil ukur sedikit berkelok.
+        'straighten': 'auto',
+        # Garis start = gantry lampu start utama (grid di belakangnya), arah menuju T1.
+        'wps': [(269.2, -46.1), (230.0, 5.0)],
+        # Panel lampu start di model (tekstur kotak lampu + logo F1): dinyalakan saat hitung mundur.
+        'start_lights': 'MOTOROLA_92',
+        # Kotak grid yang dicat di aspal (MOTOROLA_80): pusat mobil (meter sebelum gantry, lane +kanan/-kiri).
+        # Depan kotak pole 40,5 m di belakang gantry AWS, lalu selang-seling kiri/kanan.
+        'grid': [(-42.85, 3.75), (-54.35, -3.75), (-60.85, 3.75), (-69.85, -3.75)],
+        # Peta di menu/HUD: putar agar lurusan utama mendatar di bawah dan T1 di kiri.
+        'map_rotation': 'auto',
     },
     4: {
-        'closing': 6, 'radius': 26.0,
-        'wps': [
-            (-14, 150), (-10, -150), (0, -565), (230, -700), (1070, -1120),
-            (585, -690), (250, -180), (15, 200), (-15, 340),
-        ],
+        # Bugatti: semua aspal di model memakai 01_-_Default (termasuk jalan 24 Jam, paddock, parkir),
+        # jadi rute ditentukan titik panduan per sektor dari pita jalan berurutan di model:
+        # lurusan utama (barat) -> Dunlop -> S -> hairpin timur laut -> diagonal -> loop selatan.
+        'method': 'route',
+        'materials': ('01_-_Default.002', 'ROADREAL2_WET.002', 'ROADREAL3_WET.002'),
+        'exclude': 'track_exclude_4.json',
+        # aspal tertutup bidang tanah (FPOLE): pakai garis tepi lintasan untuk menengahkan & lebar
+        'edge_stripes': 'ROADTSTRIPE.002',
+        'smooth_jerk': 40000,
+        'straighten': 'auto',
+        'straight_bow': 1.5,
+        # orientasi model sudah sama dengan peta resmi (lurusan start di kiri, mengarah ke atas)
+        # urutan tikungan peta resmi: start -> T1 -> Dunlop (T2-T4) -> La Chapelle (T5-T6) -> Musee (T7)
+        # -> Garage Vert (T8) -> lurusan panjang -> S Chemin aux Boeufs (T9-T10) -> S Bleus (T11-T12)
+        # -> Raccordement (T13-T14) -> lurusan start
+        # Titik tengah antara garis tepi lintasan (ROADTSTRIPE), urut tikungan peta resmi:
+        # lurusan -> T1 -> Dunlop (T2-T4) -> La Chapelle (T5-T6) -> kaki A -> Musee (T7) -> kaki B
+        # -> Garage Vert (T8) -> lurusan panjang -> S Chemin aux Boeufs (T9-T10) -> S Bleus (T11)
+        # -> T12 -> jalan barat daya -> Raccordement (T13-T14) -> lurusan start
+        'wps': [(-3, 40), (6, -100), (58, -300), (90, -400), (215, -500), (274, -565), (271, -590), (283, -620), (349, -656), (400, -693), (446, -734), (480, -768),
+                (511, -800), (565, -828), (614, -790), (584, -679), (493, -600), (430, -520), (551, -500),
+                (660, -600), (830, -640), (628, -450), (456, -250), (335, 150), (262, 255), (210, 220),
+                (108, 220), (66, 330), (36, 438), (12, 415), (-9, 380), (-21, 335), (-14, 220)],
     },
     5: {
+        # aspal utama asph.010; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
+        'method': 'route',
+        'materials': ('asph.010',),
+        'guide': 'guides/5.json',
+        'guide_spacing': 150,
+        'straighten': 'auto',
+        'map_rotation': 'auto',
         'closing': 3, 'radius': 24.0,
         'wps': [
             (-364, -812), (-505, -1010), (-320, -875), (105, -585), (235, -330),
@@ -73,6 +123,13 @@ TRACK_SPECS = {
         ],
     },
     6: {
+        # aspal asph.001 + tambalan asph_new.001; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
+        'method': 'route',
+        'materials': ('asph.001', 'asph_new.001'),
+        'guide': 'guides/6.json',
+        'guide_spacing': 150,
+        'straighten': 'auto',
+        'map_rotation': 'auto',
         'closing': 3, 'radius': 24.0,
         'wps': [
             (-364, -812), (-505, -1010), (-320, -875), (105, -585), (235, -330),
@@ -81,6 +138,13 @@ TRACK_SPECS = {
         ],
     },
     7: {
+        # aspal drs_floor _76 dan variasinya; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
+        'method': 'route',
+        'materials': ('drs_floor_a_01.001_76', 'drs_floor_a_01.001_56', 'drs_floor_a_01.001_75', 'drs_floor_a_01.001_8', 'drs_floor_a_01.001_6'),
+        'guide': 'guides/7.json',
+        'guide_spacing': 150,
+        'straighten': 'auto',
+        'map_rotation': 'auto',
         'closing': 3, 'radius': 24.0,
         'wps': [
             (-240, 355), (-590, 25), (-360, 125), (-155, 205), (-205, 40),
@@ -89,6 +153,13 @@ TRACK_SPECS = {
         ],
     },
     8: {
+        # aspal Object6521 dan variasinya; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
+        'method': 'route',
+        'materials': ('Object6521Mtl.002', 'Object6121Mtl.002', 'Object3521Mtl.002', 'Object821Mtl.002'),
+        'guide': 'guides/8.json',
+        'guide_spacing': 150,
+        'straighten': 'auto',
+        'map_rotation': 'auto',
         'closing': 3, 'radius': 18.0,
         'wps': [
             (-10, -450), (-15, -240), (-80, -220), (-195, -195), (-105, -145),
@@ -98,6 +169,13 @@ TRACK_SPECS = {
         ],
     },
     9: {
+        # aspal asph.003 dan variasinya; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
+        'method': 'route',
+        'materials': ('asph.003', 'asph_mid.001', 'asph_ext_new.001', 'asph_new.001'),
+        'guide': 'guides/9.json',
+        'guide_spacing': 150,
+        'straighten': 'auto',
+        'map_rotation': 'auto',
         'closing': 3, 'radius': 24.0,
         'wps': [
             (-952, 2655), (-1190, 2860), (-1335, 2810), (-1375, 2930), (-1255, 3040),
@@ -106,6 +184,13 @@ TRACK_SPECS = {
         ],
     },
     10: {
+        # aspal asphalt.001; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
+        'method': 'route',
+        'materials': ('asphalt.001',),
+        'guide': 'guides/10.json',
+        'guide_spacing': 150,
+        'straighten': 'auto',
+        'map_rotation': 'auto',
         'closing': 3, 'radius': 24.0,
         'wps': [
             (-368, 212), (-268, 65), (-155, -10), (185, -155), (265, -205), (-220, -595),
@@ -116,25 +201,215 @@ TRACK_SPECS = {
 }
 
 
+def smooth_adaptive(xz, strong_sigma=8.0, light_sigma=2.5):
+    """Haluskan garis: kuat di bagian lurus/tikungan lebar, ringan di tikungan tajam.
+
+    Getaran kecil garis hasil ukur membuat bantuan kemudi membelokkan mobil sendiri."""
+    from scipy import ndimage
+    strong = ndimage.gaussian_filter1d(xz, strong_sigma, axis=0, mode='wrap')
+    light = ndimage.gaussian_filter1d(xz, light_sigma, axis=0, mode='wrap')
+    big = ndimage.gaussian_filter1d(xz, 10, axis=0, mode='wrap')
+    heading = np.unwrap(np.arctan2(np.gradient(big[:, 1]), np.gradient(big[:, 0])))
+    radius = SPACING / np.maximum(np.abs(np.gradient(heading)), 1e-6)
+    weight = np.clip((radius - 45) / 105, 0, 1)
+    weight = ndimage.gaussian_filter1d(weight, 5, mode='wrap')
+    return light * (1 - weight[:, None]) + strong * weight[:, None]
+
+
+def straighten_range(xz, idx, taper=15):
+    """Ratakan titik-titik idx (berurutan) ke garis lurus (PCA), dengan peralihan halus di ujung."""
+    pts = xz[idx]
+    centre = pts.mean(0)
+    direction = np.linalg.svd(pts - centre)[2][0]
+    projected = centre + np.outer((pts - centre) @ direction, direction)
+    k = np.arange(len(idx))
+    weight = np.clip(np.minimum(k, len(idx) - 1 - k) / taper, 0, 1)
+    weight = 0.5 - 0.5 * np.cos(np.pi * weight)
+    out = xz.copy()
+    out[idx] = pts * (1 - weight[:, None]) + projected * weight[:, None]
+    return out
+
+
+def straighten_auto(xz, min_length=150.0, max_curve=1 / 700, max_bow=3.0):
+    """Cari bagian lintasan yang lurus lalu ratakan kelokan kecilnya.
+
+    Bagian lurus = lengkung garis yang sangat dihaluskan < max_curve sepanjang >= min_length,
+    dan garis itu menyimpang < max_bow meter dari garis lurus (tikungan panjang tidak tersentuh)."""
+    from scipy import ndimage
+    n = len(xz)
+    # skala besar (~60 m): kelokan kecil akibat runoff tidak dihitung sebagai tikungan
+    smooth = ndimage.gaussian_filter1d(xz, 30, axis=0, mode='wrap')
+    heading = np.unwrap(np.arctan2(np.gradient(smooth[:, 1]), np.gradient(smooth[:, 0])))
+    curve = np.abs(np.gradient(heading)) / SPACING
+    flat = curve < max_curve
+    if flat.all():
+        return xz, []
+    start = int(np.argmin(flat))  # mulai dari titik tidak lurus agar putaran tidak terbelah
+    runs, current = [], []
+    for step in range(n):
+        k = (start + step) % n
+        if flat[k]:
+            current.append(k)
+        elif current:
+            runs.append(current)
+            current = []
+    if current:
+        runs.append(current)
+    done = []
+    for run in runs:
+        if len(run) * SPACING < min_length:
+            continue
+        idx = np.array(run)
+        pts = smooth[idx]
+        centre = pts.mean(0)
+        direction = np.linalg.svd(pts - centre)[2][0]
+        offset = pts - centre
+        bow = np.abs(offset[:, 0] * direction[1] - offset[:, 1] * direction[0]).max()
+        if bow > max_bow:
+            continue
+        xz = straighten_range(xz, idx)
+        done.append((int(idx[0]), int(idx[-1])))
+    return xz, done
+
+
+def start_light_panels(track, xz, centre, material, reach=15.0):
+    """Panel lampu start di model: posisi, lebar, tinggi, dan arah hadap (ke grid)."""
+    names = [m.get('name') for m in track.materials]
+    if material not in names:
+        return []
+    a, b, c, m = track.triangles()
+    sel = m == names.index(material)
+    if not sel.any():
+        return []
+    a, b, c = a[sel], b[sel], c[sel]
+    cen = (a + b + c) / 3
+    normal = np.cross(b - a, c - a)
+    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
+    from scipy.spatial import cKDTree
+    dist, index = cKDTree(xz).query(cen[:, [0, 2]], distance_upper_bound=reach)
+    ok = np.isfinite(dist)
+    tangent = np.roll(xz, -2, 0) - np.roll(xz, 2, 0)
+    tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
+    panels = []
+    for i in np.unique(index[ok]):
+        group = ok & (index == i)
+        t = tangent[i]
+        facing = normal[group][:, [0, 2]] @ t
+        front = facing < -0.8  # sisi yang menghadap mobil yang datang
+        if front.sum() < 50:
+            continue
+        p = cen[group][front]
+        lateral = -(p[:, 0] - xz[i, 0]) * t[1] + (p[:, 2] - xz[i, 1]) * t[0]
+        along = (p[:, 0] - xz[i, 0]) * t[0] + (p[:, 2] - xz[i, 1]) * t[1]
+        lat0, lat1 = np.percentile(lateral, [1, 99])
+        h0, h1 = np.percentile(p[:, 1], [1, 99])
+        mid = (lat0 + lat1) / 2
+        x = xz[i, 0] + t[0] * along.min() - t[1] * mid
+        z = xz[i, 1] + t[1] * along.min() + t[0] * mid
+        panels.append({
+            'index': int(i),
+            'x': round(float(x), 2), 'z': round(float(z), 2), 'y': round(float((h0 + h1) / 2), 2),
+            'width': round(float(lat1 - lat0), 2), 'height': round(float(h1 - h0), 2),
+            # arah hadap panel = melawan arah balap
+            'heading': round(float(np.arctan2(-t[0], -t[1])), 4),
+        })
+    # gabungkan panel dari indeks yang bersebelahan
+    merged = []
+    for panel in sorted(panels, key=lambda p: p['index']):
+        if merged and abs(panel['index'] - merged[-1]['index']) <= 2:
+            continue
+        merged.append(panel)
+    return merged
+
+
 def build_course(track_id, track):
     spec = TRACK_SPECS[track_id]
     surfaces = Surfaces(track, not_road=spec.get('not_road', ()))
     wps = spec['wps']
-    xz, grid, width_mask, road, masks, depth = trace_waypoints(
-        surfaces, wps, closing=spec['closing'], radius=spec['radius']
-    )
+    exclude = ()
+    if spec.get('exclude'):
+        exclude = list(json.loads((Path(__file__).parent / spec['exclude']).read_text(encoding='utf-8')).values())
+    if spec.get('method') == 'medial':
+        debug = {}
+        xz, grid, width_mask, depth = find_loop(surfaces, debug=debug, materials=spec.get('materials'), exclude=exclude)
+        masks = debug['masks']
+    elif spec.get('method') == 'route':
+        # rute lewat waypoint, hanya di atas aspal lintasan (bukan paddock/jalan servis)
+        debug = {}
+        route_points = wps
+        if spec.get('guide'):
+            # garis panduan rapat (mis. garis lama yang bentuknya sudah benar): titik tiap ~80 m
+            guide = json.loads((Path(__file__).parent / spec['guide']).read_text(encoding='utf-8'))
+            g = np.column_stack([guide['x'], guide['z']])
+            g = orient(g, wps[0], wps[1])
+            seg = np.linalg.norm(np.diff(np.vstack([g, g[:1]]), axis=0), axis=1)
+            cum = np.concatenate([[0], np.cumsum(seg)])
+            route_points = [tuple(g[np.searchsorted(cum, d, side='right') - 1]) for d in np.arange(0, cum[-1] - 40, spec.get('guide_spacing', 80))]
+        xz, grid, width_mask, masks, depth = trace_route(surfaces, route_points, spec['materials'], exclude=exclude, debug=debug)
+        print(f"   bagian rute di luar aspal: {debug['offroad']:.1%}")
+    else:
+        xz, grid, width_mask, road, masks, depth = trace_waypoints(
+            surfaces, wps, closing=spec['closing'], radius=spec['radius']
+        )
     xz = resample(xz, SPACING)
     xz = smooth_loop(xz, 4)
     xz = orient(xz, wps[0], wps[1])
     xz = centre_on_road(xz, width_mask, grid)
-    xz = resample(xz, SPACING)
+    xz = resample(smooth_loop(xz, 8), SPACING)
+    band_materials = None
+    if spec.get('method') in ('medial', 'route'):
+        names = [m.get('name') for m in track.materials]
+        band_materials = [names.index(n) for n in spec.get('materials', ()) + spec.get('paint', ()) if n in names]
+        if band_materials:
+            from scipy import ndimage as nd
+            band_allowed = nd.binary_dilation(width_mask, iterations=2)
+            band_walls = obstacle_mask(track, grid, masks['ground'])
+            white_break = spec.get('white_break', True)
+            # tengah pita aspal di antara garis putih/kerb/tembok, bukan runoff atau pit lane
+            xz = resample(centre_on_bands(xz, grid, masks['material'], band_materials, surfaces.kinds, surfaces.colours,
+                                          allowed=band_allowed, obstacles=band_walls, white_break=white_break), SPACING)
+        if spec.get('edge_stripes'):
+            # garis tepi lintasan di model: tengah = antara garis tepi kiri dan kanan
+            xz = resample(centre_on_stripes(track, xz, spec['edge_stripes']), SPACING)
+        xz = resample(smooth_adaptive(xz), SPACING)
     xz = orient(xz, wps[0], wps[1])
+    if spec.get('straighten') == 'auto':
+        xz, straight_parts = straighten_auto(xz, max_bow=spec.get('straight_bow', 3.0))
+        print('   bagian lurus diratakan:', straight_parts)
+    if spec.get('smooth_jerk'):
+        # hilangkan patahan/zig-zag (termasuk sambungan lurusan) tanpa memotong tikungan
+        xz = resample(smooth_jerk(xz, spec['smooth_jerk']), SPACING)
+        xz = orient(xz, wps[0], wps[1])
     CACHE.mkdir(exist_ok=True)
     draw_map(track_id, grid, masks, path=xz, points=wps, out=CACHE / f'final{track_id}.png')
     heights, centre, left, right, normal = road_profile(surfaces, xz, width_mask, grid, LATERAL)
     wall_left, wall_right = wall_distances(track, xz, centre, normal)
     left = np.clip(smooth_loop(left[:, None], 3)[:, 0], 4.5, 22)
     right = np.clip(smooth_loop(right[:, None], 3)[:, 0], 4.5, 22)
+    if band_materials:
+        # Lebar lintasan = pita aspal di antara garis tepi (runoff tidak termasuk).
+        from scipy import ndimage as nd
+        start, end, _ = track_bands(xz, grid, masks['material'], band_materials, surfaces.kinds, surfaces.colours, allowed=band_allowed,
+                                    obstacles=band_walls, white_break=white_break)
+        for values, band in ((left, -start), (right, end)):
+            ok = np.isfinite(band) & (band > 2)
+            filled = np.where(ok, band, values)
+            filled = nd.minimum_filter1d(filled, 5, mode='wrap')
+            filled = nd.gaussian_filter1d(filled, 2, mode='wrap')
+            values[:] = np.clip(filled, 3.5, 14)
+        print('   lebar pita aspal: median', float(np.median(left + right)), 'min', float((left + right).min()))
+    if spec.get('edge_stripes'):
+        from scipy import ndimage as nd
+        sl, sr = edge_stripes(track, xz, spec['edge_stripes'])
+        for values, edge in ((left, -sl), (right, sr)):
+            ok = np.isfinite(edge)
+            filled = np.where(ok, edge + 0.5, values)
+            filled = nd.gaussian_filter1d(nd.minimum_filter1d(filled, 5, mode='wrap'), 2, mode='wrap')
+            values[:] = np.clip(filled, 3.5, 12)
+        print('   garis tepi ditemukan di', f'{np.isfinite(sl + sr).mean():.0%}', 'titik; lebar median', float(np.median(left + right)))
+    # Aspal di balik tembok (runoff berpagar) bukan bagian lintasan: lebar dibatasi tembok.
+    left = np.maximum(np.minimum(left, wall_left - 1.2), 3.5)
+    right = np.maximum(np.minimum(right, wall_right - 1.2), 3.5)
     wall_left = np.maximum(wall_left, left + 1.5)
     wall_right = np.maximum(wall_right, right + 1.5)
     relative = np.round((heights - centre[:, None]) * 100).astype(int)
@@ -151,6 +426,11 @@ def build_course(track_id, track):
         'lateral': LATERAL.tolist(),
         'heights': relative.reshape(-1).tolist(),
     }
+    if spec.get('grid'):
+        data['grid'] = [{'s': s_, 'lane': lane} for s_, lane in spec['grid']]
+    if spec.get('start_lights'):
+        data['startLights'] = start_light_panels(track, xz, centre, spec['start_lights'])
+        print('   panel lampu start:', data['startLights'])
     length = float(np.sum(np.linalg.norm(np.diff(np.vstack([xz, xz[:1]]), axis=0), axis=1)))
     return data, length
 
@@ -162,23 +442,30 @@ def write_layouts():
         '',
         'export type TrackLayout = {',
         '  width: number;',
+        '  /** Putaran peta (radian) agar denah tampil seperti peta resmi; tanpa pencerminan. */',
+        '  rotation?: number;',
         '  /** Titik tengah lintasan berurutan sesuai arah balap: x, z, tinggi (meter). */',
         '  points: number[];',
         '};',
         '',
         'export const layouts: Record<number, TrackLayout> = {',
     ]
-    for track_id in sorted(FILES):
+    ids = sorted(int(p.stem) for p in TARGET.glob('*.json') if p.stem.isdigit())
+    for track_id in ids:
         path = TARGET / f'{track_id}.json'
-        if not path.exists():
-            continue
         data = json.loads(path.read_text(encoding='utf-8'))
         step = 4
         values = []
         for i in range(0, len(data['x']), step):
             values += [round(data['x'][i], 1), round(data['z'][i], 1), round(data['y'][i], 1)]
         width = round(float(np.median(np.array(data['roadLeft']) + np.array(data['roadRight']))), 1)
-        lines.append(f'  {track_id}: {{ width: {width}, points: [{",".join(str(v) for v in values)}] }},')
+        rotation = ''
+        if TRACK_SPECS.get(track_id, {}).get('map_rotation') == 'auto':
+            # arah balap di garis start menghadap ke kiri peta (lurusan utama mendatar)
+            dx = data['x'][40] - data['x'][0]
+            dz = data['z'][40] - data['z'][0]
+            rotation = f' rotation: {np.pi - np.arctan2(dz, dx):.4f},'
+        lines.append(f'  {track_id}: {{ width: {width},{rotation} points: [{",".join(str(v) for v in values)}] }},')
     lines.append('};')
     (ROOT / 'lib' / 'track-layouts.ts').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 

@@ -189,7 +189,8 @@ def build_model(track, target, max_texture=1024):
             accessor = {'bufferView': add_view(values.tobytes(), 34962, stride), 'count': len(values)}
             if name == 'POSITION':
                 accessor.update(componentType=5122, type='VEC3', normalized=True,
-                                min=(values[:, :3].min(0) / 32767).tolist(), max=(values[:, :3].max(0) / 32767).tolist())
+                                # min/max dalam nilai bilangan bulat mentah (spesifikasi glTF); three.js menormalkannya sendiri
+                                min=values[:, :3].min(0).tolist(), max=values[:, :3].max(0).tolist())
             elif name == 'NORMAL':
                 accessor.update(componentType=5120, type='VEC3', normalized=True)
             else:
