@@ -8,9 +8,11 @@ export type UpgradeLevels = Record<UpgradeStat, number>;
 
 type Selection = {
   car: string;
-  color: string | null;
+  /** Cat disimpan per mobil agar pilihan satu mobil tidak mengubah mobil lain. */
+  colors: Record<string, string>;
   track: number;
   sound: boolean;
+  music: boolean;
   /** Jalur hijau: panah garis balap di aspal. */
   racingLine: boolean;
   upgrades: Record<string, UpgradeLevels>;
@@ -22,7 +24,7 @@ const MAX_UPGRADE_LEVEL = 3;
 const UPGRADE_AMOUNT = 4;
 const STAT_KEYS: UpgradeStat[] = ['speed', 'acceleration', 'handling'];
 const emptyUpgrades = (): UpgradeLevels => ({ speed: 0, acceleration: 0, handling: 0 });
-const defaults: Selection = { car: cars[14].slug, color: null, track: tracks[0].id, sound: true, racingLine: true, upgrades: {} };
+const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {} };
 
 function readUpgrades(value: unknown): Record<string, UpgradeLevels> {
   if (!value || typeof value !== 'object') return {};
@@ -55,11 +57,22 @@ function useSelection() {
     try {
       const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null');
       if (saved) {
+        const colors: Record<string, string> = {};
+        if (saved.colors && typeof saved.colors === 'object') {
+          for (const item of cars) {
+            const value = (saved.colors as Record<string, unknown>)[item.slug];
+            if (paintColors.some(paint => paint.value === value)) colors[item.slug] = value as string;
+          }
+        } else if (paintColors.some(paint => paint.value === saved.color) && cars.some(c => c.slug === saved.car)) {
+          // Migrasi pilihan warna lama: pertahankan warna pada mobil yang sedang dipilih.
+          colors[saved.car] = saved.color;
+        }
         setSelection({
           car: cars.some(c => c.slug === saved.car) ? saved.car : defaults.car,
-          color: paintColors.some(c => c.value === saved.color) ? saved.color : null,
+          colors,
           track: tracks.some(t => t.id === saved.track) ? saved.track : defaults.track,
           sound: saved.sound !== false,
+          music: saved.music !== false,
           racingLine: saved.racingLine !== false,
           upgrades: readUpgrades(saved.upgrades),
         });
@@ -80,6 +93,15 @@ function useSelection() {
   }, [ready, selection]);
 
   const update = useCallback((patch: Partial<Selection>) => setSelection(previous => ({ ...previous, ...patch })), []);
+  const updateMusic = useCallback((music: boolean) => setSelection(previous => ({ ...previous, music })), []);
+  const [raceLoaded, setRaceLoaded] = useState(false);
+  const setRaceIsLoaded = useCallback((loaded: boolean) => setRaceLoaded(loaded), []);
+  const updateColor = useCallback((color: string | null) => setSelection(previous => {
+    const colors = { ...previous.colors };
+    if (paintColors.some(paint => paint.value === color)) colors[previous.car] = color!;
+    else delete colors[previous.car];
+    return { ...previous, colors };
+  }), []);
   const upgrade = useCallback((stat: UpgradeStat) => setSelection(previous => {
     const baseCar = cars.find(item => item.slug === previous.car)!;
     const levels = previous.upgrades[previous.car] ?? emptyUpgrades();
@@ -106,17 +128,22 @@ function useSelection() {
     () => ({
       ready,
       car,
-      color: selection.color,
+      color: selection.colors[selection.car] ?? null,
       track: tracks.find(t => t.id === selection.track)!,
       sound: selection.sound,
+      music: selection.music,
+      raceLoaded,
       racingLine: selection.racingLine,
       upgradeLevels,
       upgradePoints,
       upgrade,
       resetUpgrades,
       update,
+      updateColor,
+      updateMusic,
+      setRaceLoaded: setRaceIsLoaded,
     }),
-    [ready, selection, car, upgradeLevels, upgradePoints, upgrade, resetUpgrades, update],
+    [ready, selection, car, upgradeLevels, upgradePoints, upgrade, resetUpgrades, update, updateColor, updateMusic, raceLoaded, setRaceIsLoaded],
   );
 }
 

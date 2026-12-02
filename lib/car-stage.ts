@@ -8,6 +8,7 @@ export type CarStage = {
   setCar: (url: string, onProgress?: (percent: number) => void) => Promise<CarInfo | null>;
   /** null = warna asli dari model. */
   setColor: (color: string | null) => void;
+  setDriverVisible: (visible: boolean) => Promise<void>;
   snapshot: () => string;
   dispose: () => void;
 };
@@ -71,10 +72,10 @@ export async function createCarStage(
         transparent: true,
         depthWrite: false,
       }),
-      -0.02,
+      -0.06,
     );
-    flat(new THREE.RingGeometry(2.72, 2.75, 128), new THREE.MeshBasicMaterial({ color: 0xff2d3b, transparent: true, opacity: 0.75 }), -0.01);
-    flat(new THREE.RingGeometry(3.12, 3.128, 128), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.14 }), -0.01);
+    flat(new THREE.RingGeometry(2.72, 2.75, 128), new THREE.MeshBasicMaterial({ color: 0xff2d3b, transparent: true, opacity: 0.75 }), -0.035);
+    flat(new THREE.RingGeometry(3.1, 3.124, 128), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.11 }), -0.04);
   }
 
   const shadow = flat(
@@ -84,7 +85,7 @@ export async function createCarStage(
       transparent: true,
       depthWrite: false,
     }),
-    0,
+    -0.015,
   );
   shadow.visible = false;
 
@@ -149,6 +150,35 @@ export async function createCarStage(
   let car: Awaited<ReturnType<typeof createCar>> | null = null;
   let color: string | null = null;
   let request = 0;
+  let driverVisible = false;
+  let driverSourcePromise: Promise<any> | null = null;
+  let currentDriver: any = null;
+
+  // Driver duduk (pose dipanggang oleh scripts/build_seated_driver.py) + posisi kursi per mobil
+  // (scripts/build_driver_seats.py). Koordinat kursi: mobil dipusatkan, roda di y=0, sisi terpanjang 4, depan +z.
+  type Seat = { x: number; y: number; z: number; s: number };
+  let currentFile = '';
+  const loadDriver = () => {
+    driverSourcePromise ??= Promise.all([
+      import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-seated.glb?v=1')),
+      fetch('/models/race-driver-seated.json?v=1').then(r => r.json()),
+      fetch('/models/driver-seats.json?v=1').then(r => r.json()),
+    ]).then(([gltf, meta, seats]) => ({ scene: gltf.scene, hip: meta.hip as number[], seats: seats as Record<string, Seat> }));
+    return driverSourcePromise;
+  };
+
+  const addDriver = (group: any, scale: number) => loadDriver().then(({ scene: source, hip, seats }) => {
+    if (!driverVisible || dead || group !== current || currentDriver?.parent === group) return;
+    // Mobil tanpa data kursi: perkiraan umum kabin mobil sport (kursi kiri, sedikit di belakang tengah).
+    const seat: Seat = seats[currentFile] ?? { x: 0.32, y: 0.225, z: 0.1, s: 0.32 };
+    const driver = source.clone(true);
+    driver.scale.setScalar(seat.s / scale);
+    driver.position.set((seat.x - hip[0] * seat.s) / scale, (seat.y - hip[1] * seat.s) / scale, (seat.z - hip[2] * seat.s) / scale);
+    group.add(driver);
+    currentDriver = driver;
+    renderer.compileAsync(driver, camera, scene).catch(() => {});
+    renderer.render(scene, camera);
+  });
 
   const clearCar = () => {
     if (!current) return;
@@ -163,7 +193,7 @@ export async function createCarStage(
   return {
     async setCar(url, onProgress) {
       const id = ++request;
-      clearCar();
+      const file = decodeURIComponent(url.split('?')[0].split('/').pop() ?? '');
       const next = await createCar(url, percent => id === request && onProgress?.(percent));
       if (dead || id !== request) {
         next.dispose();
@@ -198,15 +228,31 @@ export async function createCarStage(
       if (previous) scene.remove(previous);
       previousCar?.dispose();
       current = group;
+      currentFile = file;
+      currentDriver = null;
       car = next;
       car.setColor(color);
       shadow.scale.set(size.x * scale * 1.35, size.z * scale * 1.25, 1);
       shadow.visible = true;
+      // Render satu kali sebelum viewer melepas status loading agar tekstur dan shader siap ditampilkan.
+      renderer.render(scene, camera);
+      if (driverVisible) await addDriver(group, scale);
       return { paintable: car.paintable };
     },
     setColor(next) {
       color = next;
       car?.setColor(color);
+    },
+    async setDriverVisible(visible) {
+      driverVisible = visible;
+      if (!visible) {
+        if (currentDriver) currentDriver.visible = false;
+      } else if (currentDriver) {
+        currentDriver.visible = true;
+      } else if (current) {
+        await addDriver(current, current.scale.x);
+      }
+      renderer.render(scene, camera);
     },
     snapshot() {
       renderer.render(scene, camera);

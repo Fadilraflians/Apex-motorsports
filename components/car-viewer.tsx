@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { carUrl } from '@/lib/car-loader';
+import { carUrl, prefetchCar } from '@/lib/car-loader';
 import { createCarStage, type CarStage } from '@/lib/car-stage';
 
 type Load = { state: 'loading' | 'ready' | 'error'; progress: number };
@@ -11,12 +11,18 @@ type Props = {
   color: string | null;
   zoom?: boolean;
   onPaintable?: (paintable: boolean) => void;
+  showDriver?: boolean;
 };
 
-export default function CarViewer({ file, color, zoom = true, onPaintable }: Props) {
+export default function CarViewer({ file, color, zoom = true, onPaintable, showDriver = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<CarStage | null>(null);
   const [load, setLoad] = useState<Load>({ state: 'loading', progress: 0 });
+  const [hasShownModel, setHasShownModel] = useState(false);
+
+  useEffect(() => {
+    prefetchCar(file);
+  }, [file]);
 
   useEffect(() => {
     let dead = false;
@@ -40,6 +46,10 @@ export default function CarViewer({ file, color, zoom = true, onPaintable }: Pro
   }, [stage, color]);
 
   useEffect(() => {
+    void stage?.setDriverVisible(showDriver);
+  }, [stage, showDriver]);
+
+  useEffect(() => {
     if (!stage) return;
     let stale = false;
     setLoad({ state: 'loading', progress: 0 });
@@ -48,6 +58,7 @@ export default function CarViewer({ file, color, zoom = true, onPaintable }: Pro
       .then(info => {
         if (stale || !info) return;
         setLoad({ state: 'ready', progress: 100 });
+        setHasShownModel(true);
         onPaintable?.(info.paintable);
       })
       .catch(() => !stale && setLoad({ state: 'error', progress: 0 }));
@@ -58,7 +69,7 @@ export default function CarViewer({ file, color, zoom = true, onPaintable }: Pro
 
   return (
     <div className="car-viewer">
-      <div className="car-viewer-canvas" ref={host} />
+      <div className={`car-viewer-canvas ${hasShownModel ? 'is-ready' : ''}`} ref={host} />
       {load.state !== 'ready' && (
         <div className="viewer-status" role="status">
           {load.state === 'loading' ? (

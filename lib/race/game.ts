@@ -36,6 +36,8 @@ export type Hud = {
   lightColor: LightColor;
   go: boolean;
   lap: number;
+  /** Kemajuan putaran berjalan, 0..1. */
+  lapProgress: number;
   position: number;
   total: number;
   speed: number;
@@ -171,8 +173,23 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   world.scene.add(camera);
   world.scene.environment = environment;
   world.scene.environmentIntensity = 0.55;
+  let raceGroups: any[] = [];
+  let raceShadows: any[] = [];
+  let raceModels: Awaited<ReturnType<typeof createCar>>[] = [];
+  let shadowTexture: any = null;
+  let sceneDestroyed = false;
 
   const destroyScene = () => {
+    if (sceneDestroyed) return;
+    sceneDestroyed = true;
+    // Mobil berbagi geometri dengan cache GLTF; keluarkan dari arena sebelum membersihkan lintasan.
+    raceGroups.forEach(group => world.scene.remove(group));
+    raceShadows.forEach(shadow => {
+      shadow.geometry?.dispose();
+      shadow.material?.dispose();
+    });
+    raceModels.forEach(model => model.dispose());
+    shadowTexture?.dispose();
     disposeTree(cockpit);
     world.dispose();
     environment.dispose();
@@ -194,12 +211,13 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 128, 128);
   }
-  const shadowTexture = new THREE.CanvasTexture(shadowCanvas);
+  shadowTexture = new THREE.CanvasTexture(shadowCanvas);
 
   const models = await carsPromise.catch(error => {
     destroyScene();
     throw error;
   });
+  raceModels = models;
   if (cancelled()) {
     destroyScene();
     return null;
@@ -228,6 +246,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     shadow.position.y = 0.04;
     group.add(shadow);
     world.scene.add(group);
+    raceGroups.push(group);
+    raceShadows.push(shadow);
     return { group, height: size.y * scale };
   });
 
@@ -601,7 +621,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   /* ---------- Peta kecil ---------- */
   const mapContext = map.getContext('2d')!;
   const SIZE = 220;
-  map.width = map.height = SIZE;
+  const MAP_RES = 2;
+  map.width = map.height = SIZE * MAP_RES;
+  mapContext.scale(MAP_RES, MAP_RES);
   // Peta diputar (tanpa dicerminkan) sama seperti denah di menu.
   const rotation = layouts[options.trackId]?.rotation ?? 0;
   const cr = Math.cos(rotation);
@@ -636,22 +658,45 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const drawMap = () => {
     mapContext.clearRect(0, 0, SIZE, SIZE);
     mapContext.lineJoin = 'round';
-    mapContext.strokeStyle = 'rgba(0,0,0,.65)';
-    mapContext.lineWidth = 9;
+    mapContext.lineCap = 'round';
+    mapContext.strokeStyle = 'rgba(0,0,0,.55)';
+    mapContext.lineWidth = 12;
     mapContext.stroke(outline);
-    mapContext.strokeStyle = '#ffffff';
-    mapContext.lineWidth = 3.5;
+    mapContext.strokeStyle = '#4a5266';
+    mapContext.lineWidth = 7;
     mapContext.stroke(outline);
+    mapContext.strokeStyle = '#eef1f7';
+    mapContext.lineWidth = 2.5;
+    mapContext.stroke(outline);
+    // garis start: strip kotak-kotak tegak lurus lintasan
     const start = toMap(course.x[0], course.z[0]);
-    mapContext.fillStyle = '#ff2d3b';
-    mapContext.fillRect(start[0] - 3, start[1] - 3, 6, 6);
-    racers.forEach(racer => {
+    const next = toMap(course.x[3], course.z[3]);
+    const angle = Math.atan2(next[1] - start[1], next[0] - start[0]);
+    mapContext.save();
+    mapContext.translate(...start);
+    mapContext.rotate(angle);
+    for (let row = 0; row < 4; row++) {
+      for (let column = 0; column < 2; column++) {
+        mapContext.fillStyle = (row + column) % 2 ? '#0b0d12' : '#ffffff';
+        mapContext.fillRect(column * 3 - 3, row * 3 - 6, 3, 3);
+      }
+    }
+    mapContext.restore();
+    // lawan dulu, pemain paling atas
+    [...racers].sort((a, b) => Number(a.you) - Number(b.you)).forEach(racer => {
+      const [x, y] = toMap(racer.x, racer.z);
+      if (racer.you) {
+        mapContext.beginPath();
+        mapContext.arc(x, y, 11, 0, Math.PI * 2);
+        mapContext.fillStyle = 'rgba(255,48,69,.3)';
+        mapContext.fill();
+      }
       mapContext.beginPath();
-      mapContext.arc(...toMap(racer.x, racer.z), racer.you ? 6.5 : 5, 0, Math.PI * 2);
-      mapContext.fillStyle = racer.you ? '#ff2d3b' : '#ffd21c';
+      mapContext.arc(x, y, racer.you ? 6 : 4.5, 0, Math.PI * 2);
+      mapContext.fillStyle = racer.you ? '#ff3045' : '#ffd21c';
       mapContext.fill();
       mapContext.lineWidth = 2;
-      mapContext.strokeStyle = '#08090d';
+      mapContext.strokeStyle = racer.you ? '#ffffff' : '#08090d';
       mapContext.stroke();
     });
   };
@@ -669,6 +714,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       lightColor,
       go: phase === 'racing' && raceTime < 1.4,
       lap: clamp(player.laps + 1, 1, options.laps),
+      lapProgress: clamp((player.progress - player.laps * course.length) / course.length, 0, 1),
       position: ordered().indexOf(player) + 1,
       total: racers.length,
       speed: Math.round(speed * 3.6),
@@ -814,9 +860,15 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       moveCamera(dt);
       world.update(camera, dt);
       racingLine.update(player.s, Math.abs(player.v));
+      const braking = input.brake ? 1 : 0;
+      const throttle = input.gas && !input.brake ? 1 : 0;
+      const engineRpm = phase === 'countdown'
+        ? (throttle ? 0.75 : 0.12)
+        : clamp(0.16 + Math.min(1, Math.abs(player.v) / top) * 0.58 + throttle * 0.3 - braking * 0.2, 0.08, 0.98);
       audio.engine(
-        phase === 'countdown' ? (input.gas ? 0.75 : 0.12) : (Math.abs(player.v) % (top / 7)) / (top / 7) * 0.65 + (Math.abs(player.v) / top) * 0.35,
-        input.gas ? 1 : 0,
+        engineRpm,
+        throttle,
+        braking,
       );
     }
     renderer.render(world.scene, camera);
@@ -837,7 +889,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     window.removeEventListener('blur', release);
     document.removeEventListener('visibilitychange', hidden);
     audio.close();
-    shadowTexture.dispose();
     destroyScene();
   };
 

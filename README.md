@@ -40,3 +40,7 @@ Foto sirkuit di menu ada di `public/tracks/{id}.webp`, dan layar memuat sebelum 
 Gambar daftar mobil ada di `public/thumbs` (nama file sama dengan model di `public/cars`). Saat menambah mobil baru, tambahkan juga gambarnya. Nilai kecepatan, akselerasi, dan handling adalah angka permainan, bukan data pabrikan.
 
 HTML lama tetap tersedia di `Lamborghini Aventador Racing.html` sebagai sumber gameplay Three.js yang perlu dipakai saat porting tahap berikutnya. Tampilan sebelumnya dicadangkan di `_backup-tampilan-lama`.
+
+### Atribusi aset
+
+`public/models/race-driver.glb` — “Race Car Driver - Low Poly” oleh tomkart, dari [Sketchfab](https://sketchfab.com/3d-models/race-car-driver-low-poly-0fedfae53537473ba2ee3d9b722e0c66), berlisensi [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Aset ditampilkan secara opsional di showroom garasi.

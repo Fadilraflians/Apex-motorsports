@@ -228,8 +228,8 @@ addEventListener("keyup",e=>keys[e.code]=0);
 [["bl","l"],["br","r"],["bg","g"],["bb","b"]].forEach(([id,k])=>{const b=$(id);b.onpointerdown=e=>{tc[k]=1;audio();b.setPointerCapture(e.pointerId)};b.onpointerup=b.onpointercancel=()=>tc[k]=0});
 const inp=()=>({l:keys.ArrowLeft||keys.KeyA||tc.l,r:keys.ArrowRight||keys.KeyD||tc.r,g:keys.ArrowUp||keys.KeyW||tc.g,b:keys.ArrowDown||keys.KeyS||tc.b});
 function recover(){const o=at(player.idx/N*L,0);Object.assign(player,{x:o.x,z:o.z,h:o.h,v:0});}
-let au,osc,gn,mute=false;
-function audio(){if(au)return;try{au=new AudioContext();osc=au.createOscillator();osc.type="sawtooth";const f=au.createBiquadFilter();f.type="lowpass";f.frequency.value=700;gn=au.createGain();gn.gain.value=0;osc.connect(f);f.connect(gn);gn.connect(au.destination);osc.start()}catch(e){au=null}}
+let au,osc,osc2,sub,filter,gn,engineGain,mute=false;
+function audio(){if(au)return;try{au=new AudioContext();filter=au.createBiquadFilter();filter.type="lowpass";filter.frequency.value=900;filter.Q.value=.8;engineGain=au.createGain();engineGain.gain.value=0;gn=au.createGain();gn.gain.value=0;osc=au.createOscillator();osc.type="sawtooth";osc2=au.createOscillator();osc2.type="sawtooth";sub=au.createOscillator();sub.type="triangle";const mix=au.createGain();mix.gain.value=.42;const mix2=au.createGain();mix2.gain.value=.16;const mixSub=au.createGain();mixSub.gain.value=.32;osc.connect(mix);osc2.connect(mix2);sub.connect(mixSub);mix.connect(filter);mix2.connect(filter);mixSub.connect(filter);filter.connect(engineGain);engineGain.connect(gn);gn.connect(au.destination);osc.start();osc2.start();sub.start()}catch(e){au=null}}
 function start(){audio();$("menu").hidden=true;reset();state="count";cdown=3.6;best_=0}
 
 // ---- minimap ----
@@ -275,7 +275,19 @@ renderer.setAnimationLoop(()=>{
   cam.lookAt(cam.position.x+fw.x*20+c*p.steer*2.5,EYE[1]-.4,cam.position.z+fw.z*20-s*p.steer*2.5)}
  else{if(state=="count")camH=p.h;camH+=Math.atan2(Math.sin(p.h-camH),Math.cos(p.h-camH))*(1-Math.exp(-dt*6));cam.position.set(p.x-Math.sin(camH)*5.2,2.05,p.z-Math.cos(camH)*5.2);cam.lookAt(p.x+fw.x*4,.9,p.z+fw.z*4)}
  const pov=camMode==1&&state!="menu";cam.near=pov?.05:.1;cam.fov=(pov?74:62)+Math.min(p.v,78)*(pov?.2:.08);cam.updateProjectionMatrix();
- if(au){const g=Math.min(5,Math.floor(Math.abs(p.v)/15)),r=Math.min(1,(Math.abs(p.v)-g*15)/15+.2);osc.frequency.value=45+r*130+g*8;gn.gain.value=mute?0:.025+.04*(I.g?1:0)}
+ if(au){
+  const speed=Math.min(1,Math.abs(p.v)/78),throttle=I.g?1:0;
+  // Keep engine RPM continuous at top speed; avoid a periodic limiter pulse.
+  const rpm=110+speed*74+throttle*24;
+  const targetHz=55+rpm*1.05;
+  const now=au.currentTime;
+  osc.frequency.setTargetAtTime(targetHz,now,.09);
+  osc2.frequency.setTargetAtTime(targetHz*2,now,.09);
+  sub.frequency.setTargetAtTime(targetHz*.5,now,.1);
+  filter.frequency.setTargetAtTime(650+throttle*1050+speed*450,now,.12);
+  engineGain.gain.setTargetAtTime(.24+throttle*.18+speed*.08,now,.1);
+  gn.gain.setTargetAtTime(mute?0:.12,now,.04)
+ }
  $("kmh").textContent=Math.round(Math.abs(p.v)*3.6);$("gr").textContent=p.v<-.5?"R":Math.abs(p.v)<.5?"N":Math.min(5,Math.floor(p.v/15))+1;
  $("lap").textContent=Math.min(3,p.lap)+"/3";$("pos").textContent=rank()+"/4";
  $("tm").textContent=state=="race"?fmt(tNow-lapStart):state=="done"?fmt(tNow-t0):"0:00.0";

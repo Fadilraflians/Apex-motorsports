@@ -1,6 +1,6 @@
 /** Model sirkuit ringan hasil scripts/build_track_models.py dari folder Track. */
 /** Naikkan setiap kali scripts/build_track_models.py dijalankan ulang, agar cache browser tidak memakai berkas lama. */
-export const TRACK_DATA_VERSION = 12;
+export const TRACK_DATA_VERSION = 13;
 export const trackModelUrl = (trackId: number) => `/tracks/3d/${trackId}.glb?v=${TRACK_DATA_VERSION}`;
 
 /** Unduh model arena secara bertahap, agar indikator tampil dan unduhan bisa dihentikan saat batal. */

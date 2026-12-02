@@ -886,7 +886,7 @@ def obstacle_mask(track, grid, ground, low=0.5, high=1.6):
     return mask
 
 
-def edge_stripes(track, xz, material, reach=14.0):
+def edge_stripes(track, xz, material, reach=14.0, min_side=1.0):
     """Posisi garis tepi lintasan (material garis tepi) kiri/kanan tiap titik: (kiri, kanan) atau NaN."""
     names = [m.get('name') for m in track.materials]
     n = len(xz)
@@ -908,8 +908,8 @@ def edge_stripes(track, xz, material, reach=14.0):
         along = q @ tangent[i]
         lateral = q @ np.array([-tangent[i, 1], tangent[i, 0]])
         near = np.abs(along) < 2
-        l = lateral[near & (lateral < -1.0)]
-        r = lateral[near & (lateral > 1.0)]
+        l = lateral[near & (lateral < -min_side)]
+        r = lateral[near & (lateral > min_side)]
         if len(l) and len(r) and 6 < r.min() - l.max() < 22:
             left[i], right[i] = l.max(), r.min()
     return left, right
@@ -953,3 +953,58 @@ def smooth_jerk(xz, lam=2000.0):
     D = D.tocsr()
     A = (identity(n, format='csr') + lam * (D.T @ D)).tocsc()
     return np.column_stack([spsolve(A, xz[:, 0]), spsolve(A, xz[:, 1])])
+
+
+def _jerk_matrix(n):
+    from scipy.sparse import coo_matrix
+    i = np.arange(n)
+    rows = np.repeat(i, 4)
+    cols = ((i[:, None] + np.arange(4)) % n).reshape(-1)
+    data = np.tile([-1.0, 3.0, -3.0, 1.0], n)
+    return coo_matrix((data, (rows, cols)), shape=(n, n)).tocsr()
+
+
+def fit_to_stripes(track, xz, material, lam=3000.0, iters=8, reach=14.0):
+    """Garis halus yang mengikuti TENGAH antara garis tepi kiri/kanan.
+
+    Tiap iterasi: cari garis tepi di kedua sisi, target = titik tengahnya (pencilan dibuang), lalu
+    selesaikan min sum w|p - target|^2 + lam |selisih ke-3|^2. Titik tanpa garis tepi ditahan lemah
+    di posisinya sekarang."""
+    from scipy import ndimage as nd
+    from scipy.sparse import diags, identity
+    from scipy.sparse.linalg import spsolve
+    n = len(xz)
+    DtD = _jerk_matrix(n)
+    DtD = (DtD.T @ DtD).tocsc()
+    for it in range(iters):
+        left, right = edge_stripes(track, xz, material, reach=reach, min_side=0.25)
+        tangent = np.roll(xz, -2, 0) - np.roll(xz, 2, 0)
+        tangent /= np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-9)
+        normal = np.column_stack([-tangent[:, 1], tangent[:, 0]])
+        shift = (left + right) / 2
+        width = right - left
+        valid = np.isfinite(shift)
+        # pencilan: lompatan tengah/lebar dibanding tetangga
+        filled = np.where(valid, shift, np.nan)
+        med = nd.generic_filter(np.nan_to_num(filled, nan=0.0), np.median, size=9, mode='wrap')
+        wmed = nd.generic_filter(np.nan_to_num(np.where(valid, width, np.nan), nan=0.0), np.median, size=9, mode='wrap')
+        cnt = nd.uniform_filter1d(valid.astype(float), 9, mode='wrap')
+        valid &= (cnt > 0.5) & (np.abs(shift - med) < 1.2) & (np.abs(width - wmed) < 2.0)
+        target = xz + normal * np.where(valid, shift, 0.0)[:, None]
+        w = np.where(valid, 1.0, 0.03)
+        A = (diags(w) + lam * DtD).tocsc()
+        new = np.column_stack([spsolve(A, w * target[:, 0]), spsolve(A, w * target[:, 1])])
+        move = np.linalg.norm(new - xz, axis=1)
+        xz = new
+        print(f'   pas tengah iter {it}: garis tepi {valid.mean():.0%}, rata2 geser {np.abs(shift[valid]).mean():.2f} m, maks {np.abs(shift[valid]).max():.2f} m, gerak {move.max():.2f}')
+    return xz
+
+
+def stripe_report(track, xz, material, margin=2.0):
+    """Titik di mana garis keluar dari tengah / terlalu dekat garis tepi."""
+    left, right = edge_stripes(track, xz, material, min_side=0.0)
+    ok = np.isfinite(left + right)
+    off = np.where(ok, (left + right) / 2, 0.0)
+    near = np.where(ok, np.minimum(-left, right), 99)
+    bad = np.where(ok & ((np.abs(off) > 1.0) | (near < margin)))[0]
+    return ok, off, near, bad

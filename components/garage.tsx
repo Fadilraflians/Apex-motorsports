@@ -9,12 +9,13 @@ import CarViewer from './car-viewer';
 import { useGame, type UpgradeStat } from './game-state';
 
 export default function Garage() {
-  const { ready, car, color, update, upgradeLevels, upgradePoints, upgrade, resetUpgrades } = useGame();
+  const { ready, car, color, update, updateColor, upgradeLevels, upgradePoints, upgrade, resetUpgrades } = useGame();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('SEMUA');
   const [brand, setBrand] = useState('SEMUA');
   const [paintable, setPaintable] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
+  const [showDriver, setShowDriver] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const showroom = useRef<HTMLElement>(null);
 
@@ -144,11 +145,16 @@ export default function Garage() {
           <small>{car.brand} <span>///</span> {car.category}</small>
           <h2>{car.name}</h2>
         </div>
-        <button className="showroom-fullscreen" onClick={toggleFullscreen} aria-label={fullscreen ? 'Tutup tampilan penuh' : 'Lihat mobil layar penuh'} title={fullscreen ? 'Tutup tampilan penuh (Esc)' : 'Lihat mobil layar penuh'}>
-          <span aria-hidden="true">{fullscreen ? '×' : '⛶'}</span>
-          {fullscreen ? 'Tutup' : 'Lihat detail'}
-        </button>
-        {ready && <CarViewer file={car.file} color={color} onPaintable={onPaintable} />}
+        <div className="showroom-controls">
+          <button className="driver-toggle" aria-pressed={showDriver} onClick={() => setShowDriver(value => !value)}>
+            {showDriver ? 'Sembunyikan driver' : 'Tampilkan driver'}
+          </button>
+          <button className="showroom-fullscreen" onClick={toggleFullscreen} aria-label={fullscreen ? 'Tutup tampilan penuh' : 'Lihat mobil layar penuh'} title={fullscreen ? 'Tutup tampilan penuh (Esc)' : 'Lihat mobil layar penuh'}>
+            <span aria-hidden="true">{fullscreen ? '×' : '⛶'}</span>
+            {fullscreen ? 'Tutup' : 'Lihat detail'}
+          </button>
+        </div>
+        {ready && <CarViewer file={car.file} color={color} onPaintable={onPaintable} showDriver={showDriver} />}
         <p className="showroom-hint">Seret untuk memutar · gulir untuk zoom</p>
         <div className="showroom-bar">
           <button className="arrow-button" onClick={() => step(-1)} aria-label="Mobil sebelumnya">←</button>
@@ -157,7 +163,7 @@ export default function Garage() {
               <fieldset className="paint-mod" aria-label="Modifikasi cat mobil">
                 <legend>Modifikasi cat</legend>
                 <div className="swatches" role="group" aria-label="Warna mobil">
-                  <button className="swatch-original" aria-pressed={color === null} onClick={() => update({ color: null })}>Asli</button>
+                  <button className="swatch-original" aria-pressed={color === null} onClick={() => updateColor(null)}>Asli</button>
                   {paintColors.map(paint => (
                     <button
                       key={paint.value}
@@ -166,7 +172,7 @@ export default function Garage() {
                       title={paint.name}
                       aria-pressed={color === paint.value}
                       style={{ '--swatch': paint.value } as React.CSSProperties}
-                      onClick={() => update({ color: paint.value })}
+                      onClick={() => updateColor(paint.value)}
                     />
                   ))}
                 </div>

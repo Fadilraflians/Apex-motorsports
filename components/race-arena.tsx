@@ -12,11 +12,18 @@ const RIVAL_CARS = [
 ];
 const DRIVERS = ['M. Rivera', 'K. Tanaka', 'L. Novak'];
 
+// Busur takometer: 270 derajat, mulai dari kiri bawah.
+const TICKS = Array.from({ length: 36 }, (_, i) => {
+  const angle = ((135 + (270 * i) / 35) * Math.PI) / 180;
+  const at = (radius: number) => ({ x: +(110 + Math.cos(angle) * radius).toFixed(2), y: +(110 + Math.sin(angle) * radius).toFixed(2) });
+  return { from: at(84), to: at(101), zone: i >= 30 ? 'high' : i >= 22 ? 'mid' : 'low' };
+});
+
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(3).padStart(6, '0')}`;
 
 export default function RaceArena({ onExit }: { onExit: () => void }) {
-  const { car, color, track, sound, racingLine, update } = useGame();
+  const { car, color, track, sound, racingLine, update, setRaceLoaded } = useGame();
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
@@ -31,6 +38,15 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   const [setup] = useState(() => ({ car, color, track, muted: !sound, racingLine }));
 
   useEffect(() => setPortalTarget(document.body), []);
+
+  useEffect(() => {
+    setRaceLoaded(false);
+    return () => setRaceLoaded(false);
+  }, [setRaceLoaded]);
+
+  useEffect(() => {
+    if (hud && !failed) setRaceLoaded(true);
+  }, [hud, failed, setRaceLoaded]);
 
   useEffect(() => {
     if (!portalTarget) return;
@@ -141,18 +157,34 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
       <div className="arena-view" ref={host} />
 
       <div className={`hud ${playing ? '' : 'hud-hidden'}`}>
-        <div className="hud-box hud-place">
-          <div><b>{hud?.position ?? '-'}<small>/{hud?.total ?? '-'}</small></b><span>Posisi</span></div>
-          <div><b>{hud?.lap ?? '-'}<small>/{setup.track.laps}</small></b><span>Lap</span></div>
+        <div className={`hud-card hud-place ${hud?.position === 1 ? 'leader' : ''}`}>
+          <div className="hud-pos">
+            <span>Posisi</span>
+            <b>{hud?.position ?? '-'}<small>/{hud?.total ?? '-'}</small></b>
+          </div>
+          <div className="hud-lap">
+            <span>Lap</span>
+            <b>{hud?.lap ?? '-'}<small>/{setup.track.laps}</small></b>
+            <div className="hud-lap-bar" aria-hidden="true">
+              {Array.from({ length: setup.track.laps }, (_, i) => {
+                const lap = hud?.lap ?? 1;
+                const fill = hud?.phase === 'finished' || i + 1 < lap ? 1 : i + 1 === lap ? hud?.lapProgress ?? 0 : 0;
+                return <i key={i}><em style={{ transform: `scaleX(${fill})` }} /></i>;
+              })}
+            </div>
+          </div>
         </div>
 
         <div className="hud-right">
-          <dl className="hud-box hud-times">
+          <dl className="hud-card hud-times">
             <div className="current"><dt>Lap ini</dt><dd>{clock(hud?.lapTime ?? 0)}</dd></div>
-            <div><dt>Terbaik</dt><dd>{hud?.bestLap ? clock(hud.bestLap) : '–'}</dd></div>
+            <div className="best"><dt>Terbaik</dt><dd>{hud?.bestLap ? clock(hud.bestLap) : '–:––.–––'}</dd></div>
             <div><dt>Total</dt><dd>{clock(hud?.raceTime ?? 0)}</dd></div>
           </dl>
-          <canvas className="hud-map" ref={map} aria-label="Peta sirkuit" />
+          <figure className="hud-card hud-minimap">
+            <figcaption>{setup.track.name}</figcaption>
+            <canvas className="hud-map" ref={map} aria-label="Peta sirkuit" />
+          </figure>
         </div>
 
         <div className="hud-center" aria-live="polite">
@@ -173,14 +205,17 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
           {hud?.brakeNow && !hud.wrongWay && <strong className="hud-brake">Rem!</strong>}
         </div>
 
-        <div className="hud-speed">
-          <div className="hud-gear">{hud?.gear ?? 'N'}</div>
-          <div className="hud-kmh"><b>{hud?.speed ?? 0}</b><span>km/jam</span></div>
-          <div className="hud-rpm">
-            {Array.from({ length: 15 }, (_, i) => (
-              <i key={i} className={(hud?.rpm ?? 0) * 15 > i ? (i > 11 ? 'on high' : i > 7 ? 'on mid' : 'on') : ''} />
+        <div className={`hud-speed ${(hud?.rpm ?? 0) > 0.92 && hud?.gear !== 'N' ? 'redline' : ''}`}>
+          <svg viewBox="0 0 220 220" aria-hidden="true">
+            <circle className="dial" cx="110" cy="110" r="107" />
+            <circle className="dial-inner" cx="110" cy="110" r="74" />
+            {TICKS.map((tick, i) => (
+              <line key={i} x1={tick.from.x} y1={tick.from.y} x2={tick.to.x} y2={tick.to.y}
+                className={`${tick.zone} ${(hud?.rpm ?? 0) * TICKS.length > i ? 'on' : ''}`} />
             ))}
-          </div>
+          </svg>
+          <div className="hud-kmh"><b>{hud?.speed ?? 0}</b><span>km/jam</span></div>
+          <div className="hud-gear"><span>Gigi</span><b>{hud?.gear ?? 'N'}</b></div>
         </div>
 
         {/* Tombol pengaturan disembunyikan saat balapan (ada di menu jeda / Esc). Hanya layar sentuh yang

@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from track_cache import CACHE, draw_map
-from track_course import (RES, Surfaces, centre_on_bands, centre_on_stripes, smooth_jerk, edge_stripes, obstacle_mask, centre_on_road, find_loop, track_bands, orient, resample, road_profile,
+from track_course import (RES, Surfaces, centre_on_bands, centre_on_stripes, fit_to_stripes, stripe_report, smooth_jerk, edge_stripes, obstacle_mask, centre_on_road, find_loop, track_bands, orient, resample, road_profile,
                           smooth_loop, trace_route, trace_waypoints, wall_distances)
 from track_files import FILES
 from track_glb import ROOT, Track
@@ -92,6 +92,8 @@ TRACK_SPECS = {
         # aspal tertutup bidang tanah (FPOLE): pakai garis tepi lintasan untuk menengahkan & lebar
         'edge_stripes': 'ROADTSTRIPE.002',
         'smooth_jerk': 40000,
+        'fit_stripes': 3000,
+        'straights': [((-22, 300), (10, -140))],
         'straighten': 'auto',
         'straight_bow': 1.5,
         # orientasi model sudah sama dengan peta resmi (lurusan start di kiri, mengarah ke atas)
@@ -103,9 +105,9 @@ TRACK_SPECS = {
         # -> Garage Vert (T8) -> lurusan panjang -> S Chemin aux Boeufs (T9-T10) -> S Bleus (T11)
         # -> T12 -> jalan barat daya -> Raccordement (T13-T14) -> lurusan start
         'wps': [(-3, 40), (6, -100), (58, -300), (90, -400), (215, -500), (274, -565), (271, -590), (283, -620), (349, -656), (400, -693), (446, -734), (480, -768),
-                (511, -800), (565, -828), (614, -790), (584, -679), (493, -600), (430, -520), (551, -500),
-                (660, -600), (830, -640), (628, -450), (456, -250), (335, 150), (262, 255), (210, 220),
-                (108, 220), (66, 330), (36, 438), (12, 415), (-9, 380), (-21, 335), (-14, 220)],
+                (511, -800), (565, -828), (614, -790), (584, -679), (493, -600), (400, -556), (377, -500), (400, -462), (450, -455), (500, -475), (551, -500),
+                (660, -600), (830, -640), (628, -450), (456, -250), (436, -225), (418, -201), (335, 150), (262, 255), (210, 220),
+                (108, 220), (66, 330), (53, 372), (16, 384), (-12, 372), (-24, 345), (-14, 220)],
     },
     5: {
         # aspal utama asph.010; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
@@ -380,6 +382,33 @@ def build_course(track_id, track):
         # hilangkan patahan/zig-zag (termasuk sambungan lurusan) tanpa memotong tikungan
         xz = resample(smooth_jerk(xz, spec['smooth_jerk']), SPACING)
         xz = orient(xz, wps[0], wps[1])
+    if spec.get('edge_stripes') and spec.get('fit_stripes'):
+        # akhir: tepat di tengah koridor aspal antara dua garis tepi, tetap halus
+        from track_corridor import Stripes, fit_corridor, corridor_report
+        stripes = Stripes(track, spec['edge_stripes'])
+        road_mats = spec['materials'] + spec.get('paint', ())
+        xz = resample(fit_corridor(track, xz, None, road_mats, exclude=exclude, lam=spec['fit_stripes'], stripes=stripes), SPACING)
+        xz = orient(xz, wps[0], wps[1])
+        for a_pt, b_pt in spec.get('straights', ()):
+            # lurusan yang ditentukan: rata total (garis tengah koridor bisa bergoyang karena kotak grid/garis start)
+            i0 = int(np.argmin(np.linalg.norm(xz - np.array(a_pt), axis=1)))
+            i1 = int(np.argmin(np.linalg.norm(xz - np.array(b_pt), axis=1)))
+            idx = np.arange(i0, i1 + 1) if i1 > i0 else np.concatenate([np.arange(i0, len(xz)), np.arange(0, i1 + 1)])
+            pts = xz[idx]; c0 = pts.mean(0); dirn = np.linalg.svd(pts - c0)[2][0]
+            bow = np.abs((pts - c0) @ np.array([-dirn[1], dirn[0]])).max()
+            xz = straighten_range(xz, idx, taper=30)
+            print(f'   lurusan {a_pt}->{b_pt}: titik {i0}..{i1}, simpangan sebelum diratakan {bow:.2f} m')
+        xz, auto_parts = straighten_auto(xz, max_curve=1 / 600, max_bow=1.5)
+        print('   lurusan otomatis setelah koridor:', auto_parts)
+        off, wid, pen = corridor_report(track, xz, None, road_mats, exclude=exclude, stripes=stripes)
+        ok = np.isfinite(off)
+        bad = np.where(ok & (np.abs(off) > 0.8))[0]
+        print(f'   cek: di dalam koridor {ok.mean():.0%}, |dari tengah| rata2 {np.abs(off[ok]).mean():.2f} m, >0.8 m di {len(bad)} titik',
+              [(int(i), round(float(off[i]), 1)) for i in bad[:: max(1, len(bad) // 15)]])
+        outside = np.where(~ok)[0]
+        runs = np.split(outside, np.where(np.diff(outside) > 1)[0] + 1) if len(outside) else []
+        print('   di luar koridor (rentang titik):', [(int(r[0]), int(r[-1])) for r in runs if len(r) > 3])
+        print(f'   koridor bergaris tepi dua sisi {np.mean(pen == 0):.0%}, satu sisi {np.mean(pen == 1):.0%}, tanpa {np.mean(pen == 2):.0%}')
     CACHE.mkdir(exist_ok=True)
     draw_map(track_id, grid, masks, path=xz, points=wps, out=CACHE / f'final{track_id}.png')
     heights, centre, left, right, normal = road_profile(surfaces, xz, width_mask, grid, LATERAL)

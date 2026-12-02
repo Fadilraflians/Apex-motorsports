@@ -4,7 +4,14 @@ const PAINT = /paint|body|carroceria|exterior|_ext\d*$|^coloured$/i;
 const NOT_PAINT = /caliper|window|glass|light|badge|misc|chassis|black|carbon|rough|trim|nero|interior|wheel|rim/i;
 const LIMIT = 8;
 
-type Entry = { scene: Promise<any>; listeners: Set<(percent: number) => void>; percent: number };
+type Entry = {
+  scene: Promise<any>;
+  listeners: Set<(percent: number) => void>;
+  percent: number;
+  users: number;
+  disposePending: boolean;
+  disposed: boolean;
+};
 
 const cache = new Map<string, Entry>();
 const prefetching = new Set<string>();
@@ -22,6 +29,21 @@ function disposeModel(root: any) {
   });
 }
 
+function disposeEntry(entry: Entry) {
+  if (entry.disposed) return;
+  if (entry.users > 0) {
+    entry.disposePending = true;
+    return;
+  }
+  entry.disposed = true;
+  entry.scene.then(disposeModel).catch(() => {});
+}
+
+function releaseEntry(entry: Entry) {
+  entry.users = Math.max(0, entry.users - 1);
+  if (entry.users === 0 && entry.disposePending) disposeEntry(entry);
+}
+
 function load(url: string): Entry {
   const existing = cache.get(url);
   if (existing) {
@@ -30,7 +52,7 @@ function load(url: string): Entry {
     cache.set(url, existing);
     return existing;
   }
-  const entry: Entry = { listeners: new Set(), percent: 0, scene: Promise.resolve() };
+  const entry: Entry = { listeners: new Set(), percent: 0, scene: Promise.resolve(), users: 0, disposePending: false, disposed: false };
   entry.scene = import('three/addons/loaders/GLTFLoader.js').then(
     ({ GLTFLoader }) =>
       new Promise((resolve, reject) => {
@@ -51,7 +73,7 @@ function load(url: string): Entry {
   if (cache.size > LIMIT) {
     const [oldUrl, old] = cache.entries().next().value!;
     cache.delete(oldUrl);
-    old.scene.then(disposeModel).catch(() => {});
+    disposeEntry(old);
   }
   return entry;
 }
@@ -62,6 +84,8 @@ function load(url: string): Entry {
  */
 export async function createCar(url: string, onProgress?: (percent: number) => void) {
   const entry = load(url);
+  entry.users++;
+  let ownershipTransferred = false;
   if (onProgress) {
     entry.listeners.add(onProgress);
     onProgress(entry.percent);
@@ -83,19 +107,26 @@ export async function createCar(url: string, onProgress?: (percent: number) => v
       };
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(swap) : swap(mesh.material);
     });
-    return {
+    const car = {
       object,
       paintable: paints.length > 0,
+      disposed: false,
       dispose() {
+        if (this.disposed) return;
+        this.disposed = true;
         copies.forEach(material => material.dispose());
+        releaseEntry(entry);
       },
       /** null = warna asli model. */
       setColor(color: string | null) {
         paints.forEach(({ material, original }) => (color ? material.color.set(color) : material.color.copy(original)));
       },
     };
+    ownershipTransferred = true;
+    return car;
   } finally {
     if (onProgress) entry.listeners.delete(onProgress);
+    if (!ownershipTransferred) releaseEntry(entry);
   }
 }
 
