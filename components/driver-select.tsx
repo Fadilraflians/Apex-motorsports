@@ -1,15 +1,16 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { drivers } from '@/lib/drivers';
-import CarViewer from './car-viewer';
+import DriverViewer from './driver-viewer';
 import { useGame } from './game-state';
 
 export default function DriverSelect() {
-  const { ready, car, color, driver, showDriver, update } = useGame();
-  const [cockpit, setCockpit] = useState(true);
+  const { ready, car, driver, showDriver, update } = useGame();
   const index = drivers.indexOf(driver);
+  // Baju putih tidak terbaca sebagai warna aksen di latar gelap: pakai warna aksennya.
+  const tone = driver.suit.toLowerCase() === '#f1f1f3' ? driver.accent : driver.suit;
 
   const step = (direction: 1 | -1) => update({ driver: drivers[(index + direction + drivers.length) % drivers.length].id });
 
@@ -24,80 +25,74 @@ export default function DriverSelect() {
   });
 
   return (
-    <main className="page garage driver-page">
-      <aside className="panel car-browser" aria-label="Daftar driver">
-        <div className="panel-head">
-          <h1>Driver</h1>
-          <span>{drivers.length} pembalap</span>
-        </div>
-        <p className="driver-intro">Pilih pembalapmu. Driver ini duduk di mobilmu di garasi dan saat balapan.</p>
-        <div className="car-list driver-list">
-          {drivers.map(item => (
-            <button
-              key={item.id}
-              className="driver-card"
-              aria-pressed={item.id === driver.id}
-              onClick={() => update({ driver: item.id })}
-              style={{ '--suit': item.suit, '--accent': item.accent } as React.CSSProperties}
-            >
-              <span className="driver-number" aria-hidden="true">{item.number}</span>
-              <span className="driver-card-text">
-                <small>{item.nation} · {item.gender === 'putri' ? 'Putri' : 'Putra'}</small>
-                <b>{item.name}</b>
-                <em>{item.livery}</em>
-              </span>
-              <span className="driver-livery" aria-hidden="true"><i /><i /></span>
-            </button>
-          ))}
-        </div>
-      </aside>
+    <main className="page driver-page" style={{ '--suit': driver.suit, '--accent': driver.accent, '--tone': tone } as React.CSSProperties}>
+      {/* Panggung: driver berdiri di bawah lampu studio berwarna livery driver (tanpa mobil). */}
+      <section className="driver-stage" aria-label="Driver">
+        <span className="driver-stage-number" aria-hidden="true">{driver.number}</span>
+        {ready && <DriverViewer driver={driver} />}
 
-      <section className="showroom driver-stage" aria-label="Driver di dalam mobil" data-model-number={String(driver.number).padStart(2, '0')}>
-        <div className="showroom-title">
-          <small>{driver.livery} <span>///</span> {car.name}</small>
-          <h2>{driver.name}</h2>
-        </div>
-        <div className="showroom-controls">
-          <button className="driver-toggle" aria-pressed={cockpit} onClick={() => setCockpit(value => !value)}>
-            {cockpit ? 'Lihat seluruh mobil' : 'Lihat kokpit'}
-          </button>
-        </div>
-        {ready && <CarViewer file={car.file} color={color} showDriver driver={driver} focusDriver={cockpit} />}
-        <p className="showroom-hint">Seret untuk memutar · gulir untuk zoom</p>
-        <div className="showroom-bar">
-          <button className="arrow-button" onClick={() => step(-1)} aria-label="Driver sebelumnya">←</button>
-          <span className="driver-bar-name">
-            <small>{String(index + 1).padStart(2, '0')} / {String(drivers.length).padStart(2, '0')}</small>
-            {driver.short} <b style={{ color: driver.suit === '#f1f1f3' ? driver.accent : driver.suit }}>#{driver.number}</b>
-          </span>
-          <button className="arrow-button" onClick={() => step(1)} aria-label="Driver berikutnya">→</button>
-        </div>
+        <header className="driver-stage-title">
+          <p className="eyebrow">Driver {String(index + 1).padStart(2, '0')} / {String(drivers.length).padStart(2, '0')}</p>
+          <h1>{driver.name}</h1>
+          <small>{driver.nation} <span>///</span> {driver.livery}</small>
+        </header>
+
+        <button className="driver-arrow prev" onClick={() => step(-1)} aria-label="Driver sebelumnya">←</button>
+        <button className="driver-arrow next" onClick={() => step(1)} aria-label="Driver berikutnya">→</button>
+        <p className="driver-stage-hint">Seret untuk memutar driver</p>
       </section>
 
-      <aside className="panel spec-panel driver-profile" aria-label="Profil driver" style={{ '--suit': driver.suit, '--accent': driver.accent } as React.CSSProperties}>
-        <div className="driver-hero">
-          <b>{driver.number}</b>
-          <span>
-            <small>{driver.nation} · Pembalap {driver.gender}</small>
-            {driver.name}
-          </span>
+      {/* Daftar driver: satu baris kartu, pilih dengan sekali klik. */}
+      <nav className="driver-roster" aria-label="Daftar driver">
+        {drivers.map(item => (
+          <button
+            key={item.id}
+            className="driver-pick"
+            aria-pressed={item.id === driver.id}
+            onClick={() => update({ driver: item.id })}
+            style={{ '--suit': item.suit, '--accent': item.accent } as React.CSSProperties}
+          >
+            <b aria-hidden="true">{item.number}</b>
+            <span>
+              <small>{item.nation} · {item.gender === 'putri' ? 'Putri' : 'Putra'}</small>
+              <strong>{item.name}</strong>
+              <em>{item.livery}</em>
+            </span>
+            <i className="driver-pick-stripe" aria-hidden="true" />
+          </button>
+        ))}
+      </nav>
+
+      {/* Profil driver terpilih, tombol lanjut selalu terlihat di bawah. */}
+      <aside className="driver-panel" aria-label="Profil driver">
+        <div className="driver-panel-body">
+          <div className="driver-card-hero">
+            <b>{driver.number}</b>
+            <span>
+              <small>{driver.nation} · Pembalap {driver.gender}</small>
+              <strong>{driver.name}</strong>
+            </span>
+          </div>
+          <p className="driver-bio">{driver.bio}</p>
+
+          <dl className="driver-facts">
+            <div><dt>Gaya balap</dt><dd>{driver.style}</dd></div>
+            <div><dt>Livery</dt><dd>{driver.livery}</dd></div>
+            <div><dt>Mobil</dt><dd>{car.name}</dd></div>
+          </dl>
+
+          <div className="driver-swatches" aria-label="Warna livery">
+            {[['Baju', driver.suit], ['Aksen', driver.accent], ['Sarung tangan', driver.glove]].map(([label, value]) => (
+              <span key={label}><i style={{ background: value }} />{label}</span>
+            ))}
+          </div>
+
+          <button className="driver-show" aria-pressed={showDriver} onClick={() => update({ showDriver: !showDriver })}>
+            <span aria-hidden="true" />
+            {showDriver ? 'Driver tampil di garasi & balapan' : 'Driver disembunyikan di garasi & balapan'}
+          </button>
         </div>
-        <p className="driver-bio">{driver.bio}</p>
-        <dl className="facts">
-          <div><dt>Gaya</dt><dd>{driver.style}</dd></div>
-          <div><dt>Livery</dt><dd>{driver.livery}</dd></div>
-          <div><dt>Mobil</dt><dd>{car.name}</dd></div>
-        </dl>
-        <div className="driver-colors" aria-label="Warna livery">
-          {[['Baju', driver.suit], ['Aksen', driver.accent], ['Sarung tangan', driver.glove]].map(([label, value]) => (
-            <span key={label}><i style={{ background: value }} />{label}</span>
-          ))}
-        </div>
-        <button className="driver-show" aria-pressed={showDriver} onClick={() => update({ showDriver: !showDriver })}>
-          <span aria-hidden="true" />
-          {showDriver ? 'Driver tampil di garasi & balapan' : 'Driver disembunyikan di garasi & balapan'}
-        </button>
-        <div className="actions">
+        <div className="driver-panel-foot">
           <Link className="button primary" href="/mobil">Lanjut pilih mobil <span aria-hidden="true">→</span></Link>
           <Link className="button ghost" href="/sirkuit">Pilih sirkuit</Link>
         </div>

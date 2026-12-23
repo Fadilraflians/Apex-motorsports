@@ -47,7 +47,7 @@ export default function MainMenu() {
         </dl>
       </section>
 
-      <section className="home-stage" aria-label="Pilihan saat ini">
+      <section className="home-stage" aria-label="Pilihan saat ini" data-stage-frame>
         {ready && <CarViewer file={car.file} color={color} zoom={false} showDriver={showDriver} driver={driver} />}
         <div className="home-car">
           <small>{car.brand} · {car.year}</small>

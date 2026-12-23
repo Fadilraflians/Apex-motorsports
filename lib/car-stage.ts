@@ -123,12 +123,24 @@ export async function createCarStage(
     const fullscreen = host.closest('.showroom')?.matches(':fullscreen') ?? false;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, fullscreen ? 2 : 1.35));
     renderer.setSize(width, height);
-    camera.aspect = width / height;
+    // Kanvas boleh melebar ke kiri di luar bingkainya ([data-stage-frame], mis. menu utama) agar lantai
+    // panggung tidak terpotong garis lurus. Bidikan kamera tetap seperti kanvas seukuran bingkai: area tambahan
+    // hanya memperlihatkan sisa lantai yang memudar.
+    const frame = host.closest('[data-stage-frame]');
+    const bleed = frame ? Math.max(0, Math.min(width - 1, frame.getBoundingClientRect().left - host.getBoundingClientRect().left)) : 0;
+    const framed = width - bleed;
+    if (bleed > 0) {
+      camera.aspect = (framed + 2 * bleed) / height;
+      camera.setViewOffset(framed + 2 * bleed, height, 0, 0, width, height);
+    } else {
+      camera.aspect = width / height;
+      camera.clearViewOffset();
+    }
     camera.updateProjectionMatrix();
-    const next = (fullscreen ? 6.5 : thumbnail ? 5.5 : 7.2) * Math.max(1, 1.45 / camera.aspect);
+    const next = (fullscreen ? 6.5 : thumbnail ? 5.5 : 7.2) * Math.max(1, 1.45 / (framed / height));
     if (Math.abs(next - baseDistance) < 0.01) return;
     baseDistance = next;
-    controls.minDistance = next * (focus ? 0.28 : 0.7);
+    controls.minDistance = next * (focus ? 0.36 : 0.7);
     controls.maxDistance = next * 1.35;
     camera.position.copy(direction).multiplyScalar(next).add(controls.target);
     controls.update();
@@ -158,7 +170,7 @@ export async function createCarStage(
     controls.target.lerp(goal, step);
     camera.position.add(shift.subVectors(controls.target, shift));
     offset.subVectors(camera.position, controls.target);
-    const want = baseDistance * (focus && seatPoint ? 0.42 : 1);
+    const want = baseDistance * (focus && seatPoint ? 0.58 : 1);
     const length = offset.length() + (want - offset.length()) * step;
     if (focus && seatPoint) offset.normalize().lerp(focusDirection, step);
     offset.setLength(length);
@@ -195,9 +207,11 @@ export async function createCarStage(
   let currentFile = '';
 
   const placeFocus = (seat: Seat | null) => {
-    // Titik pandang di kepala driver: pinggul + sekitar setengah tinggi duduk.
-    seatPoint = seat ? new THREE.Vector3(seat.x, seat.y + seat.s * 1.1, seat.z) : null;
-    if (seat) focusDirection.set(seat.x >= 0 ? 0.55 : -0.55, 0.62, 0.56).normalize();
+    // Titik pandang sedikit di bawah kepala driver (bahu), agar helm dan setir sama-sama masuk bingkai.
+    seatPoint = seat ? new THREE.Vector3(seat.x, seat.y + seat.s * 0.85, seat.z) : null;
+    // Sudut 3/4 depan dari sisi driver, setinggi jendela: driver terlihat lewat jendela samping dan kaca depan,
+    // bodi mobil tetap utuh di bingkai (dulu dari atas dan terlalu dekat sehingga mobil memenuhi layar).
+    if (seat) focusDirection.set(seat.x >= 0 ? 0.8 : -0.8, 0.34, 0.5).normalize();
     if (focus) focusUntil = performance.now() + 1600;
   };
 
@@ -320,7 +334,7 @@ export async function createCarStage(
       focusUntil = performance.now() + 1600;
       // Kokpit diam agar driver tidak tertutup atap saat kamera berputar ke belakang.
       controls.autoRotate = autoRotate && !next;
-      controls.minDistance = baseDistance * (next ? 0.28 : 0.7);
+      controls.minDistance = baseDistance * (next ? 0.36 : 0.7);
     },
     snapshot() {
       renderer.render(scene, camera);

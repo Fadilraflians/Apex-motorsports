@@ -189,7 +189,8 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
 
   return createPortal((
     <div className="arena" ref={frame} tabIndex={-1} role="application" aria-label={`Balapan di ${setup.track.name}`}>
-      <div className="arena-view" ref={host} />
+      {/* Ketuk layar saat tur pembuka: langsung ke grid. */}
+      <div className="arena-view" ref={host} onPointerDown={() => hud?.touring && race.current?.skipIntro()} />
 
       <div className={`hud ${playing ? '' : 'hud-hidden'}`}>
         <div className={`hud-card hud-place ${hud?.position === 1 ? 'leader' : ''}`}>
@@ -223,14 +224,22 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
         </div>
 
         <div className="hud-center" aria-live="polite">
-          {hud && (hud.phase === 'countdown' || (hud.phase === 'racing' && hud.lightColor === 'green')) && (
+          {hud?.touring && (
+            <div className="hud-tour">
+              <small>Tur sirkuit</small>
+              <b>{setup.track.name}</b>
+              <span>{setup.track.country} · {setup.track.length} · {setup.laps} lap</span>
+              <p className="hud-hint">Ketuk layar atau tekan tombol apa saja untuk lewati</p>
+            </div>
+          )}
+          {hud && !hud.touring && (hud.phase === 'countdown' || (hud.phase === 'racing' && hud.lightColor === 'green')) && (
             <div className="start-lights" aria-label={`Lampu start ${hud.lightColor}`}>
               {[1, 2, 3, 4, 5].map(n => (
                 <i key={n} className={hud.lightColor === 'red' ? (n <= hud.lights ? 'on red' : '') : hud.lightColor === 'off' ? '' : `on ${hud.lightColor}`} />
               ))}
             </div>
           )}
-          {hud?.phase === 'countdown' && (
+          {hud?.phase === 'countdown' && !hud.touring && (
             <>
               <p className="hud-hint">{hud.lightColor === 'yellow' ? 'Siap…' : 'Mulai saat lampu hijau'}</p>
             </>

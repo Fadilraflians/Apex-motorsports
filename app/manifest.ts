@@ -12,7 +12,7 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: '/',
     display: 'fullscreen',
     display_override: ['fullscreen', 'standalone'],
-    orientation: 'any',
+    orientation: 'landscape',
     background_color: '#050507',
     theme_color: '#050507',
     categories: ['games', 'entertainment'],

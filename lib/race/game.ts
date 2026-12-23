@@ -49,6 +49,8 @@ export type Result = { driver: string; car: string; time: number; you: boolean }
 
 export type Hud = {
   phase: 'countdown' | 'racing' | 'finished';
+  /** Tur pembuka: kamera terbang satu putaran di atas sirkuit sebelum lampu start (bisa dilewati). */
+  touring: boolean;
   lights: number;
   /** Warna lampu start: merah (satu per satu), kuning (siap), hijau (mulai). */
   lightColor: LightColor;
@@ -377,6 +379,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let cameraMode = Math.min(CAMERAS.length - 1, Math.max(0, options.camera ?? 0));
   let phase: Hud['phase'] = 'countdown';
   let countdown = 0;
+  // Tur pembuka: sisa detik terbang di atas sirkuit. Hanya sekali setelah memuat; ulang balapan langsung ke grid.
+  // Sekitar 200 m per detik: cukup pelan untuk menikmati pemandangan (COTA ±27 detik, Spa ±34 detik).
+  const TOUR_TIME = clamp(course.length / 200, 22, 34);
+  let tour = TOUR_TIME;
+  const skipTour = () => { tour = 0; };
   let lights = 0;
   let lightColor: LightColor = 'off';
   let hold = 1;
@@ -765,6 +772,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     effects.clear();
     phase = 'countdown';
     countdown = 0;
+    introReady = false;
     lights = 0;
     lightColor = 'off';
     startLights.set('off');
@@ -783,6 +791,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
 
   const step = (dt: number) => {
     if (phase === 'countdown') {
+      if (tour > 0) {
+        tour = Math.max(0, tour - dt);
+        return;
+      }
       countdown += dt;
       // Merah menyala satu per satu, lalu semua kuning (siap), lalu hijau = mulai.
       const next = clamp(Math.floor((countdown - 1.4) / 0.85) + 1, 0, 5);
@@ -853,6 +865,25 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const eye = new THREE.Vector3();
   const look = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
+  // Tur pembuka dan peralihan ke kamera balap: titik awal peralihan diambil dari bingkai terakhir tur.
+  const tourEye = new THREE.Vector3();
+  const tourLook = new THREE.Vector3();
+  const tourPoint = new THREE.Vector3();
+  const introEye = new THREE.Vector3();
+  const introLook = new THREE.Vector3();
+  const chaseEye = new THREE.Vector3();
+  const chaseLook = new THREE.Vector3();
+  let tourStarted = false;
+  let introReady = false;
+  /** Rata-rata beberapa titik lintasan di sekitar jarak s: jalur kamera halus, tidak ikut patah di chicane. */
+  const smoothTrackPoint = (target: any, distance: number, spread: number) => {
+    target.set(0, 0, 0);
+    for (let k = -2; k <= 2; k++) {
+      const p = course.at(distance + k * spread);
+      target.x += p.x; target.y += p.y; target.z += p.z;
+    }
+    return target.multiplyScalar(1 / 5);
+  };
   // Arah pandang POV di ruang mobil: lurus ke depan, sedikit menunduk ke jalan.
   const POV_LOOK = new THREE.Vector3(0, -0.4, 10);
   let pov = false;
@@ -868,7 +899,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const sin = Math.sin(cameraHeading);
     const cos = Math.cos(cameraHeading);
     const slope = clamp(course.at(player.s).slope, -0.2, 0.2);
-    const intro = phase === 'countdown' && countdown < 3.2;
+    const touring = phase === 'countdown' && tour > 0;
+    const intro = phase === 'countdown' && (touring || countdown < 3.2);
     const povNow = cameraMode === POV && !intro && playerDriverModel !== null;
     cockpit.visible = (cameraMode === 4 || (cameraMode === POV && !playerDriverModel)) && !intro;
     // Kamera kokpit dan kap berada di kepala driver: sembunyikan driver pemain agar tidak menghalangi.
@@ -881,15 +913,45 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     audio.setView(cockpit.visible || povNow);
     steeringWheel.rotation.z = -steer * 0.48;
     let fov = 60 + speed * 18;
-    if (phase === 'countdown' && countdown < 3.2) {
-      // Pembukaan: kamera mengitari grid.
+    if (touring) {
+      // Tur pembuka: terbang satu putaran penuh di atas lintasan, menatap jalan di depan, lalu berakhir
+      // tinggi di belakang grid. Pelan di awal dan akhir, cepat di tengah.
+      const u = 1 - tour / TOUR_TIME;
+      const ease = u * u * (3 - 2 * u);
+      const along = player.s - 70 + ease * course.length;
+      const height = 26 + 22 * Math.sin(Math.PI * u);
+      smoothTrackPoint(tourPoint, along, 22);
+      chaseEye.set(tourPoint.x, tourPoint.y + height, tourPoint.z);
+      smoothTrackPoint(tourPoint, along + 150, 30);
+      chaseLook.copy(tourPoint);
+      if (!tourStarted) {
+        tourStarted = true;
+        tourEye.copy(chaseEye);
+        tourLook.copy(chaseLook);
+      }
+      // Diredam sedikit agar gerakan kamera mulus seperti drone.
+      tourEye.lerp(chaseEye, 1 - Math.exp(-dt * 5));
+      tourLook.lerp(chaseLook, 1 - Math.exp(-dt * 3));
+      eye.copy(tourEye);
+      look.copy(tourLook);
+      introEye.copy(eye);
+      introLook.copy(look);
+      introReady = true;
+      fov = 58;
+    } else if (phase === 'countdown' && countdown < 3.2) {
+      // Turun dari udara ke belakang mobil pemain (tanpa lompatan), selesai tepat sebelum lampu merah penuh.
+      if (!introReady) {
+        introEye.set(car.x - sin * 30, car.y + 16, car.z - cos * 30);
+        introLook.set(car.x + sin * 10, car.y, car.z + cos * 10);
+        introReady = true;
+      }
       const t = countdown / 3.2;
-      const ease = t * t * (3 - 2 * t);
-      const angle = player.heading + Math.PI * (0.25 + 0.75 * ease);
-      const distance = 13 - 5.8 * ease;
-      eye.set(car.x + Math.sin(angle) * distance, car.y + 5 - 2.5 * ease, car.z + Math.cos(angle) * distance);
-      look.set(car.x + Math.sin(player.heading) * 8 * ease, car.y + 0.9 + ease, car.z + Math.cos(player.heading) * 8 * ease);
-      fov = 55;
+      const ease = t * t * t * (t * (t * 6 - 15) + 10);
+      chaseEye.set(car.x - sin * 5.2, car.y + 1.9 - slope * 3, car.z - cos * 5.2);
+      chaseLook.set(car.x + sin * 6, car.y + 0.85 + slope * 6, car.z + cos * 6);
+      eye.lerpVectors(introEye, chaseEye, ease);
+      look.lerpVectors(introLook, chaseLook, ease);
+      fov = 58 + 2 * ease;
     } else if (cameraMode === 2) {
       const h = player.body.height;
       eye.set(car.x + Math.sin(player.heading) * 0.45, car.y + h * 1.02 + 0.08, car.z + Math.cos(player.heading) * 0.45);
@@ -1109,6 +1171,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const aim = playerProfile[course.indexAt(player.s + speed * 0.55).i];
     options.onHud({
       phase,
+      touring: phase === 'countdown' && tour > 0,
       lights,
       lightColor,
       go: phase === 'racing' && raceTime < 1.4,
@@ -1194,6 +1257,12 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const keydown = (event: KeyboardEvent) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     audio.resume();
+    // Tombol apa pun saat tur pembuka: langsung ke grid.
+    if (tour > 0 && !paused && event.code !== 'Escape' && event.code !== 'KeyP') {
+      event.preventDefault();
+      skipTour();
+      return;
+    }
     const control = KEYS[event.code];
     if (control) {
       event.preventDefault();
@@ -1474,9 +1543,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   return {
     setControl(control: Control, pressed: boolean) {
       audio.resume();
+      if (pressed && tour > 0) skipTour();
       input[control] = pressed && !paused;
     },
     setPaused,
+    skipIntro: skipTour,
     recover,
     cycleCamera,
     toggleMuted,
@@ -1487,6 +1558,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     toggleAutopilot,
     restart() {
       release();
+      skipTour();
       place();
       audio.setMuted(muted);
     },

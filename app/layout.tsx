@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import AppSplash from '@/components/app-splash';
 import { GameProvider } from '@/components/game-state';
 import MenuMusic from '@/components/menu-music';
 import { PwaProvider } from '@/components/pwa';
@@ -40,6 +41,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <script dangerouslySetInnerHTML={{ __html: EARLY_PWA }} />
       </head>
       <body>
+        <AppSplash />
         <PwaProvider>
           <GameProvider>
             <MenuMusic />

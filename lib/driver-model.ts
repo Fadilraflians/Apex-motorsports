@@ -26,6 +26,7 @@ export function loadDriverKit(): Promise<Kit> {
 
 const SLOTS: Record<string, string> = { RT_DriverSuit: 'suit', RT_Helemt: 'helmet', RT_Helemt_trasparent: 'helmet', RT_Gloves: 'gloves' };
 const textures = new Map<string, Promise<any>>();
+// Per model dasar (duduk/berdiri) dan per livery: kunci swap adalah material asli model dasar itu.
 const dressed = new Map<string, Promise<Map<any, any>>>();
 
 function loadTexture(THREE: any, url: string) {
@@ -47,7 +48,8 @@ function loadTexture(THREE: any, url: string) {
 /** Material pengganti (asli -> livery driver), dibuat sekali per driver. */
 function liveryMaterials(THREE: any, base: any, driver: Driver) {
   const name = driver.textures!;
-  let result = dressed.get(name);
+  const cacheKey = `${base.uuid}:${name}`;
+  let result = dressed.get(cacheKey);
   if (!result) {
     result = (async () => {
       const originals = new Set<any>();
@@ -62,8 +64,8 @@ function liveryMaterials(THREE: any, base: any, driver: Driver) {
       }));
       return swap;
     })();
-    result.catch(() => dressed.delete(name));
-    dressed.set(name, result);
+    result.catch(() => dressed.delete(cacheKey));
+    dressed.set(cacheKey, result);
   }
   return result;
 }
@@ -206,4 +208,38 @@ export async function createDriverModel(THREE: any, driver: Driver) {
     return target.set(EYE[0], EYE[1], EYE[2]).applyMatrix4(object.matrix);
   };
   return { object, seat, setPov, eye };
+}
+
+type StandingKit = { scene: any; floor: number; height: number; seatedToStanding: number[] };
+let standingKit: Promise<StandingKit> | null = null;
+/** Model driver berdiri santai (scripts/build_standing_driver.py), untuk halaman Pilih Driver. */
+function loadStandingKit(): Promise<StandingKit> {
+  standingKit ??= Promise.all([
+    import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-standing.glb?v=1')),
+    fetch('/models/race-driver-standing.json?v=1').then(r => r.json()),
+  ]).then(([gltf, meta]) => ({ scene: gltf.scene, ...meta }));
+  standingKit.catch(() => { standingKit = null; });
+  return standingKit;
+}
+
+/** Driver berdiri dengan livery, kuncir, dan postur driver itu: telapak kaki di y=0, tinggi `height` satuan. */
+export async function createStandingDriver(THREE: any, driver: Driver, height = 1.8) {
+  const { scene, floor, height: modelHeight, seatedToStanding } = await loadStandingKit();
+  const swap = driver.textures ? await liveryMaterials(THREE, scene, driver) : null;
+  const model = scene.clone(true);
+  if (swap) model.traverse((part: any) => { if (part.isMesh && swap.has(part.material)) part.material = swap.get(part.material); });
+  if (driver.hair) {
+    // Kuncir dibuat untuk kepala model duduk: pindahkan ke kepala yang tegak.
+    const tail = ponytail(THREE, driver);
+    tail.applyMatrix4(new THREE.Matrix4().fromArray(seatedToStanding));
+    model.add(tail);
+  }
+  model.traverse((part: any) => { if (part.isMesh) part.castShadow = true; });
+  const unit = height / modelHeight;
+  model.scale.set(unit * driver.build.width, unit * driver.build.height, unit * driver.build.height);
+  model.position.y = -floor * unit * driver.build.height;
+  const object = new THREE.Group();
+  object.name = `driver-standing-${driver.id}`;
+  object.add(model);
+  return object;
 }

@@ -1,6 +1,6 @@
 /* Service worker APEX Motorsport: aplikasi bisa dipasang dan halaman menu tetap terbuka saat sinyal putus.
    Model 3D (.glb) dan audio tidak disimpan di sini (terlalu besar): browser menyimpannya lewat cache HTTP biasa. */
-const VERSION = 'apex-v1';
+const VERSION = 'apex-v2';
 const SHELL = ['/', '/mobil', '/driver', '/sirkuit', '/balapan', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', event => {
