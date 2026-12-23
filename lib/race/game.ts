@@ -20,6 +20,8 @@ export type RaceOptions = {
   title: string;
   laps: number;
   weather: string;
+  /** Tambahan skill lawan dari tingkat kesulitan (negatif = lebih lambat). */
+  rivalPace?: number;
   player: Entrant & { stats: Stats };
   rivals: Entrant[];
   muted: boolean;
@@ -338,7 +340,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const audio = createAudio(rainy);
   const racers = entrants.map((entrant, index) => {
     const you = index === entrants.length - 1;
-    const skill = you ? 0.97 : [0.965, 0.94, 0.915][index % 3];
+    // Tingkat kesulitan menggeser kecepatan lawan; batas 1.02 agar AI tetap bisa menikung tanpa menabrak.
+    const skill = you ? 0.97 : Math.min(1.02, [0.965, 0.94, 0.915][index % 3] + (options.rivalPace ?? 0));
     return {
       ...entrant, you, skill, body: bodies[index],
       profile: you ? playerProfile : speedProfile(course, top * skill, grip * skill, BRAKE * 0.72),

@@ -12,11 +12,13 @@ const LOOKS: Record<string, Look> = {
   BERAWAN: { top: 0x7d8ea3, horizon: 0xc9d1da, fog: [380, 1950], sun: 0xf2f2f2, sunIntensity: 1.6, sky: 0xdfe6ee, ground: 0x5f5a50, ambient: 1.9, exposure: 1.08, rain: false },
   HUJAN: { top: 0x4c5662, horizon: 0x9aa3ad, fog: [200, 1300], sun: 0xdfe6ee, sunIntensity: 0.9, sky: 0xc5ced8, ground: 0x4b4a46, ambient: 2.1, exposure: 1.12, rain: true },
   // Balapan malam di bawah lampu sorot: langit gelap, lintasan tetap terang dengan cahaya putih hangat dari atas.
+  // Senja: matahari rendah keemasan, langit jingga ke ungu, bayangan panjang.
+  SENJA: { top: 0x3b3f78, horizon: 0xf0a86a, fog: [360, 1850], sun: 0xffb26b, sunIntensity: 2.1, sky: 0xffcf9e, ground: 0x5a4636, ambient: 1.45, exposure: 1.06, rain: false },
   MALAM: { top: 0x02040c, horizon: 0x1a1f33, fog: [320, 1700], sun: 0xfff1dc, sunIntensity: 1.35, sky: 0xc9d3ee, ground: 0x2c2822, ambient: 1.55, exposure: 1.0, rain: false },
 };
 
 export const lookFor = (weather: string) =>
-  weather.includes('HUJAN') ? LOOKS.HUJAN : weather === 'CERAH' ? LOOKS.CERAH : weather === 'MALAM' ? LOOKS.MALAM : LOOKS.BERAWAN;
+  weather.includes('HUJAN') ? LOOKS.HUJAN : weather === 'CERAH' ? LOOKS.CERAH : weather === 'MALAM' ? LOOKS.MALAM : weather === 'SENJA' ? LOOKS.SENJA : LOOKS.BERAWAN;
 
 /** Siapkan model sirkuit: statis (tanpa hitung matriks tiap bingkai) dan material yang aman. */
 export function prepareTrack(THREE: any, track: any) {
@@ -53,6 +55,7 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
   const sun = new THREE.DirectionalLight(look.sun, look.sunIntensity);
   // malam: "matahari" = lampu sorot hampir tegak lurus di atas lintasan
   if (night) sun.position.set(0.12, 1, 0.08);
+  else if (weather === 'SENJA') sun.position.set(0.85, 0.22, 0.45);
   else sun.position.set(0.45, 1, 0.3);
   scene.add(sun);
   const bounce = new THREE.DirectionalLight(look.sky, look.sunIntensity * 0.24);
@@ -70,8 +73,8 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
       horizon: { value: horizon.clone() },
       sunDir: { value: sunDir },
       sunColor: { value: new THREE.Color(look.sun) },
-      sunGlow: { value: night ? 0 : weather === 'CERAH' ? 1.0 : weather.includes('HUJAN') ? 0.1 : 0.38 },
-      cloudCover: { value: night ? 0.3 : weather === 'CERAH' ? 0.38 : weather.includes('HUJAN') ? 0.78 : 0.62 },
+      sunGlow: { value: night ? 0 : weather === 'CERAH' || weather === 'SENJA' ? 1.0 : weather.includes('HUJAN') ? 0.1 : 0.38 },
+      cloudCover: { value: night ? 0.3 : weather === 'CERAH' ? 0.38 : weather === 'SENJA' ? 0.45 : weather.includes('HUJAN') ? 0.78 : 0.62 },
       night: { value: night ? 1 : 0 },
       time: { value: 0 },
     },

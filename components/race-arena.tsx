@@ -28,7 +28,7 @@ const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(3).padStart(6, '0')}`;
 
 export default function RaceArena({ onExit }: { onExit: () => void }) {
-  const { car, color, track, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera } = useGame();
+  const { car, color, track, laps, weather, difficulty, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera } = useGame();
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
@@ -40,7 +40,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   // Menu jeda: daftar utama atau halaman Pengaturan.
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Pengaturan saat balapan dimulai; perubahan suara di tengah balapan tidak memuat ulang arena.
-  const [setup] = useState(() => ({ car, color, track, muted: !sound, racingLine, driver, showDriver, autoGas, autoSteer, camera }));
+  const [setup] = useState(() => ({ car, color, track, laps, weather, difficulty, muted: !sound, racingLine, driver, showDriver, autoGas, autoSteer, camera }));
 
   useEffect(() => setPortalTarget(document.body), []);
 
@@ -84,8 +84,9 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
           {
             trackId: setup.track.id,
             title: setup.track.name,
-            laps: setup.track.laps,
-            weather: setup.track.weather,
+            laps: setup.laps,
+            weather: setup.weather,
+            rivalPace: setup.difficulty.rival,
             muted: setup.muted,
             racingLine: setup.racingLine,
             onRacingLine: on => !dead && update({ racingLine: on }),
@@ -198,9 +199,9 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
           </div>
           <div className="hud-lap">
             <span>Lap</span>
-            <b>{hud?.lap ?? '-'}<small>/{setup.track.laps}</small></b>
+            <b>{hud?.lap ?? '-'}<small>/{setup.laps}</small></b>
             <div className="hud-lap-bar" aria-hidden="true">
-              {Array.from({ length: setup.track.laps }, (_, i) => {
+              {Array.from({ length: setup.laps }, (_, i) => {
                 const lap = hud?.lap ?? 1;
                 const fill = hud?.phase === 'finished' || i + 1 < lap ? 1 : i + 1 === lap ? hud?.lapProgress ?? 0 : 0;
                 return <i key={i}><em style={{ transform: `scaleX(${fill})` }} /></i>;
@@ -292,7 +293,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
       {(!playing || failed) && (
         <div className="arena-loading">
           <div>
-            <p className="eyebrow">{setup.track.country} <span>/</span> {setup.track.length} <span>/</span> {setup.track.laps} lap</p>
+            <p className="eyebrow">{setup.track.country} <span>/</span> {setup.track.length} <span>/</span> {setup.laps} lap <span>/</span> {setup.difficulty.label}</p>
             <h2>{setup.track.name}</h2>
             {failed ? (
               <p role="alert">{failed}</p>

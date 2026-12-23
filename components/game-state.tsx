@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { driverById, drivers } from '@/lib/drivers';
-import { cars, paintColors, tracks } from '@/lib/game-data';
+import { cars, difficultyById, LAP_CHOICES, paintColors, tracks, WEATHERS, type Difficulty } from '@/lib/game-data';
 
 export type UpgradeStat = 'speed' | 'acceleration' | 'handling';
 export type UpgradeLevels = Record<UpgradeStat, number>;
@@ -27,6 +27,12 @@ type Selection = {
   autoSteer: boolean;
   /** Sudut kamera balapan terakhir (indeks di lib/race/game.ts). */
   camera: number;
+  /** Jumlah lap pilihan pemain; null = bawaan sirkuit. */
+  laps: number | null;
+  /** Cuaca pilihan pemain; null = bawaan sirkuit. */
+  weather: string | null;
+  /** Tingkat kesulitan lawan. */
+  difficulty: Difficulty;
 };
 
 const STORAGE_KEY = 'apex-selection-v1';
@@ -35,7 +41,7 @@ const MAX_UPGRADE_LEVEL = 3;
 const UPGRADE_AMOUNT = 4;
 const STAT_KEYS: UpgradeStat[] = ['speed', 'acceleration', 'handling'];
 const emptyUpgrades = (): UpgradeLevels => ({ speed: 0, acceleration: 0, handling: 0 });
-const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, showDriver: true, autoGas: false, autoSteer: false, camera: 0 };
+const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL' };
 
 function readUpgrades(value: unknown): Record<string, UpgradeLevels> {
   if (!value || typeof value !== 'object') return {};
@@ -91,6 +97,9 @@ function useSelection() {
           autoGas: saved.autoGas === true,
           autoSteer: saved.autoSteer === true,
           camera: Number.isInteger(saved.camera) && saved.camera >= 0 && saved.camera < 8 ? saved.camera : 0,
+          laps: (LAP_CHOICES as readonly number[]).includes(saved.laps) ? saved.laps : null,
+          weather: WEATHERS.some(item => item.id === saved.weather) ? saved.weather : null,
+          difficulty: difficultyById(saved.difficulty).id,
         });
       }
     } catch {
@@ -138,6 +147,7 @@ function useSelection() {
     ...baseCar,
     stats: Object.fromEntries(STAT_KEYS.map(key => [key, Math.min(100, baseCar.stats[key] + upgradeLevels[key] * UPGRADE_AMOUNT)])) as typeof baseCar.stats,
   };
+  const track = tracks.find(t => t.id === selection.track)!;
   const upgradePoints = MAX_UPGRADE_POINTS - STAT_KEYS.reduce((sum, key) => sum + upgradeLevels[key], 0);
 
   return useMemo(
@@ -145,7 +155,13 @@ function useSelection() {
       ready,
       car,
       color: selection.colors[selection.car] ?? null,
-      track: tracks.find(t => t.id === selection.track)!,
+      track,
+      /** Pengaturan balapan yang berlaku (pilihan pemain, atau bawaan sirkuit). */
+      laps: selection.laps ?? track.laps,
+      weather: selection.weather ?? track.weather,
+      customLaps: selection.laps !== null,
+      customWeather: selection.weather !== null,
+      difficulty: difficultyById(selection.difficulty),
       sound: selection.sound,
       music: selection.music,
       raceLoaded,
@@ -164,7 +180,7 @@ function useSelection() {
       updateMusic,
       setRaceLoaded: setRaceIsLoaded,
     }),
-    [ready, selection, car, upgradeLevels, upgradePoints, upgrade, resetUpgrades, update, updateColor, updateMusic, raceLoaded, setRaceIsLoaded],
+    [ready, selection, track, car, upgradeLevels, upgradePoints, upgrade, resetUpgrades, update, updateColor, updateMusic, raceLoaded, setRaceIsLoaded],
   );
 }
 

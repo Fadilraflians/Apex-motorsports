@@ -13,6 +13,25 @@ export const tracks: Track[] = [
   { id: 10, name: 'Silverstone Circuit', country: 'INGGRIS', region: 'Silverstone · Northamptonshire', length: '5.89 km', turns: 18, laps: 3, difficulty: 'AHLI', weather: 'BERAWAN', tag: 'HOME OF BRITISH RACING', description: 'Sirkuit cepat Inggris dengan rangkaian Maggotts-Becketts dan lintasan lurus Hangar.' },
 ];
 
+/** Pilihan balapan yang bisa diatur pemain di race brief. */
+export const LAP_CHOICES = [1, 2, 3, 5, 8, 10] as const;
+export const WEATHERS = [
+  { id: 'CERAH', label: 'Cerah' },
+  { id: 'BERAWAN', label: 'Berawan' },
+  { id: 'SENJA', label: 'Senja' },
+  { id: 'HUJAN', label: 'Hujan' },
+  { id: 'MALAM', label: 'Malam' },
+] as const;
+/** `rival`: tambahan skill lawan (pemain 0.97; lawan normal 0.915-0.965). */
+export const DIFFICULTIES = [
+  { id: 'MUDAH', label: 'Mudah', rival: -0.07, note: 'Lawan santai, cocok untuk belajar sirkuit.' },
+  { id: 'NORMAL', label: 'Normal', rival: 0, note: 'Lawan seimbang.' },
+  { id: 'SULIT', label: 'Sulit', rival: 0.025, note: 'Lawan hampir secepat kamu.' },
+  { id: 'LEGENDA', label: 'Legenda', rival: 0.045, note: 'Lawan lebih cepat: butuh balapan sempurna.' },
+] as const;
+export type Difficulty = (typeof DIFFICULTIES)[number]['id'];
+export const difficultyById = (id: string) => DIFFICULTIES.find(item => item.id === id) ?? DIFFICULTIES[1];
+
 export const difficultyLevel: Record<string, number> = { PRO: 2, AHLI: 3, EKSTREM: 4, LEGENDA: 5 };
 
 export const weatherIcon = (weather: string) =>
