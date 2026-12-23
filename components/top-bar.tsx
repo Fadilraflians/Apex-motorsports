@@ -18,7 +18,7 @@ const pages = [
 export default function TopBar() {
   const path = usePathname();
   const { sound, music, update, updateMusic, driver, autoGas, autoSteer } = useGame();
-  const { canInstall, ios, install } = useInstall();
+  const { canInstall, ios, android, inApp, install } = useInstall();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settings = useRef<HTMLDivElement>(null);
 
@@ -100,6 +100,8 @@ export default function TopBar() {
           </button>
         )}
         {ios && <p className="settings-note">Pasang di iPhone: ketuk Bagikan lalu “Tambah ke Layar Utama”.</p>}
+        {android && <p className="settings-note">Pasang di Android: buka menu browser (⋮) lalu pilih “Instal aplikasi” atau “Tambahkan ke layar utama”.</p>}
+        {inApp && <p className="settings-note">Buka halaman ini di Chrome atau Safari untuk memasang aplikasinya (browser bawaan aplikasi chat tidak bisa memasang).</p>}
         </div>
         <Link className="profile" href="/driver" title="Ganti driver">
           <span className="profile-text">Pembalap<b>{driver.name}</b></span>

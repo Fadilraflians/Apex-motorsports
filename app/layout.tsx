@@ -25,9 +25,20 @@ export const viewport: Viewport = {
   colorScheme: 'dark',
 };
 
+// Chrome bisa menawarkan pemasangan sebelum React selesai dimuat: tangkap tawarannya sedini mungkin,
+// lalu PwaProvider mengambilnya dari window. Service worker juga didaftarkan di sini agar tidak menunggu hidrasi.
+const EARLY_PWA = `window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__apexInstall=e;window.dispatchEvent(new Event('apex-install'));});${
+  process.env.NODE_ENV === 'production'
+    ? "if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}"
+    : ''
+}`;
+
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="id">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: EARLY_PWA }} />
+      </head>
       <body>
         <PwaProvider>
           <GameProvider>

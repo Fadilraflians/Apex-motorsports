@@ -5,7 +5,8 @@ import { driverById } from '@/lib/drivers';
 import { layouts } from '@/lib/track-layouts';
 import { loadTrackScene } from '@/lib/load-track';
 import { createArena, createStartLights, lookFor, prepareTrack, type LightColor } from './arena';
-import { createAudio } from './audio';
+import { createAudio, type ImpactKind } from './audio';
+import { createEffects } from './effects';
 import { engineSoundFor } from './engine-sounds';
 import { createRacingLine, racingLane } from './racing-line';
 import { buildCourse, clamp, loadCourse, speedProfile, wrapAngle } from './course';
@@ -143,8 +144,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
 
   const touchDevice = window.matchMedia('(pointer: coarse)').matches;
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
-  // Resolusi dibatasi agar frame rate mulus tanpa membebani GPU.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.0));
+  // HP: layarnya 2-3x lebih padat dari piksel CSS. Dulu dirender 1x lalu diperbesar (buram); sekarang sampai
+  // 2x (lebih dari itu tidak terlihat bedanya di layar HP). Skala resolusi dinamis di bawah menurunkannya
+  // bila GPU tidak sanggup, tapi tidak pernah di bawah 1x piksel CSS.
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, touchDevice ? 2 : 1.5);
+  renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = false;
@@ -198,6 +202,12 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Panel lampu start di gantry model (panel kecil seperti kotak marshal diabaikan).
   const startLights = createStartLights(THREE, arena.scene, (courseData.startLights ?? []).filter(panel => panel.width >= 2.5));
   const world = arena;
+  // Sirkuit tidak pernah bergerak: matriksnya dihitung sekali, tidak diperiksa ulang tiap bingkai.
+  track.updateMatrixWorld(true);
+  track.traverse((object: any) => {
+    object.matrixAutoUpdate = false;
+    object.matrixWorldAutoUpdate = false;
+  });
   world.scene.add(camera);
   world.scene.environment = environment;
   world.scene.environmentIntensity = 0.55;
@@ -314,9 +324,16 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const roomRight = (i: number) => course.roadRight[i];
   const playerProfile = speedProfile(course, top, grip, BRAKE * 0.85);
   let showLine = options.racingLine !== false;
-  const racingLine = createRacingLine(THREE, world.scene, course, playerProfile, showLine);
-  // Garis balap yang sudah dihaluskan: dipakai AI (sama dengan jalur hijau), bukan lengkung mentah.
-  const lineLane = racingLane(course, playerProfile);
+  // Garis balap ideal (lengkungan sekecil mungkin): dipakai jalur hijau, AI, dan autopilot.
+  const lineLane = racingLane(course);
+  const racingLine = createRacingLine(THREE, world.scene, course, lineLane, playerProfile, showLine);
+  const effects = createEffects(THREE, world.scene);
+  // Serpihan cat ikut warna mobil.
+  const paintOf = (color: string | null): [number, number, number] | undefined => {
+    if (!color) return undefined;
+    const c = new THREE.Color(color);
+    return [c.r, c.g, c.b];
+  };
 
   const audio = createAudio(rainy);
   const racers = entrants.map((entrant, index) => {
@@ -332,6 +349,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       // Suara dan roda: gigi, gas, kecepatan & arah bingkai sebelumnya, dan sudut belok roda depan
       gear: 1, throttle: 0, lastV: 0, lastHeading: 0, wheelAngle: 0,
       voice: audio.voice(engineSoundFor(entrant.file), you),
+      // Tabrakan: dorongan menyamping (m/s) yang mereda, putaran badan (rad/s), dan guncangan bodi
+      // (pegas teredam: belok, guling, angguk) yang terlihat sesaat setelah benturan.
+      kickX: 0, kickZ: 0, spin: 0,
+      joltYaw: 0, joltYawV: 0, joltRoll: 0, joltRollV: 0, joltPitch: 0, joltPitchV: 0,
+      paint: paintOf(entrant.color),
     };
   });
   type Racer = (typeof racers)[number];
@@ -343,9 +365,12 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let assist = true;
   let autoGas = options.autoGas === true;
   let autoSteer = options.autoSteer === true;
-  // Gas/rem yang benar-benar dipakai (tombol pemain atau autopilot), untuk suara mesin dan ban.
-  let playerGas = false;
+  // Gas 0..1 dan rem yang benar-benar dipakai (tombol pemain atau autopilot), untuk suara mesin dan ban.
+  let playerGas = 0;
   let playerBrake = false;
+  // Guncangan kamera setelah benturan (0..1, mereda sendiri) dan getar HP terakhir.
+  let shake = 0;
+  let lastBuzz = 0;
   let cameraMode = Math.min(CAMERAS.length - 1, Math.max(0, options.camera ?? 0));
   let phase: Hud['phase'] = 'countdown';
   let countdown = 0;
@@ -367,8 +392,46 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const along = Math.cos(wrapAngle(racer.heading - course.at(racer.s).heading));
     const safeSlope = clamp(slope, -0.25, 0.25);
     const safeBank = clamp(bank, -0.16, 0.16);
-    racer.body.group.position.set(racer.x, y, racer.z);
-    racer.body.group.rotation.set(-Math.atan(safeSlope * along), racer.heading, roll - Math.atan(safeBank * along));
+    racer.body.group.position.set(racer.x, y + Math.abs(racer.joltRoll) * 0.6, racer.z);
+    racer.body.group.rotation.set(
+      -Math.atan(safeSlope * along) + racer.joltPitch,
+      racer.heading + racer.joltYaw,
+      roll - Math.atan(safeBank * along) + racer.joltRoll,
+    );
+  };
+
+  /** Guncangan bodi akibat benturan: dorongan pada pegas teredam (belok, guling, angguk). */
+  const jolt = (racer: Racer, yaw: number, roll: number, pitch: number) => {
+    racer.joltYawV = clamp(racer.joltYawV + yaw, -3, 3);
+    racer.joltRollV = clamp(racer.joltRollV + roll, -2.5, 2.5);
+    racer.joltPitchV = clamp(racer.joltPitchV + pitch, -2, 2);
+  };
+
+  /** Efek benturan di titik kontak: percikan, asap, serpihan, suara, guncangan kamera, dan getar HP.
+   *  (nx, nz) = arah menjauh dari permukaan yang ditabrak; (vx, vz) = kecepatan mobil; strength 0..1. */
+  const impact = (
+    racer: Racer, kind: ImpactKind, strength: number,
+    x: number, y: number, z: number, nx: number, nz: number, vx: number, vz: number, ground: number,
+  ) => {
+    const s = clamp(strength, 0, 1);
+    effects.sparks(x, y, z, nx, nz, vx, vz, s, ground);
+    if (s > 0.18) effects.smoke(x, y, z, vx, vz, s * (kind === 'wall' ? 1 : 0.6), ground);
+    if (s > 0.28) effects.debris(x, y, z, vx, vz, s, ground, racer.paint);
+    // Arah suara: dari sisi kontak relatif terhadap kamera.
+    const dx = x - player.x;
+    const dz = z - player.z;
+    const right = -dx * Math.cos(cameraHeading) + dz * Math.sin(cameraHeading);
+    const distance = Math.hypot(dx, dz);
+    const near = clamp(1 - distance / HEARING, 0, 1);
+    audio.impact(s * (racer.you ? 1 : 0.4 + 0.6 * near), kind, clamp(right / Math.max(distance, 1.5), -1, 1) * 0.7);
+    if (racer.you || distance < 8) {
+      shake = Math.max(shake, s * (racer.you ? 1 : 0.6));
+      const now = performance.now();
+      if (s > 0.12 && now - lastBuzz > 160 && 'vibrate' in navigator) {
+        lastBuzz = now;
+        try { navigator.vibrate(Math.round(18 + s * 70)); } catch {}
+      }
+    }
   };
 
   /** Kendali otomatis: mengikuti garis balap dan menghindari mobil di depan.
@@ -479,30 +542,35 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     steer += (wantSteer - steer) * Math.min(1, dt * (turning ? 5.5 : 10));
 
     // Gas/rem: tombol pemain selalu menang; tanpa tombol, autopilot menjaga kecepatan garis balap.
-    let gas = input.gas;
+    // Gas autopilot bertahap (seperti kaki sungguhan), bukan hidup-mati, supaya mesin tidak tersendat-sendat.
+    let gas = input.gas ? 1 : 0;
     let brake = input.brake;
     let brakeForce = BRAKE;
     let autoBraking = false;
+    const drag = 0.45 + 0.00045 * p.v * p.v;
+    const power = accel * Math.max(0, 1 - (p.v / (top * 1.07)) ** 2) * (surface ? 0.55 : 1);
     if (autoGas && !input.gas && !input.brake) {
       const want = autoSpeed(p);
-      if (p.v < want - 0.3) gas = true;
-      else if (p.v > want + 0.8) {
+      if (p.v > want + 0.8) {
         brake = true;
         autoBraking = true;
         brakeForce = clamp((p.v - want) * 3, 4, BRAKE);
+      } else {
+        gas = clamp((drag + (want - p.v) * 2.4) / Math.max(power, 0.5), 0, 1);
       }
     }
-    playerGas = gas && !brake;
+    playerGas = brake ? 0 : gas;
     playerBrake = brake;
-    let a = 0;
-    if (gas) a = accel * Math.max(0, 1 - (p.v / (top * 1.07)) ** 2) * (surface ? 0.55 : 1);
+    let a = gas * power;
     if (brake) a = p.v > 0.5 ? -brakeForce : autoBraking ? 0 : -9;
-    a -= Math.sign(p.v) * (0.45 + 0.00045 * p.v * p.v);
+    a -= Math.sign(p.v) * drag;
     if (surface) a -= Math.sign(p.v) * Math.min(14, Math.abs(p.v) * 0.28);
     p.v = Math.max(-12, p.v + a * dt);
     if (!gas && !brake && Math.abs(p.v) < 0.5) p.v = 0;
 
-    p.heading += steer * rate * Math.sign(p.v) * dt;
+    // Putaran badan setelah benturan, mereda dalam sepersekian detik.
+    p.heading += (steer * rate * Math.sign(p.v) + p.spin) * dt;
+    p.spin *= Math.exp(-dt * 4);
     // Ban berdecit saat menikung dekat batas cengkeraman atau mengerem keras di kecepatan tinggi.
     const cornering = Math.abs(steer * rate * p.v) / traction;
     let slip = p.v > 12 ? clamp((cornering - 0.7) / 0.3, 0, 1) : 0;
@@ -515,8 +583,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       const error = wrapAngle(aim - p.heading);
       if (Math.abs(error) < 0.75) p.heading += clamp(error * 2.2, -rate, rate) * dt;
     }
-    p.x += Math.sin(p.heading) * p.v * dt;
-    p.z += Math.cos(p.heading) * p.v * dt;
+    const sin = Math.sin(p.heading);
+    const cos = Math.cos(p.heading);
+    // Dorongan menyamping dari benturan ikut menggeser mobil, lalu mereda (ban mencengkeram lagi).
+    p.x += (sin * p.v + p.kickX) * dt;
+    p.z += (cos * p.v + p.kickZ) * dt;
+    const settle = Math.exp(-dt * 3.2);
+    p.kickX *= settle;
+    p.kickZ *= settle;
 
     const found = course.locate(p.x, p.z, p.index);
     const i = found.i;
@@ -526,13 +600,47 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const limit = (side < 0 ? course.wallLeft : course.wallRight)[i] - 1.1;
     if (Math.abs(p.lane) > limit) {
       const excess = Math.abs(p.lane) - limit;
-      p.x += course.tz[i] * side * excess;
-      p.z -= course.tx[i] * side * excess;
-      const into = (-Math.sin(p.heading) * course.tz[i] + Math.cos(p.heading) * course.tx[i]) * side * Math.sign(p.v);
+      // Arah menembus dinding (dunia) = side x normal kanan (-tz, tx); arah keluar = kebalikannya.
+      const inX = -course.tz[i] * side;
+      const inZ = course.tx[i] * side;
+      p.x -= inX * excess;
+      p.z -= inZ * excess;
+      const into = (sin * inX + cos * inZ) * Math.sign(p.v);
+      // Dorongan yang membawa mobil ke dinding dipantulkan.
+      const kickInto = p.kickX * inX + p.kickZ * inZ;
+      if (kickInto > 0) {
+        p.kickX -= inX * kickInto * 1.3;
+        p.kickZ -= inZ * kickInto * 1.3;
+      }
+      const speed = Math.abs(p.v);
+      const hitSpeed = speed * Math.max(0, into) + Math.max(0, kickInto);
+      const here = course.at(p.s, p.lane);
+      const contactX = p.x + inX * 1.0;
+      const contactZ = p.z + inZ * 1.0;
       if (into > 0.02) {
-        p.v *= touching ? 1 - dt * 0.7 : Math.max(0.35, 1 - into * into * 1.5);
+        if (!touching || hitSpeed > 3.5) {
+          // Benturan baru: sisa kecepatan = komponen sejajar dinding dikurangi gesekan saat menghantam,
+          // mobil memantul menjauh, dan hidungnya terlempar sedikit keluar dari dinding.
+          const along = Math.sqrt(Math.max(0, 1 - into * into));
+          p.v *= Math.max(0.12, along - 0.4 * into);
+          const bounce = Math.min(7.5, hitSpeed * 0.3);
+          p.kickX -= inX * bounce;
+          p.kickZ -= inZ * bounce;
+          p.spin += side * Math.sign(p.v || 1) * Math.min(2.4, into * 2.6);
+          jolt(p, side * into * 2.2, -side * Math.min(1.6, hitSpeed * 0.06), -Math.min(1.2, hitSpeed * 0.025));
+          if (hitSpeed > 1.2) {
+            impact(p, 'wall', hitSpeed / 22, contactX, here.y + 0.4, contactZ, -inX, -inZ, sin * p.v, cos * p.v, here.y);
+          }
+        } else {
+          // Menggesek dinding: kecepatan terkikis pelan.
+          p.v *= 1 - dt * 0.7;
+        }
         const facing = Math.cos(wrapAngle(p.heading - course.heading[i])) >= 0 ? 0 : Math.PI;
         p.heading += wrapAngle(course.heading[i] + facing - p.heading) * Math.min(1, 0.25 + into);
+      }
+      // Bodi bergesekan dengan dinding: percikan api terus keluar selama kontak di kecepatan tinggi.
+      if (speed > 6 && Math.random() < dt * 40) {
+        effects.sparks(contactX, here.y + 0.35, contactZ, -inX, -inZ, sin * p.v, cos * p.v, 0.1 + Math.min(0.3, (speed / top) * 0.35), here.y);
       }
       p.lane = side * limit;
       touching = true;
@@ -546,7 +654,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     pose(p, here.y, here.slope, clamp(-steer * p.v * 0.0006, -0.035, 0.035), here.bank);
   };
 
-  const collide = () => {
+  /** Tabrakan pemain dengan lawan: dipisahkan, lalu tukar momentum seperti dua mobil bermassa sama
+   *  (memantul sedikit, gesekan bodi saat bersenggolan), ditambah putaran dan guncangan bodi. */
+  const collide = (dt: number) => {
     const sin = Math.sin(player.heading);
     const cos = Math.cos(player.heading);
     for (const other of racers) {
@@ -558,21 +668,70 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       const overlapLong = CAR_LENGTH - Math.abs(forward);
       const overlapSide = 2.15 - Math.abs(sideways);
       if (overlapLong <= 0 || overlapSide <= 0) continue;
-      if (overlapSide < overlapLong * 0.7) {
-        const away = Math.sign(sideways) || 1;
-        player.x -= cos * away * overlapSide * 0.5;
-        player.z += sin * away * overlapSide * 0.5;
-        // Jalur positif = kanan, jadi mobil di kiri pemain didorong ke nilai negatif.
-        other.lane = clamp(other.lane - away * overlapSide * 0.5, -(roomLeft(other.index) - 1), roomRight(other.index) - 1);
-        player.v *= 0.996;
-      } else if (forward > 0) {
-        player.v = Math.min(player.v, other.v * 0.92);
-        player.x -= sin * overlapLong * 0.5;
-        player.z -= cos * overlapLong * 0.5;
-        other.progress += overlapLong * 0.3;
+      // Normal kontak (dari pemain ke lawan) di sumbu yang tumpang-tindihnya paling kecil.
+      const lateral = overlapSide < overlapLong * 0.7;
+      let nx: number, nz: number, depth: number;
+      if (lateral) {
+        const away = Math.sign(sideways) || 1; // kiri pemain = (cos, -sin)
+        nx = cos * away;
+        nz = -sin * away;
+        depth = overlapSide;
       } else {
-        other.v = Math.min(other.v, Math.max(0, player.v * 0.9));
-        other.progress -= overlapLong * 0.5;
+        const ahead = Math.sign(forward) || 1;
+        nx = sin * ahead;
+        nz = cos * ahead;
+        depth = overlapLong;
+      }
+      // Pisahkan: separuh pemain mundur, separuh lawan bergeser (lajur & jarak tempuhnya).
+      player.x -= nx * depth * 0.5;
+      player.z -= nz * depth * 0.5;
+      const otx = course.tx[other.index];
+      const otz = course.tz[other.index];
+      const shove = depth * 0.5;
+      other.lane = clamp(other.lane + (nx * -otz + nz * otx) * shove, -(roomLeft(other.index) - 1), roomRight(other.index) - 1);
+      other.progress += (nx * otx + nz * otz) * shove;
+
+      // Kecepatan relatif di titik kontak.
+      const pvx = sin * player.v + player.kickX;
+      const pvz = cos * player.v + player.kickZ;
+      const ovx = Math.sin(other.heading) * other.v;
+      const ovz = Math.cos(other.heading) * other.v;
+      const rx = pvx - ovx;
+      const rz = pvz - ovz;
+      const closing = rx * nx + rz * nz;
+      // Gesekan bodi saat bersenggolan (komponen sejajar permukaan kontak).
+      const tx = rx - nx * closing;
+      const tz = rz - nz * closing;
+      const sliding = Math.hypot(tx, tz);
+      const contactX = player.x + dx * 0.5;
+      const contactZ = player.z + dz * 0.5;
+      const ground = course.at(player.s, player.lane).y;
+      if (closing > 0.05) {
+        const j = (1.25 * closing) / 2; // massa sama, koefisien pantul 0,25
+        const friction = sliding > 0.01 ? Math.min(0.35 * j, sliding / 2) / sliding : 0;
+        // Perubahan kecepatan pemain: -n·j - t·gesekan; lawan kebalikannya.
+        const ix = nx * j + tx * friction;
+        const iz = nz * j + tz * friction;
+        const alongPlayer = -(ix * sin + iz * cos);
+        player.v += alongPlayer;
+        player.kickX += -ix - sin * alongPlayer;
+        player.kickZ += -iz - cos * alongPlayer;
+        other.v = Math.max(0, other.v + ix * otx + iz * otz);
+        other.laneRate = clamp(other.laneRate + ix * -otz + iz * otx, -7, 7);
+        // Putaran akibat benturan di luar titik tengah (lengan = setengah jarak antar pusat).
+        const torque = (dz * 0.5 * -ix - dx * 0.5 * -iz) / 2.2;
+        player.spin = clamp(player.spin + torque * 0.25, -1.6, 1.6);
+        const strength = closing / 16;
+        jolt(player, torque * 0.12, (lateral ? -Math.sign(sideways) : 0) * Math.min(1.2, closing * 0.08), lateral ? 0 : -Math.sign(forward) * Math.min(1, closing * 0.05));
+        jolt(other, -torque * 0.2, (lateral ? Math.sign(sideways) : 0) * Math.min(1.2, closing * 0.08), lateral ? 0 : Math.sign(forward) * Math.min(1, closing * 0.05));
+        if (closing > 1) {
+          impact(player, 'car', strength, contactX, ground + 0.45, contactZ, -nx, -nz, (pvx + ovx) / 2, (pvz + ovz) / 2, ground);
+          if (strength > 0.3) effects.debris(contactX, ground + 0.4, contactZ, ovx, ovz, strength * 0.7, ground, other.paint);
+        }
+      }
+      // Bodi bergesekan sambil melaju: percikan dan sedikit perlambatan.
+      if (lateral && sliding > 2.5 && Math.random() < dt * 30) {
+        effects.sparks(contactX, ground + 0.4, contactZ, -nx, -nz, (pvx + ovx) / 2, (pvz + ovz) / 2, Math.min(0.3, 0.08 + sliding / 40), ground);
       }
     }
   };
@@ -590,11 +749,17 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       racer.passSide = 0;
       racer.clearTime = 0;
       const p = course.at(racer.s, racer.lane);
-      Object.assign(racer, { x: p.x, z: p.z, heading: p.heading, index: p.i, v: 0, laneRate: 0, laps: 0, lapStart: 0, best: null, finish: null, gear: 1, throttle: 0, lastV: 0, lastHeading: p.heading, wheelAngle: 0 });
+      Object.assign(racer, {
+        x: p.x, z: p.z, heading: p.heading, index: p.i, v: 0, laneRate: 0, laps: 0, lapStart: 0, best: null, finish: null,
+        gear: 1, throttle: 0, lastV: 0, lastHeading: p.heading, wheelAngle: 0,
+        kickX: 0, kickZ: 0, spin: 0, joltYaw: 0, joltYawV: 0, joltRoll: 0, joltRollV: 0, joltPitch: 0, joltPitchV: 0,
+      });
       racer.delay = 0.12 + Math.random() * 0.3;
       pose(racer, p.y, p.slope, 0, p.bank);
     });
     cameraHeading = player.heading;
+    shake = 0;
+    effects.clear();
     phase = 'countdown';
     countdown = 0;
     lights = 0;
@@ -651,7 +816,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         drive(racer, dt, racer.finish === null ? 1 + gap : 0.55);
       }
     }
-    if (phase === 'racing') collide();
+    if (phase === 'racing') collide(dt);
 
     for (const racer of racers) {
       if (racer.finish !== null || racer.progress < (racer.laps + 1) * course.length) continue;
@@ -752,6 +917,19 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       eye.set(car.x - sin * distance, car.y + height - slope * distance * 0.6, car.z - cos * distance);
       look.set(car.x + sin * 6, car.y + 0.85 + slope * 6, car.z + cos * 6);
     }
+    // Guncangan kamera setelah benturan: getaran halus (gabungan beberapa gelombang, bukan acak kasar)
+    // yang cepat mereda. Di kabin kepala yang terhentak, jadi arah pandang ikut bergoyang.
+    if (shake > 0.004 && !intro && cameraMode !== 3) {
+      const inside = povNow || cameraMode === 2 || cameraMode === 4;
+      const amount = Math.pow(shake, 1.5) * (inside ? 0.06 : 0.28);
+      const t = time;
+      const ox = (Math.sin(t * 53) + 0.6 * Math.sin(t * 89 + 1.3)) * amount;
+      const oy = (Math.sin(t * 61 + 0.7) + 0.5 * Math.sin(t * 97 + 2.1)) * amount;
+      const oz = Math.sin(t * 71 + 2.4) * amount * 0.6;
+      eye.x += ox; eye.y += oy; eye.z += oz;
+      if (inside) { look.x += ox * 14; look.y += oy * 10; look.z += oz * 14; }
+    }
+    shake *= Math.exp(-dt * 5.5);
     // Kabin dekat sekali dengan mata: bidang potong dekat diperkecil hanya di kamera POV.
     setNear(povNow ? 0.1 : 0.4);
     if (!povNow) up.set(0, 1, 0);
@@ -777,9 +955,17 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       racer.wheelAngle += (clamp(angle, -0.36, 0.36) - racer.wheelAngle) * Math.min(1, dt * 9);
       racer.body.wheels.update(racer.v, racer.wheelAngle, racer.body.scale, dt);
 
+      // Guncangan bodi setelah benturan: pegas teredam (w0 = 14 rad/s, redaman 0,3) yang kembali ke semula.
+      racer.joltYawV += (-196 * racer.joltYaw - 8.4 * racer.joltYawV) * dt;
+      racer.joltYaw = clamp(racer.joltYaw + racer.joltYawV * dt, -0.28, 0.28);
+      racer.joltRollV += (-196 * racer.joltRoll - 8.4 * racer.joltRollV) * dt;
+      racer.joltRoll = clamp(racer.joltRoll + racer.joltRollV * dt, -0.2, 0.2);
+      racer.joltPitchV += (-196 * racer.joltPitch - 8.4 * racer.joltPitchV) * dt;
+      racer.joltPitch = clamp(racer.joltPitch + racer.joltPitchV * dt, -0.15, 0.15);
+
       const pushing = (racer.v - racer.lastV) / dt > -0.5 && speed > 1 ? 1 : 0;
-      const wanted = driving ? (phase === 'racing' ? (playerGas ? 1 : 0) : input.gas && !input.brake ? 1 : 0) : pushing;
-      racer.throttle += (wanted - racer.throttle) * Math.min(1, dt * 12);
+      const wanted = driving ? (phase === 'racing' ? playerGas : input.gas && !input.brake ? 1 : 0) : pushing;
+      racer.throttle += (wanted - racer.throttle) * Math.min(1, dt * (racer.you ? 12 : 6));
       racer.lastV = racer.v;
       racer.lastHeading = racer.heading;
 
@@ -791,7 +977,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         racer.voice.shift(gear > racer.gear);
         racer.gear = gear;
       }
-      let rpm = Math.max(0.08, speed / (gear * gearSize));
+      // Gigi teratas lebih panjang: kecepatan puncak dicapai sedikit di bawah garis merah,
+      // jadi pembatas putaran tidak meraung terus di trek lurus.
+      let rpm = gear === GEARS
+        ? Math.min(0.96, speed / (top * 1.13))
+        : Math.max(0.08, speed / (gear * gearSize));
       // Kopling selip: mesin sudah meraung sebelum mobilnya melaju.
       if (gear === 1) rpm = Math.max(rpm, 0.08 + racer.throttle * (phase === 'countdown' ? 0.67 : 0.42));
 
@@ -853,50 +1043,58 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     else outline.moveTo(x, y);
   }
   outline.closePath();
-  const drawMap = () => {
-    mapContext.clearRect(0, 0, SIZE, SIZE);
-    mapContext.lineJoin = 'round';
-    mapContext.lineCap = 'round';
-    mapContext.strokeStyle = 'rgba(0,0,0,.55)';
-    mapContext.lineWidth = 12;
-    mapContext.stroke(outline);
-    mapContext.strokeStyle = '#4a5266';
-    mapContext.lineWidth = 7;
-    mapContext.stroke(outline);
-    mapContext.strokeStyle = '#eef1f7';
-    mapContext.lineWidth = 2.5;
-    mapContext.stroke(outline);
+  // Garis lintasan dan garis start tidak berubah: digambar sekali ke kanvas cadangan,
+  // lalu tiap pembaruan peta cukup ditempel ulang (jauh lebih ringan daripada menggambar ulang jalurnya).
+  const mapBase = document.createElement('canvas');
+  mapBase.width = mapBase.height = SIZE * MAP_RES;
+  {
+    const base = mapBase.getContext('2d')!;
+    base.scale(MAP_RES, MAP_RES);
+    base.lineJoin = 'round';
+    base.lineCap = 'round';
+    base.strokeStyle = 'rgba(0,0,0,.55)';
+    base.lineWidth = 12;
+    base.stroke(outline);
+    base.strokeStyle = '#4a5266';
+    base.lineWidth = 7;
+    base.stroke(outline);
+    base.strokeStyle = '#eef1f7';
+    base.lineWidth = 2.5;
+    base.stroke(outline);
     // garis start: strip kotak-kotak tegak lurus lintasan
     const start = toMap(course.x[0], course.z[0]);
     const next = toMap(course.x[3], course.z[3]);
-    const angle = Math.atan2(next[1] - start[1], next[0] - start[0]);
-    mapContext.save();
-    mapContext.translate(...start);
-    mapContext.rotate(angle);
+    base.translate(...start);
+    base.rotate(Math.atan2(next[1] - start[1], next[0] - start[0]));
     for (let row = 0; row < 4; row++) {
       for (let column = 0; column < 2; column++) {
-        mapContext.fillStyle = (row + column) % 2 ? '#0b0d12' : '#ffffff';
-        mapContext.fillRect(column * 3 - 3, row * 3 - 6, 3, 3);
+        base.fillStyle = (row + column) % 2 ? '#0b0d12' : '#ffffff';
+        base.fillRect(column * 3 - 3, row * 3 - 6, 3, 3);
       }
     }
-    mapContext.restore();
-    // lawan dulu, pemain paling atas
-    [...racers].sort((a, b) => Number(a.you) - Number(b.you)).forEach(racer => {
-      const [x, y] = toMap(racer.x, racer.z);
-      if (racer.you) {
-        mapContext.beginPath();
-        mapContext.arc(x, y, 11, 0, Math.PI * 2);
-        mapContext.fillStyle = 'rgba(255,48,69,.3)';
-        mapContext.fill();
-      }
+  }
+  const dot = (racer: Racer) => {
+    const [x, y] = toMap(racer.x, racer.z);
+    if (racer.you) {
       mapContext.beginPath();
-      mapContext.arc(x, y, racer.you ? 6 : 4.5, 0, Math.PI * 2);
-      mapContext.fillStyle = racer.you ? '#ff3045' : '#ffd21c';
+      mapContext.arc(x, y, 11, 0, Math.PI * 2);
+      mapContext.fillStyle = 'rgba(255,48,69,.3)';
       mapContext.fill();
-      mapContext.lineWidth = 2;
-      mapContext.strokeStyle = racer.you ? '#ffffff' : '#08090d';
-      mapContext.stroke();
-    });
+    }
+    mapContext.beginPath();
+    mapContext.arc(x, y, racer.you ? 6 : 4.5, 0, Math.PI * 2);
+    mapContext.fillStyle = racer.you ? '#ff3045' : '#ffd21c';
+    mapContext.fill();
+    mapContext.lineWidth = 2;
+    mapContext.strokeStyle = racer.you ? '#ffffff' : '#08090d';
+    mapContext.stroke();
+  };
+  const drawMap = () => {
+    mapContext.clearRect(0, 0, SIZE, SIZE);
+    mapContext.drawImage(mapBase, 0, 0, SIZE, SIZE);
+    // lawan dulu, pemain paling atas
+    for (const racer of racers) if (!racer.you) dot(racer);
+    dot(player);
   };
 
   /* ---------- Data untuk layar ---------- */
@@ -1035,38 +1233,187 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   observer.observe(host);
   resize();
 
+  // Skala resolusi dinamis tanpa mengubah ukuran kanvas: mengubah ukuran kanvas sendiri membuat satu
+  // bingkai tersendat (~100 ms). Saat GPU berat, adegan digambar lebih kecil di pojok kiri-bawah kanvas
+  // (warna dan tone mapping persis sama dengan biasa), area itu disalin ke tekstur, lalu direntangkan ke
+  // layar penuh. Pada skala 1 adegan digambar langsung tanpa langkah tambahan.
+  const gl = renderer.getContext();
+  let renderScale = 1;
+  let scalable = true;
+  let copyTexture: any = null;
+  let copyWidth = 0;
+  let copyHeight = 0;
+  const cssSize = new THREE.Vector2();
+  const blitUniforms = {
+    source: { value: null as any },
+    region: { value: new THREE.Vector2(1, 1) },
+    limit: { value: new THREE.Vector2(1, 1) },
+  };
+  const blitMaterial = new THREE.ShaderMaterial({
+    uniforms: blitUniforms,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    // `limit` menahan sampel setengah piksel di dalam area yang digambar: tepi kanan/atas tidak tercampur.
+    fragmentShader:
+      'uniform sampler2D source; uniform vec2 region; uniform vec2 limit; varying vec2 vUv;\n' +
+      'void main() { gl_FragColor = vec4(texture2D(source, min(vUv * region, limit)).rgb, 1.0); }',
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const blitScene = new THREE.Scene();
+  const blitQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blitMaterial);
+  blitQuad.frustumCulled = false;
+  blitScene.add(blitQuad);
+  const blitCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const makeCopyTexture = () => {
+    copyTexture?.dispose();
+    copyWidth = renderer.domElement.width;
+    copyHeight = renderer.domElement.height;
+    copyTexture = new THREE.FramebufferTexture(copyWidth, copyHeight);
+    // Kanvas tanpa alpha: tekstur salinan juga RGB, kalau RGBA WebGL menolak penyalinannya.
+    copyTexture.format = THREE.RGBFormat;
+    copyTexture.internalFormat = 'RGB8';
+    copyTexture.minFilter = THREE.LinearFilter;
+    copyTexture.magFilter = THREE.LinearFilter;
+    // Dialokasikan sekarang dengan ukuran penuh (salinan berikutnya hanya sebagian).
+    renderer.initTexture(copyTexture);
+    blitUniforms.source.value = copyTexture;
+  };
+  const draw = () => {
+    if (!scalable || renderScale > 0.999) {
+      renderer.render(world.scene, camera);
+      return;
+    }
+    const canvas = renderer.domElement;
+    if (!copyTexture || copyWidth !== canvas.width || copyHeight !== canvas.height) makeCopyTexture();
+    renderer.getSize(cssSize);
+    renderer.setViewport(0, 0, cssSize.x * renderScale, cssSize.y * renderScale);
+    renderer.render(world.scene, camera);
+    // Ukuran area yang benar-benar digambar dalam piksel kanvas (dibulatkan seperti three.js).
+    const ratio = renderer.getPixelRatio();
+    const width = Math.max(1, Math.min(copyWidth, Math.floor(cssSize.x * renderScale * ratio)));
+    const height = Math.max(1, Math.min(copyHeight, Math.floor(cssSize.y * renderScale * ratio)));
+    // three.js menyalin seluas ukuran gambar tekstur: sementara disetel ke area yang digambar saja.
+    copyTexture.image.width = width;
+    copyTexture.image.height = height;
+    renderer.copyFramebufferToTexture(copyTexture);
+    copyTexture.image.width = copyWidth;
+    copyTexture.image.height = copyHeight;
+    blitUniforms.region.value.set(width / copyWidth, height / copyHeight);
+    blitUniforms.limit.value.set((width - 0.5) / copyWidth, (height - 0.5) / copyHeight);
+    renderer.setViewport(0, 0, cssSize.x, cssSize.y);
+    renderer.autoClear = false;
+    renderer.render(blitScene, blitCamera);
+    renderer.autoClear = true;
+  };
+
   place();
   moveCamera(0);
   options.onProgress('Menyalakan mesin', 92);
   // Unggah semua tekstur dan kompilasi shader sekarang, bukan saat pertama terlihat di tengah balapan (penyebab tersendat).
   options.onProgress('Menyiapkan grafis', 94);
+  // Filter anisotropik: aspal, kerb, dan marka di kejauhan tetap tajam dari sudut pandang rendah kamera balap.
+  const anisotropy = Math.min(touchDevice ? 8 : 16, renderer.capabilities.getMaxAnisotropy());
+  world.scene.traverse((object: any) => {
+    for (const material of [object.material].flat()) {
+      if (!material) continue;
+      for (const value of Object.values(material)) {
+        const texture = value as any;
+        if (texture?.isTexture && !texture.isCubeTexture && texture.generateMipmaps !== false && texture.anisotropy < anisotropy) {
+          texture.anisotropy = anisotropy;
+          texture.needsUpdate = true;
+        }
+      }
+    }
+  });
   trackTextures.forEach(texture => renderer.initTexture(texture));
+  // Material transparan dua sisi (kaca mobil, pagar, tribun) normalnya digambar dua kali per bingkai, dan
+  // three.js menyusun ulang program shadernya tiap bingkai karena itu. Satu lintasan saja: hemat & stabil.
+  world.scene.traverse((object: any) => {
+    for (const material of [object.material].flat()) {
+      if (material?.transparent && material.side === THREE.DoubleSide) material.forceSinglePass = true;
+    }
+  });
   await renderer.compileAsync(world.scene, camera).catch(() => {});
+  // Satu render "pemanasan" dengan semua objek dianggap terlihat: geometri dan tekstur seluruh sirkuit,
+  // kokpit, driver, dan efek langsung diunggah ke GPU sekarang (di balik layar memuat). Tanpa ini, bagian
+  // sirkuit yang baru pertama kali tampil diunggah di tengah balapan dan membuat game tersendat.
+  {
+    const culled: any[] = [];
+    const hidden: any[] = [];
+    world.scene.traverse((object: any) => {
+      if (object.frustumCulled) { culled.push(object); object.frustumCulled = false; }
+      if (!object.visible) { hidden.push(object); object.visible = true; }
+    });
+    renderer.render(world.scene, camera);
+    culled.forEach(object => (object.frustumCulled = true));
+    hidden.forEach(object => (object.visible = false));
+    moveCamera(0);
+    // Jalur skala diperkecil juga dipanaskan sekarang (shader peregang + tekstur salinan). Bila perangkat
+    // menolak penyalinan kanvas, skala dinamis dimatikan dan adegan selalu digambar langsung.
+    gl.getError();
+    renderScale = 0.9;
+    draw();
+    renderScale = 1;
+    if (gl.getError() !== gl.NO_ERROR) {
+      scalable = false;
+      // Tanpa skala dinamis, resolusi tetap: pilih yang aman untuk GPU HP.
+      if (pixelRatio > 1.25) {
+        renderer.setPixelRatio(Math.min(pixelRatio, 1.25));
+        resize();
+      }
+    }
+  }
 
   let frame = 0;
   let previous = performance.now();
   let sinceHud = 1;
-  // Resolusi adaptif: bila bingkai melambat (< ~50 fps) resolusi render diturunkan sedikit,
-  // dan dinaikkan lagi saat lancar. Gerakan tetap mulus di perangkat yang lebih lemah.
-  const maxRatio = Math.min(window.devicePixelRatio, 1.0);
-  let pixelRatio = maxRatio;
+  let sinceMap = 0.03;
+  // Resolusi menyesuaikan beban GPU, dinilai tiap setengah detik. Perubahan skala tidak mengubah ukuran
+  // kanvas (lihat draw), jadi bisa sering dan halus tanpa satu bingkai pun tersendat. Naik dicoba pelan;
+  // bila percobaan naik ternyata membuat lambat, skala turun lagi dan percobaan berikutnya ditunda lebih lama.
+  // Skala minimum relatif terhadap pixel ratio: paling buruk tetap 1 piksel per piksel CSS (seperti dulu).
+  const minScale = Math.min(0.6, 1 / pixelRatio);
+  // HP mulai sedikit di bawah penuh lalu naik sendiri bila GPU sanggup: awal balapan tidak tersendat.
+  if (touchDevice && pixelRatio > 1.25) renderScale = Math.max(minScale, 0.75);
   let perfTime = 0;
   let perfFrames = 0;
+  let holdScale = 1; // detik pertama: bingkai awal belum mewakili, jangan dinilai
+  let goodWindows = 0;
+  let upBlock = 0;
+  let backoff = 2;
+  let probing = false;
   const adaptResolution = (frameTime: number) => {
-    if (document.hidden || paused) return;
-    perfTime += frameTime;
+    if (document.hidden || paused || !scalable) return;
+    upBlock -= frameTime;
+    if (holdScale > 0) {
+      holdScale -= frameTime;
+      return;
+    }
+    // Satu bingkai yang sangat lama (tab berpindah, GC) tidak mewakili kecepatan biasa.
+    perfTime += Math.min(frameTime, 0.05);
     perfFrames++;
-    if (perfTime < 1.5) return;
+    if (perfTime < 0.5) return;
     const average = perfTime / perfFrames;
     perfTime = 0;
     perfFrames = 0;
-    let next = pixelRatio;
-    if (average > 1 / 50) next = Math.max(0.6, pixelRatio - 0.1);
-    else if (average < 1 / 58) next = Math.min(maxRatio, pixelRatio + 0.05);
-    if (Math.abs(next - pixelRatio) > 0.001) {
-      pixelRatio = next;
-      renderer.setPixelRatio(pixelRatio);
-      resize();
+    if (average > 1 / 55) {
+      goodWindows = 0;
+      if (probing) {
+        backoff = Math.min(30, backoff * 2);
+        upBlock = backoff;
+      }
+      probing = false;
+      renderScale = Math.max(minScale, renderScale - (average > 1 / 40 ? 0.1 : 0.05));
+    } else if (average < 1 / 58) {
+      probing = false;
+      if (++goodWindows >= 4 && upBlock <= 0 && renderScale < 1) {
+        goodWindows = 0;
+        renderScale = Math.min(1, renderScale + 0.05);
+        probing = true;
+      }
+    } else {
+      goodWindows = 0;
     }
   };
 
@@ -1084,12 +1431,18 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       world.update(camera, dt);
       racingLine.update(player.s, Math.abs(player.v));
       animateCars(dt);
+      // Ukuran partikel dihitung terhadap tinggi area yang benar-benar digambar.
+      effects.update(dt, camera, renderer.domElement.height * (scalable ? renderScale : 1));
     }
-    renderer.render(world.scene, camera);
+    draw();
+    // Layar (React) dan peta kecil diperbarui bergantian di bingkai berbeda, tidak menumpuk di satu bingkai.
     sinceHud += dt;
+    sinceMap += dt;
     if (sinceHud > 0.066) {
       sinceHud = 0;
       publish();
+    } else if (sinceMap > 0.08) {
+      sinceMap = 0;
       drawMap();
     }
     frame = requestAnimationFrame(loop);
@@ -1103,6 +1456,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     window.removeEventListener('blur', release);
     document.removeEventListener('visibilitychange', hidden);
     audio.close();
+    copyTexture?.dispose();
+    blitMaterial.dispose();
+    blitQuad.geometry.dispose();
     destroyScene();
   };
 

@@ -256,6 +256,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
             <circle className="dial-inner" cx="110" cy="110" r="70" />
             <path className="arc-track" d={ARC} pathLength={100} />
             <path className="arc-red" d={ARC} pathLength={100} strokeDasharray="12 100" strokeDashoffset={-88} />
+            <path className="arc-glow" d={ARC} pathLength={100} strokeDasharray={`${Math.max(0.5, rpm * 100)} 100`} />
             <path className="arc-value" d={ARC} pathLength={100} strokeDasharray={`${Math.max(0.5, rpm * 100)} 100`} />
             {TICKS.map((tick, i) => (
               <line key={i} x1={tick.from.x} y1={tick.from.y} x2={tick.to.x} y2={tick.to.y} className={tick.zone} />

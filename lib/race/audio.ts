@@ -12,6 +12,9 @@ export type Voice = {
 /** Keadaan mobil pemain untuk suara jalan: kecepatan 0..1, selip ban 0..1, di luar aspal, gesekan dinding 0..1. */
 export type RoadState = { speed: number; slip: number; offroad: boolean; scrape: number };
 
+/** Jenis benturan: dinding beton/pembatas atau bodi mobil lain. */
+export type ImpactKind = 'wall' | 'car';
+
 const silent: Voice = { set() {}, shift() {} };
 const unit = (value: number) => Math.max(0, Math.min(1, value));
 
@@ -33,7 +36,8 @@ export function createAudio(rain: boolean) {
   } catch {
     return {
       voice: (_: EngineSound, __?: boolean): Voice => silent,
-      road(_: RoadState) {}, setView(_: boolean) {}, beep(_: number, __?: number) {}, setMuted(_: boolean) {}, resume() {}, close() {},
+      road(_: RoadState) {}, impact(_: number, __: ImpactKind, ___?: number) {}, setView(_: boolean) {},
+      beep(_: number, __?: number) {}, setMuted(_: boolean) {}, resume() {}, close() {},
     };
   }
   const audio = context;
@@ -99,8 +103,8 @@ export function createAudio(rain: boolean) {
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   }
-  const saturation = softClip(1.6);
-  const synthSaturation = softClip(3);
+  // Saturasi tipis: cukup menghangatkan, tidak sampai pecah/kasar.
+  const saturation = softClip(1.12);
   const noiseSource = (loop = true) => {
     const source = audio.createBufferSource();
     source.buffer = noise;
@@ -132,52 +136,112 @@ export function createAudio(rain: boolean) {
     source.start();
   }
 
-  /** Satu letupan knalpot: ledakan pita derau + dentum rendah. */
+  /** Satu letupan knalpot: dentum rendah yang bulat + sedikit derau teredam (bukan "tek" yang tajam). */
   const pop = (target: AudioNode, at: number, strength: number) => {
     const source = noiseSource(false);
-    const band = filter('bandpass', 500 + Math.random() * 2300, 0, 0.7 + Math.random() * 0.9);
+    const band = filter('bandpass', 380 + Math.random() * 900, 0, 0.6 + Math.random() * 0.4);
+    const soften = filter('lowpass', 2200, 0, 0.5);
     const envelope = gainNode(0);
-    const decay = 0.025 + Math.random() * 0.06;
+    const decay = 0.04 + Math.random() * 0.05;
     envelope.gain.setValueAtTime(0, at);
-    envelope.gain.linearRampToValueAtTime(strength, at + 0.002);
+    envelope.gain.linearRampToValueAtTime(strength * 0.75, at + 0.004);
     envelope.gain.exponentialRampToValueAtTime(0.0008, at + decay);
-    source.connect(band).connect(envelope).connect(target);
+    source.connect(band).connect(soften).connect(envelope).connect(target);
     source.start(at, Math.random() * 1.8, decay + 0.03);
     const thump = audio.createOscillator();
-    thump.frequency.setValueAtTime(70 + Math.random() * 60, at);
-    thump.frequency.exponentialRampToValueAtTime(40, at + 0.07);
+    thump.frequency.setValueAtTime(75 + Math.random() * 45, at);
+    thump.frequency.exponentialRampToValueAtTime(42, at + 0.08);
     const body = gainNode(0);
     body.gain.setValueAtTime(0, at);
-    body.gain.linearRampToValueAtTime(strength * 0.9, at + 0.003);
-    body.gain.exponentialRampToValueAtTime(0.0008, at + 0.08);
+    body.gain.linearRampToValueAtTime(strength, at + 0.005);
+    body.gain.exponentialRampToValueAtTime(0.0008, at + 0.1);
     thump.connect(body).connect(target);
     thump.start(at);
-    thump.stop(at + 0.1);
+    thump.stop(at + 0.12);
   };
 
-  /** Desis katup buang turbo ("psshh"); flutter = rangkaian hembusan pendek khas turbo besar. */
+  /** Desis katup buang turbo ("pssh") yang lembut; flutter = beberapa hembusan pendek khas turbo besar. */
   const blowOff = (target: AudioNode, at: number, strength: number, flutter: boolean) => {
     const source = noiseSource(false);
-    const high = filter('highpass', 900);
-    const band = filter('bandpass', 2600 + Math.random() * 900, 0, 0.6);
+    const high = filter('highpass', 700);
+    const band = filter('bandpass', 1700 + Math.random() * 600, 0, 0.5);
+    const soften = filter('lowpass', 4200, 0, 0.5);
     const envelope = gainNode(0);
+    envelope.gain.setValueAtTime(0, at);
     if (flutter) {
-      envelope.gain.setValueAtTime(0, at);
-      for (let k = 0; k < 8; k++) {
-        const t = at + k * 0.042;
-        const peak = strength * Math.pow(0.78, k);
-        envelope.gain.linearRampToValueAtTime(peak, t + 0.006);
-        envelope.gain.linearRampToValueAtTime(peak * 0.15, t + 0.034);
+      for (let k = 0; k < 6; k++) {
+        const t = at + k * 0.05;
+        const peak = strength * Math.pow(0.72, k);
+        envelope.gain.linearRampToValueAtTime(peak, t + 0.012);
+        envelope.gain.linearRampToValueAtTime(peak * 0.3, t + 0.042);
       }
-      envelope.gain.linearRampToValueAtTime(0, at + 0.42);
+      envelope.gain.linearRampToValueAtTime(0, at + 0.4);
     } else {
-      envelope.gain.setValueAtTime(0, at);
-      envelope.gain.linearRampToValueAtTime(strength, at + 0.012);
-      envelope.gain.exponentialRampToValueAtTime(0.0008, at + 0.5);
+      envelope.gain.linearRampToValueAtTime(strength, at + 0.025);
+      envelope.gain.exponentialRampToValueAtTime(0.0008, at + 0.42);
     }
-    source.connect(high).connect(band).connect(envelope).connect(target);
-    source.start(at, Math.random(), 0.6);
+    source.connect(high).connect(band).connect(soften).connect(envelope).connect(target);
+    source.start(at, Math.random(), 0.5);
   };
+
+  /** Benturan: dentum bodi, remuk logam/serat karbon, dan dentingan pecahan. strength 0..1. */
+  const crash = (target: AudioNode, at: number, strength: number, kind: ImpactKind) => {
+    const s = unit(strength);
+    // dentum rendah: massa mobil menghantam
+    const thump = audio.createOscillator();
+    thump.frequency.setValueAtTime(kind === 'wall' ? 95 : 120, at);
+    thump.frequency.exponentialRampToValueAtTime(38, at + 0.22);
+    const thumpGain = gainNode(0);
+    thumpGain.gain.setValueAtTime(0, at);
+    thumpGain.gain.linearRampToValueAtTime(0.55 * s, at + 0.006);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0008, at + 0.3);
+    thump.connect(thumpGain).connect(target);
+    thump.start(at);
+    thump.stop(at + 0.32);
+    // remuk: derau lebar yang cepat hilang
+    const crunch = noiseSource(false);
+    const crunchBand = filter('bandpass', kind === 'wall' ? 900 : 1300, 0, 0.7);
+    const crunchSoft = filter('lowpass', 5200, 0, 0.5);
+    const crunchGain = gainNode(0);
+    const length = 0.12 + s * 0.22;
+    crunchGain.gain.setValueAtTime(0, at);
+    crunchGain.gain.linearRampToValueAtTime(0.42 * s, at + 0.004);
+    crunchGain.gain.exponentialRampToValueAtTime(0.0008, at + length);
+    crunch.connect(crunchBand).connect(crunchSoft).connect(crunchGain).connect(target);
+    crunch.start(at, Math.random() * 1.6, length + 0.05);
+    // dentingan logam: dua nada pendek yang tidak harmonis
+    for (const [frequency, level] of [[480 + Math.random() * 160, 0.08], [1130 + Math.random() * 260, 0.05]] as const) {
+      const ring = audio.createOscillator();
+      ring.type = 'triangle';
+      ring.frequency.value = frequency;
+      const ringGain = gainNode(0);
+      ringGain.gain.setValueAtTime(0, at);
+      ringGain.gain.linearRampToValueAtTime(level * s, at + 0.003);
+      ringGain.gain.exponentialRampToValueAtTime(0.0006, at + 0.18 + s * 0.2);
+      ring.connect(ringGain).connect(target);
+      ring.start(at);
+      ring.stop(at + 0.42);
+    }
+    // pecahan kecil berjatuhan sesudahnya (hanya benturan keras)
+    if (s > 0.45) {
+      for (let k = 0; k < 4; k++) {
+        const t = at + 0.07 + Math.random() * 0.35;
+        const bit = noiseSource(false);
+        const bitBand = filter('bandpass', 2600 + Math.random() * 2200, 0, 4);
+        const bitGain = gainNode(0);
+        bitGain.gain.setValueAtTime(0, t);
+        bitGain.gain.linearRampToValueAtTime(0.06 * s, t + 0.002);
+        bitGain.gain.exponentialRampToValueAtTime(0.0006, t + 0.05);
+        bit.connect(bitBand).connect(bitGain).connect(target);
+        bit.start(t, Math.random() * 1.8, 0.08);
+      }
+    }
+  };
+  // Benturan melewati panner sendiri supaya terdengar dari sisi yang tertabrak.
+  const impactPan = audio.createStereoPanner();
+  const impactBus = gainNode(1);
+  impactBus.connect(impactPan).connect(mix);
+  let lastImpact = 0;
 
   /* ---------- Suara jalan (mobil pemain) ---------- */
   let roadNodes: null | {
@@ -212,7 +276,8 @@ export function createAudio(rain: boolean) {
     squeal.connect(mix);
     squealTone.start();
     wobble.start();
-    const scrape = loop([filter('bandpass', 2600, 0, 1.4)], gainNode());
+    // Gesekan bodi ke dinding: gerusan berat, bukan desis tinggi.
+    const scrape = loop([filter('bandpass', 1500, 0, 0.9), filter('peaking', 420, 5, 1), filter('lowpass', 4200, 0, 0.5)], gainNode());
     return { wind, windBand, rumble, gravel, squeal, squealTone, scrape };
   };
 
@@ -227,63 +292,62 @@ export function createAudio(rain: boolean) {
       const cut = gainNode(1);
       const output = gainNode();
       const panner = audio.createStereoPanner();
-      const muffler = filter('lowpass', 900);
-      const rasp = filter('highshelf', 2400, 0);
+      const muffler = filter('lowpass', 900, 0, 0.5);
+      const rasp = filter('highshelf', 3000, 0);
       const drive = audio.createWaveShaper();
       drive.curve = saturation;
-      drive.oversample = detail ? '2x' : 'none';
+      // Oversampling mencegah aliasing (desis "kresek" di nada tinggi) dari saturasi.
+      drive.oversample = detail ? '4x' : '2x';
       mainGain.connect(body);
       idleGain.connect(body);
       body
         .connect(muffler)
         .connect(filter('lowshelf', 170, sound.bass))
-        .connect(filter('peaking', sound.tone, sound.bite, 0.9))
+        // Serak cukup ditonjolkan tipis: lebih dari ini terdengar sengau dan kasar.
+        .connect(filter('peaking', sound.tone, Math.min(3.5, sound.bite * 0.6), 0.8))
         .connect(rasp)
         .connect(drive)
+        .connect(filter('lowpass', detail ? 9500 : 7000, 0, 0.5))
         .connect(cut).connect(output).connect(panner).connect(mix);
       // Letupan dan turbo tidak ikut terputus saat pindah gigi.
       const extras = gainNode(1);
       extras.connect(panner);
 
-      // Lapisan harmonik: dengung mekanis yang selalu tepat mengikuti rpm.
-      let synth: null | { saw: OscillatorNode; sub: OscillatorNode; gain: GainNode; tone: BiquadFilterNode } = null;
+      // Lapisan harmonik: dengung lembut yang selalu tepat mengikuti rpm (gelombang bulat, tanpa distorsi).
+      let synth: null | { fundamental: OscillatorNode; sub: OscillatorNode; gain: GainNode; tone: BiquadFilterNode } = null;
       if (detail && sound.growl > 0) {
-        const saw = audio.createOscillator();
-        saw.type = 'sawtooth';
+        const fundamental = audio.createOscillator();
+        fundamental.type = 'triangle';
         const sub = audio.createOscillator();
-        sub.type = 'square';
+        sub.type = 'sine';
         const jitter = audio.createOscillator();
-        jitter.frequency.value = 6.3;
-        const jitterDepth = gainNode(7);
+        jitter.frequency.value = 5.1;
+        const jitterDepth = gainNode(3);
         jitter.connect(jitterDepth);
-        jitterDepth.connect(saw.detune);
+        jitterDepth.connect(fundamental.detune);
         jitterDepth.connect(sub.detune);
-        const sawLevel = gainNode(0.5);
-        const subLevel = gainNode(0.32);
-        const shaper = audio.createWaveShaper();
-        shaper.curve = synthSaturation;
-        const tone = filter('lowpass', 1600, 0, 0.9);
+        const tone = filter('lowpass', 900, 0, 0.5);
         const gain = gainNode();
-        saw.connect(sawLevel).connect(shaper);
-        sub.connect(subLevel).connect(shaper);
-        shaper.connect(tone).connect(gain).connect(body);
-        saw.start();
+        fundamental.connect(gainNode(0.6)).connect(tone);
+        sub.connect(gainNode(0.55)).connect(tone);
+        tone.connect(gain).connect(body);
+        fundamental.start();
         sub.start();
         jitter.start();
-        synth = { saw, sub, gain, tone };
+        synth = { fundamental, sub, gain, tone };
       }
 
-      // Turbo: siulan yang naik bersama tekanan, ditambah desis udara.
+      // Turbo: siulan halus yang naik bersama tekanan, ditambah desis udara yang lebar dan teredam.
       let turbo: null | { whistle: OscillatorNode; whistleGain: GainNode; hiss: GainNode; band: BiquadFilterNode } = null;
       if (detail && sound.turbo > 0) {
         const whistle = audio.createOscillator();
-        whistle.frequency.value = 2400;
+        whistle.frequency.value = 1400;
         const whistleGain = gainNode();
         whistle.connect(whistleGain).connect(extras);
         const source = noiseSource();
-        const band = filter('bandpass', 3000, 0, 5);
+        const band = filter('bandpass', 2000, 0, 1.1);
         const hiss = gainNode();
-        source.connect(band).connect(hiss).connect(extras);
+        source.connect(band).connect(filter('lowpass', 5000, 0, 0.5)).connect(hiss).connect(extras);
         whistle.start();
         source.start(0, Math.random() * 1.8);
         turbo = { whistle, whistleGain, hiss, band };
@@ -314,10 +378,21 @@ export function createAudio(rain: boolean) {
       let crackle = 0;
       let shiftUntil = 0;
       let blipUntil = 0;
+      let limitedSince = 0;
+      // Nilai terakhir tiap parameter: perubahan yang tidak terdengar tidak dikirim ke mesin audio.
+      const sent = new Map<AudioParam, number>();
+      const glide = (param: AudioParam, value: number, now: number, time: number, step: number) => {
+        const last = sent.get(param);
+        if (last !== undefined && Math.abs(value - last) < step) return;
+        sent.set(param, value);
+        param.setTargetAtTime(value, now, time);
+      };
 
       return {
         set(rpm, throttle, level = 1, pan = 0) {
           const now = audio.currentTime;
+          // Mesin lawan cukup diperbarui ~30 kali per detik (lebih ringan, tidak terdengar bedanya).
+          if (!detail && now - lastTime < 0.03) return;
           const dt = Math.min(0.1, Math.max(0, now - lastTime));
           lastTime = now;
           const r = unit(rpm);
@@ -327,54 +402,58 @@ export function createAudio(rain: boolean) {
           const blip = now < blipUntil ? 1 : 0;
           const load = Math.max(gas, blip * 0.8);
           const pitch = sound.low + (sound.high - sound.low) * r;
-          main?.playbackRate.setTargetAtTime(pitch, now, 0.045);
-          idle?.playbackRate.setTargetAtTime(sound.idlePitch * (0.9 + r * 1.3), now, 0.06);
+          if (main) glide(main.playbackRate, pitch, now, 0.05, 0.0015);
+          if (idle) glide(idle.playbackRate, sound.idlePitch * (0.9 + r * 1.3), now, 0.07, 0.002);
           // Gas terbuka: keras dan penuh; gas tertutup di putaran tinggi: lebih pelan, teredam (overrun).
-          mainGain.gain.setTargetAtTime(presence * (0.36 + r * 0.24 + load * 0.4), now, 0.06);
-          idleGain.gain.setTargetAtTime((1 - presence) * (0.7 + gas * 0.3), now, 0.07);
-          // Mobil jauh terdengar lebih redam, seperti aslinya.
+          glide(mainGain.gain, presence * (0.38 + r * 0.24 + load * 0.34), now, 0.07, 0.004);
+          glide(idleGain.gain, (1 - presence) * (0.7 + gas * 0.3), now, 0.08, 0.004);
+          // Mobil jauh terdengar lebih redam, seperti aslinya. Knalpot tidak dibuka sampai melengking tajam.
           const distance = detail ? 1 : 0.35 + 0.65 * Math.sqrt(unit(level * 2));
-          muffler.frequency.setTargetAtTime((650 + (sound.bright - 650) * (0.1 + r * 0.32 + load * 0.58)) * distance, now, 0.06);
-          rasp.gain.setTargetAtTime(load * r * 5, now, 0.08);
-          output.gain.setTargetAtTime(0.6 * sound.volume * level, now, 0.08);
-          extras.gain.setTargetAtTime(sound.volume * level, now, 0.08);
-          panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), now, 0.08);
+          const bright = Math.min(8200, sound.bright * 0.82);
+          glide(muffler.frequency, (650 + (bright - 650) * (0.12 + r * 0.33 + load * 0.55)) * distance, now, 0.08, 15);
+          glide(rasp.gain, load * r * 2, now, 0.1, 0.05);
+          glide(output.gain, 0.6 * sound.volume * level, now, 0.08, 0.002);
+          glide(extras.gain, sound.volume * level, now, 0.08, 0.002);
+          glide(panner.pan, Math.max(-1, Math.min(1, pan)), now, 0.1, 0.01);
 
           if (synth) {
             const f = sound.hz * pitch;
-            synth.saw.frequency.setTargetAtTime(f, now, 0.045);
-            synth.sub.frequency.setTargetAtTime(f / 2, now, 0.045);
-            synth.tone.frequency.setTargetAtTime(Math.min(9000, f * (2.5 + load * 4)), now, 0.06);
-            synth.gain.gain.setTargetAtTime(sound.growl * 0.2 * presence * (0.3 + load * 0.7), now, 0.06);
+            glide(synth.fundamental.frequency, f, now, 0.05, 0.3);
+            glide(synth.sub.frequency, f / 2, now, 0.05, 0.15);
+            glide(synth.tone.frequency, Math.min(2600, f * (1.4 + load * 1.6)), now, 0.08, 10);
+            glide(synth.gain.gain, sound.growl * 0.11 * presence * (0.35 + load * 0.65), now, 0.08, 0.002);
           }
 
-          // Pembatas putaran: tenaga terputus-sambung cepat di garis merah.
+          // Pembatas putaran: hanya bila mesin benar-benar tertahan di garis merah (bukan sekejap
+          // sebelum pindah gigi), dan denyutnya lembut, tidak memotong suara sampai "kresek".
+          const atLimit = r > 0.992 && gas > 0.85;
+          limitedSince = atLimit ? limitedSince + dt : 0;
           if (now > shiftUntil) {
-            const limiting = r > 0.985 && gas > 0.85;
-            cut.gain.setTargetAtTime(limiting && Math.floor(now * 17) % 2 ? 0.3 : 1, now, limiting ? 0.004 : 0.03);
+            const limiting = limitedSince > 0.12;
+            glide(cut.gain, limiting && Math.floor(now * 13) % 2 ? 0.62 : 1, now, limiting ? 0.012 : 0.03, 0.01);
           }
 
           // Turbo: tekanan naik pelan saat gas, turun cepat saat dilepas.
           if (turbo) {
             const wanted = gas * unit((r - 0.2) / 0.6);
-            boost += (wanted - boost) * Math.min(1, dt / (wanted > boost ? 0.45 : 0.07));
-            turbo.whistle.frequency.setTargetAtTime(1900 + boost * 4600 + r * 900, now, 0.05);
-            turbo.band.frequency.setTargetAtTime(2600 + boost * 3500, now, 0.05);
-            turbo.whistleGain.gain.setTargetAtTime(sound.turbo * 0.022 * boost * boost, now, 0.05);
-            turbo.hiss.gain.setTargetAtTime(sound.turbo * 0.06 * boost, now, 0.05);
+            boost += (wanted - boost) * Math.min(1, dt / (wanted > boost ? 0.5 : 0.09));
+            glide(turbo.whistle.frequency, 1100 + boost * 1900 + r * 500, now, 0.08, 8);
+            glide(turbo.band.frequency, 1600 + boost * 1800, now, 0.08, 12);
+            glide(turbo.whistleGain.gain, sound.turbo * 0.0075 * boost * boost, now, 0.08, 0.0003);
+            glide(turbo.hiss.gain, sound.turbo * 0.03 * boost, now, 0.08, 0.0008);
           }
 
           // Gas dilepas di putaran tinggi: katup buang turbo, lalu letupan knalpot.
-          if (lastGas > 0.6 && gas < 0.35 && lastRpm > 0.45) {
-            if (turbo && boost > 0.3) blowOff(extras, now + 0.01, sound.turbo * 0.32 * boost, sound.turbo >= 0.85);
-            if (sound.pops > 0) {
-              crackleUntil = now + 0.45 + lastRpm * 0.8;
+          if (lastGas > 0.7 && gas < 0.3 && lastRpm > 0.5) {
+            if (turbo && boost > 0.35) blowOff(extras, now + 0.01, sound.turbo * 0.14 * boost, sound.turbo >= 0.85);
+            if (sound.pops > 0 && detail) {
+              crackleUntil = now + 0.35 + lastRpm * 0.5;
               crackle = sound.pops * lastRpm;
             }
           }
-          if (now < crackleUntil && gas < 0.4 && (detail || level > 0.12)) {
-            const left = (crackleUntil - now) / 1.2;
-            if (Math.random() < dt * 22 * left) pop(extras, now + Math.random() * 0.02, crackle * (0.12 + Math.random() * 0.22));
+          if (now < crackleUntil && gas < 0.3) {
+            const left = (crackleUntil - now) / 0.85;
+            if (Math.random() < dt * 9 * left) pop(extras, now + Math.random() * 0.02, crackle * (0.06 + Math.random() * 0.1));
           }
           lastGas = gas;
           lastRpm = r;
@@ -382,19 +461,18 @@ export function createAudio(rain: boolean) {
         shift(up = true) {
           const now = audio.currentTime;
           cut.gain.cancelScheduledValues(now);
+          sent.delete(cut.gain);
+          const near = detail || loudness > 0.18;
           if (up) {
-            // Tenaga terputus sesaat, lalu "bark" dari knalpot.
+            // Tenaga terputus sesaat, lalu satu letupan kecil dari knalpot.
             shiftUntil = now + 0.11;
-            cut.gain.setTargetAtTime(0.18, now, 0.01);
-            cut.gain.setTargetAtTime(1, now + 0.07, 0.025);
-            if (sound.pops > 0.3 && lastRpm > 0.7 && (detail || loudness > 0.12)) pop(extras, now + 0.03, sound.pops * 0.32);
+            cut.gain.setTargetAtTime(0.35, now, 0.015);
+            cut.gain.setTargetAtTime(1, now + 0.07, 0.03);
+            if (sound.pops > 0.3 && lastRpm > 0.75 && near) pop(extras, now + 0.04, sound.pops * 0.16);
           } else {
-            // Turun gigi: hentakan gas singkat (rev-match) dan satu-dua letupan.
+            // Turun gigi: hentakan gas singkat (rev-match) dan satu letupan.
             blipUntil = now + 0.14;
-            if (sound.pops > 0 && (detail || loudness > 0.12)) {
-              pop(extras, now + 0.12, sound.pops * 0.2);
-              if (Math.random() < sound.pops) pop(extras, now + 0.2 + Math.random() * 0.06, sound.pops * 0.16);
-            }
+            if (sound.pops > 0 && near) pop(extras, now + 0.12, sound.pops * 0.12);
           }
         },
       };
@@ -412,7 +490,16 @@ export function createAudio(rain: boolean) {
       const slip = unit(state.slip) * (state.offroad ? 0.2 : 1);
       roadNodes.squeal.gain.setTargetAtTime(0.22 * Math.pow(slip, 1.4), now, 0.05);
       roadNodes.squealTone.frequency.setTargetAtTime(780 + speed * 220 + slip * 120, now, 0.1);
-      roadNodes.scrape.gain.setTargetAtTime(0.3 * unit(state.scrape), now, 0.03);
+      roadNodes.scrape.gain.setTargetAtTime(0.26 * unit(state.scrape), now, 0.03);
+    },
+    /** Suara benturan: strength 0..1, pan -1 (kiri)..1 (kanan). Benturan beruntun digabung. */
+    impact(strength: number, kind: ImpactKind, pan = 0) {
+      if (closed || strength < 0.04) return;
+      const now = audio.currentTime;
+      if (now - lastImpact < 0.09) return;
+      lastImpact = now;
+      impactPan.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), now);
+      crash(impactBus, now + 0.005, strength, kind);
     },
     /** Kamera di dalam kabin: suara luar teredam, bass mesin terasa. */
     setView(cabin: boolean) {

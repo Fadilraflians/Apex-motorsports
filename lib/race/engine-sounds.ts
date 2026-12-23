@@ -27,12 +27,14 @@ export type EngineSound = {
   growl: number;
 };
 
-/** Sifat bawaan tiap jenis loop: nada dasar terukur, turbo, letupan, dan dengung. */
-const families: Record<string, { hz: number; turbo: number; pops: number; growl: number }> = {
+/** Sifat bawaan tiap jenis loop: nada dasar terukur, turbo, letupan, dan dengung.
+ *  tune = pengali low/high bila loop dibuat ulang dengan nada dasar lain, agar nada mobilnya tetap sama. */
+const families: Record<string, { hz: number; turbo: number; pops: number; growl: number; tune?: number }> = {
   'classic-v12': { hz: 174, turbo: 0, pops: 0.75, growl: 0.55 },
   v12: { hz: 232, turbo: 0, pops: 0.7, growl: 0.5 },
   'flatplane-v8': { hz: 232, turbo: 0, pops: 0.65, growl: 0.45 },
-  'twin-turbo-v8': { hz: 279, turbo: 0.75, pops: 0.6, growl: 0.5 },
+  // Loop baru tanpa perpindahan gigi di dalamnya (308 Hz; loop lama 280 Hz).
+  'twin-turbo-v8': { hz: 308, turbo: 0.6, pops: 0.55, growl: 0.45, tune: 280 / 308 },
   'koenigsegg-v8': { hz: 137, turbo: 0.9, pops: 0.7, growl: 0.65 },
   w16: { hz: 84, turbo: 1, pops: 0.25, growl: 0.75 },
   f1: { hz: 289, turbo: 0.45, pops: 0.35, growl: 0.35 },
@@ -43,7 +45,10 @@ const sound = (
   bass: number, tone: number, bite: number, bright: number, volume = 1,
   idle: EngineSound['idle'] = 'idle-road',
   extra: Partial<Pick<EngineSound, 'turbo' | 'pops' | 'growl'>> = {},
-): EngineSound => ({ loop, idle, low, high, idlePitch, bass, tone, bite, bright, volume, ...families[loop], ...extra });
+): EngineSound => {
+  const { tune = 1, ...family } = families[loop];
+  return { loop, idle, low: low * tune, high: high * tune, idlePitch, bass, tone, bite, bright, volume, ...family, ...extra };
+};
 
 const sounds: Record<string, EngineSound> = {
   // Ferrari V12 klasik 3.0 (Colombo)
@@ -60,15 +65,15 @@ const sounds: Record<string, EngineSound> = {
   '2019_ferrari_488_pista': sound('flatplane-v8', 0.44, 1.5, 1.1, 2, 1050, 3, 8000, 1, 'idle-road', { turbo: 0.6 }),
   '2020_ferrari_sf90_stradale': sound('flatplane-v8', 0.42, 1.42, 1.15, 2, 1200, 2, 7400, 1, 'idle-road', { turbo: 0.55, pops: 0.45 }),
   '2023_ferrari_sf90_xx_stradale': sound('flatplane-v8', 0.46, 1.56, 1.2, 1, 1300, 4, 9000, 1.05, 'idle-road', { turbo: 0.6 }),
-  // McLaren V8 twin-turbo
-  '2014_mclaren_p1_gtr_concept': sound('twin-turbo-v8', 0.4, 1.28, 1.1, 3, 900, 5, 8600, 1, 'idle-race', { pops: 0.8 }),
-  '2015_mclaren_650s_gt3': sound('twin-turbo-v8', 0.36, 1.12, 1, 4, 760, 5, 8200, 1.05, 'idle-race', { pops: 0.85 }),
-  '2018_mclaren_720s_silverstone_aero_by_vorsteiner': sound('twin-turbo-v8', 0.35, 1.16, 1, 3, 840, 2, 6800),
-  '2019_mclaren_600lt': sound('twin-turbo-v8', 0.38, 1.2, 1.05, 2, 1100, 5, 7800, 1, 'idle-road', { pops: 0.8 }),
-  '2019_mclaren_720s_gt3': sound('twin-turbo-v8', 0.37, 1.18, 1.05, 4, 880, 6, 9000, 1.05, 'idle-race', { pops: 0.85 }),
-  '2019_mclaren_senna': sound('twin-turbo-v8', 0.39, 1.24, 1.08, 2, 980, 4, 8300),
-  '2020_mclaren_senna_gtr': sound('twin-turbo-v8', 0.41, 1.32, 1.15, 2, 1150, 6, 9800, 1.05, 'idle-race', { pops: 0.9 }),
-  '2025_mclaren_w1': sound('twin-turbo-v8', 0.4, 1.36, 1.12, 1, 1350, 3, 8800),
+  // McLaren V8 twin-turbo: dalam dan bulat, desis turbo tipis (bukan siulan tinggi)
+  '2014_mclaren_p1_gtr_concept': sound('twin-turbo-v8', 0.4, 1.28, 1.1, 3, 820, 3, 7600, 1, 'idle-race', { pops: 0.65 }),
+  '2015_mclaren_650s_gt3': sound('twin-turbo-v8', 0.36, 1.12, 1, 4, 700, 3, 7200, 1.05, 'idle-race', { pops: 0.7 }),
+  '2018_mclaren_720s_silverstone_aero_by_vorsteiner': sound('twin-turbo-v8', 0.35, 1.16, 1, 3, 780, 2, 6400),
+  '2019_mclaren_600lt': sound('twin-turbo-v8', 0.38, 1.2, 1.05, 3, 900, 3, 7000, 1, 'idle-road', { pops: 0.65 }),
+  '2019_mclaren_720s_gt3': sound('twin-turbo-v8', 0.37, 1.18, 1.05, 4, 800, 3, 7600, 1.05, 'idle-race', { pops: 0.7 }),
+  '2019_mclaren_senna': sound('twin-turbo-v8', 0.39, 1.24, 1.08, 3, 880, 3, 7400),
+  '2020_mclaren_senna_gtr': sound('twin-turbo-v8', 0.41, 1.32, 1.15, 3, 950, 4, 8200, 1.05, 'idle-race', { pops: 0.75 }),
+  '2025_mclaren_w1': sound('twin-turbo-v8', 0.4, 1.36, 1.12, 2, 1050, 3, 7800),
   // Koenigsegg V8 twin-turbo 5.0: berat; Jesko memakai poros datar sehingga lebih tinggi
   '2012_koenigsegg_agera_r': sound('koenigsegg-v8', 0.55, 1.9, 0.95, 4, 700, 3, 7000),
   '2014_koenigsegg_one-1': sound('koenigsegg-v8', 0.58, 2, 1, 4, 820, 4, 7800),
