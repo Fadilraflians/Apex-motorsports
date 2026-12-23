@@ -17,8 +17,10 @@ const cache = new Map<string, Entry>();
 const prefetching = new Set<string>();
 
 // /cars disimpan browser sehari: model yang dibangun ulang diberi versi baru agar salinan lama tidak terpakai.
+// Semua mobil minimal versi 1: deploy Vercel pertama menyajikan berkas penunjuk LFS di URL tanpa ?v=,
+// dan browser yang sempat membukanya menyimpan berkas rusak itu.
 const CAR_VERSIONS: Record<string, number> = { '2022__mercedes-amg_one_livery_thx_1.2k.glb': 2 };
-export const carUrl = (file: string) => `/cars/${encodeURIComponent(file)}${CAR_VERSIONS[file] ? `?v=${CAR_VERSIONS[file]}` : ''}`;
+export const carUrl = (file: string) => `/cars/${encodeURIComponent(file)}?v=${CAR_VERSIONS[file] ?? 1}`;
 
 function disposeModel(root: any) {
   root.traverse((object: any) => {
