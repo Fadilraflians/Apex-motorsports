@@ -5,3 +5,13 @@ next-env.d.ts
 scripts/.cache/
 scripts/__pycache__/
 Mobil Sport.zip
+# Unduhan mentah OpenStreetMap (bisa diunduh ulang; hasilnya ada di scripts/osm/*.json)
+scripts/osm/**/*.osm
+# Dump sementara alat debug lintasan
+public/_debug/*.json
+# Pengaturan lokal Claude Code / Vercel CLI
+.claude/settings.local.json
+.vercel
+# Foto stok tanpa lisensi (hanya untuk dipakai lokal) dan halaman unduhan Google Images
+Track/albert-park-shutterstock.jpg
+Track/imgres.htm

@@ -1,14 +1,18 @@
 /* Jalannya balapan: fisika mobil pemain, lawan, hitung mundur, kamera, dan peta kecil. */
 import { carUrl, createCar } from '@/lib/car-loader';
+import { createDriverModel, loadDriverKit } from '@/lib/driver-model';
+import { driverById } from '@/lib/drivers';
 import { layouts } from '@/lib/track-layouts';
 import { loadTrackScene } from '@/lib/load-track';
 import { createArena, createStartLights, lookFor, prepareTrack, type LightColor } from './arena';
 import { createAudio } from './audio';
+import { engineSoundFor } from './engine-sounds';
 import { createRacingLine, racingLane } from './racing-line';
 import { buildCourse, clamp, loadCourse, speedProfile, wrapAngle } from './course';
+import { createWheels, loadWheelSpecs } from './wheels';
 
 export type Stats = { speed: number; acceleration: number; handling: number };
-export type Entrant = { file: string; car: string; driver: string; color: string | null };
+export type Entrant = { file: string; car: string; driver: string; color: string | null; driverId?: string };
 
 export type RaceOptions = {
   trackId: number;
@@ -18,8 +22,19 @@ export type RaceOptions = {
   player: Entrant & { stats: Stats };
   rivals: Entrant[];
   muted: boolean;
+  /** Driver (lib/drivers.ts) terlihat duduk di dalam mobil. */
+  showDrivers?: boolean;
   /** Jalur hijau (panah garis balap di aspal) tampil saat mulai. */
   racingLine?: boolean;
+  /** Autopilot gas/rem dan kemudi saat mulai (tombol pemain tetap mengambil alih). */
+  autoGas?: boolean;
+  autoSteer?: boolean;
+  /** Sudut kamera awal (indeks CAMERAS). */
+  camera?: number;
+  /** Dipanggil saat sudut kamera diganti, agar pilihannya disimpan. */
+  onCamera?: (index: number) => void;
+  /** Dipanggil saat autopilot diubah lewat keyboard (O), agar pilihannya disimpan. */
+  onAutopilot?: (state: { autoGas: boolean; autoSteer: boolean }) => void;
   signal?: AbortSignal;
   onProgress: (message: string, percent: number) => void;
   onHud: (hud: Hud) => void;
@@ -53,18 +68,26 @@ export type Hud = {
   muted: boolean;
   assist: boolean;
   racingLine: boolean;
+  autoGas: boolean;
+  autoSteer: boolean;
   results: Result[] | null;
 };
 
 export type Control = 'gas' | 'brake' | 'left' | 'right';
 
-const CAMERAS = ['Belakang dekat', 'Belakang jauh', 'Kap mesin', 'Helikopter', 'Kokpit'];
+export const CAMERAS = ['Belakang dekat', 'Belakang jauh', 'Kap mesin', 'Helikopter', 'Kokpit', 'POV driver'];
+/** Kamera dari mata driver di dalam kabin mobil asli. */
+const POV = 5;
 const KEYS: Record<string, Control> = {
   ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake',
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
 };
 const BRAKE = 34;
 const CAR_LENGTH = 4.7;
+const GEARS = 7;
+const WHEELBASE = 2.75;
+/** Lawan lebih jauh dari ini (meter) tidak terdengar. */
+const HEARING = 90;
 
 const disposeTree = (root: any) => root?.traverse((object: any) => {
   object.geometry?.dispose();
@@ -105,6 +128,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     trackPercent = percent;
     report();
   }, options.signal);
+  const wheelSpecsPromise = loadWheelSpecs(options.signal);
+  // Model driver pemain selalu dimuat: kamera POV memakai mata dan tangannya di setir.
+  loadDriverKit().catch(() => {});
   const [courseData, gltf] = await Promise.all([coursePromise, trackPromise]);
   if (cancelled()) {
     disposeTree(gltf.scene);
@@ -132,8 +158,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   cockpit.visible = false;
   const cockpitBlack = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.72, metalness: 0.22 });
   const cockpitRed = new THREE.MeshStandardMaterial({ color: 0xd51525, roughness: 0.55, metalness: 0.2 });
-  const skin = new THREE.MeshStandardMaterial({ color: 0xc8875f, roughness: 0.82 });
-  const sleeve = new THREE.MeshStandardMaterial({ color: 0x17191e, roughness: 0.78 });
+  // Lengan dan sarung tangan di kamera kokpit mengikuti livery driver pemain.
+  const playerDriver = driverById(options.player.driverId);
+  const skin = new THREE.MeshStandardMaterial({ color: playerDriver.glove, roughness: 0.82 });
+  const sleeve = new THREE.MeshStandardMaterial({ color: playerDriver.suit, roughness: 0.78 });
   const cockpitPart = (geometry: any, material: any, position: [number, number, number]) => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(...position);
@@ -157,7 +185,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   for (const side of [-1, 1]) {
     const wrist: [number, number, number] = [side * 0.16, -0.105, -0.725];
     segment(sleeve, [side * 0.49, -0.53, -0.83], [side * 0.28, -0.35, -0.76], 0.075);
-    segment(skin, [side * 0.28, -0.35, -0.76], wrist, 0.052);
+    segment(sleeve, [side * 0.28, -0.35, -0.76], wrist, 0.052);
     cockpitPart(new THREE.SphereGeometry(0.075, 16, 12), skin, wrist);
     for (let finger = 0; finger < 4; finger++) {
       const x = side * (0.115 + finger * 0.026);
@@ -176,6 +204,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let raceGroups: any[] = [];
   let raceShadows: any[] = [];
   let raceModels: Awaited<ReturnType<typeof createCar>>[] = [];
+  const raceWheels: ReturnType<typeof createWheels>[] = [];
   let shadowTexture: any = null;
   let sceneDestroyed = false;
 
@@ -188,6 +217,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       shadow.geometry?.dispose();
       shadow.material?.dispose();
     });
+    raceWheels.forEach(wheels => wheels.dispose());
     raceModels.forEach(model => model.dispose());
     shadowTexture?.dispose();
     disposeTree(cockpit);
@@ -218,6 +248,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     throw error;
   });
   raceModels = models;
+  const wheelSpecs = await wheelSpecsPromise;
   if (cancelled()) {
     destroyScene();
     return null;
@@ -232,6 +263,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const size = bounds.getSize(new THREE.Vector3());
     const center = bounds.getCenter(new THREE.Vector3());
     const scale = CAR_LENGTH / Math.max(size.x, size.z);
+    const wheels = createWheels(THREE, object, wheelSpecs[entrants[index].file]);
+    raceWheels.push(wheels);
     const holder = new THREE.Group();
     object.position.set(object.position.x - center.x, object.position.y - bounds.min.y, object.position.z - center.z);
     holder.add(object);
@@ -248,8 +281,28 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     world.scene.add(group);
     raceGroups.push(group);
     raceShadows.push(shadow);
-    return { group, height: size.y * scale };
+    return { group, height: size.y * scale, wheels, scale };
   });
+
+  // Driver duduk di tiap mobil: model dibagi bersama, hanya livery dan postur yang berbeda.
+  // Driver pemain selalu dibuat (untuk kamera POV); di kamera lain hanya tampil bila driver ditampilkan.
+  options.onProgress('Driver masuk ke kokpit', 92);
+  const made = await Promise.all(entrants.map((entrant, index) =>
+    entrant.driverId && (options.showDrivers || index === entrants.length - 1)
+      ? createDriverModel(THREE, driverById(entrant.driverId)).catch(() => null)
+      : null));
+  if (cancelled()) {
+    destroyScene();
+    return null;
+  }
+  made.forEach((item, index) => {
+    if (!item) return;
+    item.seat(entrants[index].file, CAR_LENGTH / 4);
+    bodies[index].group.add(item.object);
+  });
+  const playerDriverModel = made[entrants.length - 1] ?? null;
+  const playerSeated = playerDriverModel?.object ?? null;
+  const showDrivers = options.showDrivers === true;
 
   /* ---------- Keadaan pembalap ---------- */
   const { stats } = options.player;
@@ -265,6 +318,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Garis balap yang sudah dihaluskan: dipakai AI (sama dengan jalur hijau), bukan lengkung mentah.
   const lineLane = racingLane(course, playerProfile);
 
+  const audio = createAudio(rainy);
   const racers = entrants.map((entrant, index) => {
     const you = index === entrants.length - 1;
     const skill = you ? 0.97 : [0.965, 0.94, 0.915][index % 3];
@@ -275,17 +329,24 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       laps: 0, lapStart: 0, best: null as number | null, finish: null as number | null, delay: 0,
       // AI: lajur grid saat start, sisi menyalip yang sedang dipakai, dan lama jalan sudah lega
       gridLane: 0, passSide: 0, clearTime: 0,
+      // Suara dan roda: gigi, gas, kecepatan & arah bingkai sebelumnya, dan sudut belok roda depan
+      gear: 1, throttle: 0, lastV: 0, lastHeading: 0, wheelAngle: 0,
+      voice: audio.voice(engineSoundFor(entrant.file), you),
     };
   });
   type Racer = (typeof racers)[number];
   const player = racers[racers.length - 1];
 
   const input: Record<Control, boolean> = { gas: false, brake: false, left: false, right: false };
-  const audio = createAudio(rainy);
   let muted = options.muted;
   let paused = false;
   let assist = true;
-  let cameraMode = 0;
+  let autoGas = options.autoGas === true;
+  let autoSteer = options.autoSteer === true;
+  // Gas/rem yang benar-benar dipakai (tombol pemain atau autopilot), untuk suara mesin dan ban.
+  let playerGas = false;
+  let playerBrake = false;
+  let cameraMode = Math.min(CAMERAS.length - 1, Math.max(0, options.camera ?? 0));
   let phase: Hud['phase'] = 'countdown';
   let countdown = 0;
   let lights = 0;
@@ -294,6 +355,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let raceTime = 0;
   let steer = 0;
   let touching = false;
+  // Untuk suara ban: seberapa dekat ban ke batas cengkeraman (0..1) dan apakah di luar aspal.
+  let tyreSlip = 0;
+  let offroad = false;
   let results: Result[] | null = null;
   let cameraHeading = 0;
   let time = 0;
@@ -379,25 +443,74 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     pose(racer, p.y, p.slope, clamp(p.curve * racer.v * racer.v * 0.0012, -0.035, 0.035), p.bank);
   };
 
+  /** Kecepatan yang dituju autopilot gas: profil garis balap, dan jaga jarak dari mobil tepat di depan. */
+  const autoSpeed = (p: Racer) => {
+    let want = playerProfile[course.indexAt(p.s + Math.max(0, p.v) * 0.25).i] * 0.97;
+    for (const other of racers) {
+      if (other === p) continue;
+      let gap = other.progress - p.progress;
+      gap -= Math.round(gap / course.length) * course.length;
+      if (gap > 0 && gap < 10 + p.v * 0.4 && Math.abs(other.lane - p.lane) < 2.3) {
+        want = Math.min(want, Math.max(0, other.v - (gap < CAR_LENGTH + 3 ? 2 : 0)));
+      }
+    }
+    return want;
+  };
+
   const drivePlayer = (dt: number) => {
     const p = player;
-    const turning = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-    steer += (turning - steer) * Math.min(1, dt * (turning ? 5.5 : 10));
-    const gas = input.gas;
     const surface = p.lane < -(roomLeft(p.index) + 1.4) || p.lane > roomRight(p.index) + 1.4;
+    const traction = grip * (rainy ? 0.92 : 1) * (surface ? 0.6 : 1);
+    const rate = Math.min(Math.abs(p.v) / 8, traction / Math.max(Math.abs(p.v), 1));
+
+    // Kemudi: tombol pemain selalu menang; tanpa tombol, autopilot mengejar titik di garis balap (pure pursuit).
+    const turning = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+    let wantSteer = turning;
+    const steering = autoSteer && !turning && p.v > 0.5;
+    if (steering) {
+      const ahead = 5 + p.v * 0.45;
+      const at = course.indexAt(p.s + ahead).i;
+      const lane = clamp(lineLane[at], -(roomLeft(at) - 1.6), roomRight(at) - 1.6);
+      const aim = course.at(p.s + ahead, lane);
+      const error = wrapAngle(Math.atan2(aim.x - p.x, aim.z - p.z) - p.heading);
+      // laju belok yang dibutuhkan = kelengkungan busur ke titik itu x kecepatan
+      wantSteer = clamp(((2 * Math.sin(error)) / ahead) * p.v / Math.max(rate, 0.05), -1, 1);
+    }
+    steer += (wantSteer - steer) * Math.min(1, dt * (turning ? 5.5 : 10));
+
+    // Gas/rem: tombol pemain selalu menang; tanpa tombol, autopilot menjaga kecepatan garis balap.
+    let gas = input.gas;
+    let brake = input.brake;
+    let brakeForce = BRAKE;
+    let autoBraking = false;
+    if (autoGas && !input.gas && !input.brake) {
+      const want = autoSpeed(p);
+      if (p.v < want - 0.3) gas = true;
+      else if (p.v > want + 0.8) {
+        brake = true;
+        autoBraking = true;
+        brakeForce = clamp((p.v - want) * 3, 4, BRAKE);
+      }
+    }
+    playerGas = gas && !brake;
+    playerBrake = brake;
     let a = 0;
     if (gas) a = accel * Math.max(0, 1 - (p.v / (top * 1.07)) ** 2) * (surface ? 0.55 : 1);
-    if (input.brake) a = p.v > 0.5 ? -BRAKE : -9;
+    if (brake) a = p.v > 0.5 ? -brakeForce : autoBraking ? 0 : -9;
     a -= Math.sign(p.v) * (0.45 + 0.00045 * p.v * p.v);
     if (surface) a -= Math.sign(p.v) * Math.min(14, Math.abs(p.v) * 0.28);
     p.v = Math.max(-12, p.v + a * dt);
-    if (!gas && !input.brake && Math.abs(p.v) < 0.5) p.v = 0;
+    if (!gas && !brake && Math.abs(p.v) < 0.5) p.v = 0;
 
-    const traction = grip * (rainy ? 0.92 : 1) * (surface ? 0.6 : 1);
-    const rate = Math.min(Math.abs(p.v) / 8, traction / Math.max(Math.abs(p.v), 1));
     p.heading += steer * rate * Math.sign(p.v) * dt;
+    // Ban berdecit saat menikung dekat batas cengkeraman atau mengerem keras di kecepatan tinggi.
+    const cornering = Math.abs(steer * rate * p.v) / traction;
+    let slip = p.v > 12 ? clamp((cornering - 0.7) / 0.3, 0, 1) : 0;
+    if (brake && !autoBraking && p.v > 16) slip = Math.max(slip, 0.35 + 0.45 * Math.min(1, p.v / top));
+    tyreSlip = slip;
+    offroad = surface;
     // Bantuan kemudi: saat tombol belok dilepas, hidung mobil mengikuti arah lintasan.
-    if (assist && !turning && p.v > 4) {
+    if (assist && !steering && !turning && p.v > 4) {
       const aim = course.at(p.s + 6 + p.v * 0.22, p.lane).heading;
       const error = wrapAngle(aim - p.heading);
       if (Math.abs(error) < 0.75) p.heading += clamp(error * 2.2, -rate, rate) * dt;
@@ -477,7 +590,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       racer.passSide = 0;
       racer.clearTime = 0;
       const p = course.at(racer.s, racer.lane);
-      Object.assign(racer, { x: p.x, z: p.z, heading: p.heading, index: p.i, v: 0, laneRate: 0, laps: 0, lapStart: 0, best: null, finish: null });
+      Object.assign(racer, { x: p.x, z: p.z, heading: p.heading, index: p.i, v: 0, laneRate: 0, laps: 0, lapStart: 0, best: null, finish: null, gear: 1, throttle: 0, lastV: 0, lastHeading: p.heading, wheelAngle: 0 });
       racer.delay = 0.12 + Math.random() * 0.3;
       pose(racer, p.y, p.slope, 0, p.bank);
     });
@@ -571,6 +684,15 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   /* ---------- Kamera ---------- */
   const eye = new THREE.Vector3();
   const look = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  // Arah pandang POV di ruang mobil: lurus ke depan, sedikit menunduk ke jalan.
+  const POV_LOOK = new THREE.Vector3(0, -0.4, 10);
+  let pov = false;
+  const setNear = (near: number) => {
+    if (camera.near === near) return;
+    camera.near = near;
+    camera.updateProjectionMatrix();
+  };
   const moveCamera = (dt: number) => {
     const car = player.body.group.position;
     const speed = Math.min(1, Math.abs(player.v) / top);
@@ -578,7 +700,17 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const sin = Math.sin(cameraHeading);
     const cos = Math.cos(cameraHeading);
     const slope = clamp(course.at(player.s).slope, -0.2, 0.2);
-    cockpit.visible = cameraMode === 4 && !(phase === 'countdown' && countdown < 3.2);
+    const intro = phase === 'countdown' && countdown < 3.2;
+    const povNow = cameraMode === POV && !intro && playerDriverModel !== null;
+    cockpit.visible = (cameraMode === 4 || (cameraMode === POV && !playerDriverModel)) && !intro;
+    // Kamera kokpit dan kap berada di kepala driver: sembunyikan driver pemain agar tidak menghalangi.
+    // Kamera POV ada di dalam helm: hanya kepalanya yang disembunyikan, badan dan tangan di setir tetap tampak.
+    if (playerSeated) {
+      playerSeated.visible = povNow || (showDrivers && (intro || !(cameraMode === 2 || cameraMode === 4)));
+      if (povNow !== pov) playerDriverModel!.setPov(povNow);
+    }
+    pov = povNow;
+    audio.setView(cockpit.visible || povNow);
     steeringWheel.rotation.z = -steer * 0.48;
     let fov = 60 + speed * 18;
     if (phase === 'countdown' && countdown < 3.2) {
@@ -599,7 +731,17 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       eye.set(car.x - sin * 20, car.y + 30, car.z - cos * 20);
       look.set(car.x + sin * 8, car.y, car.z + cos * 8);
       fov = 55;
-    } else if (cameraMode === 4) {
+    } else if (povNow) {
+      // Mata driver di kabin mobil: ikut miring/menanjak bersama mobil, sedikit menunduk ke jalan.
+      const group = player.body.group;
+      group.updateMatrixWorld(true);
+      playerDriverModel!.eye(eye);
+      look.copy(eye).add(POV_LOOK);
+      group.localToWorld(eye);
+      group.localToWorld(look);
+      up.set(0, 1, 0).applyQuaternion(group.quaternion);
+      fov = 72 + speed * 8;
+    } else if (cameraMode === 4 || cameraMode === POV) {
       const h = player.body.height;
       eye.set(car.x + sin * 0.22, car.y + h * 0.76, car.z + cos * 0.22);
       look.set(eye.x + sin * 120, eye.y - 1.2 + slope * 120, eye.z + cos * 120);
@@ -610,11 +752,67 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       eye.set(car.x - sin * distance, car.y + height - slope * distance * 0.6, car.z - cos * distance);
       look.set(car.x + sin * 6, car.y + 0.85 + slope * 6, car.z + cos * 6);
     }
+    // Kabin dekat sekali dengan mata: bidang potong dekat diperkecil hanya di kamera POV.
+    setNear(povNow ? 0.1 : 0.4);
+    if (!povNow) up.set(0, 1, 0);
+    camera.up.copy(up);
     camera.position.copy(eye);
     camera.lookAt(look);
     if (Math.abs(camera.fov - fov) > 0.05) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
+    }
+  };
+
+  /* ---------- Putaran roda dan suara mesin ---------- */
+  const animateCars = (dt: number) => {
+    if (dt <= 0) return;
+    for (const racer of racers) {
+      const speed = Math.abs(racer.v);
+      const driving = racer.you && phase !== 'finished';
+
+      // Roda depan: pemain mengikuti setir, lawan mengikuti perubahan arahnya.
+      const turned = wrapAngle(racer.heading - racer.lastHeading);
+      const angle = driving ? steer * (0.36 - 0.2 * Math.min(1, speed / top)) : Math.atan((WHEELBASE * turned) / (Math.max(speed, 5) * dt));
+      racer.wheelAngle += (clamp(angle, -0.36, 0.36) - racer.wheelAngle) * Math.min(1, dt * 9);
+      racer.body.wheels.update(racer.v, racer.wheelAngle, racer.body.scale, dt);
+
+      const pushing = (racer.v - racer.lastV) / dt > -0.5 && speed > 1 ? 1 : 0;
+      const wanted = driving ? (phase === 'racing' ? (playerGas ? 1 : 0) : input.gas && !input.brake ? 1 : 0) : pushing;
+      racer.throttle += (wanted - racer.throttle) * Math.min(1, dt * 12);
+      racer.lastV = racer.v;
+      racer.lastHeading = racer.heading;
+
+      // Gigi turun sedikit di bawah batas naiknya, supaya tidak bolak-balik di satu kecepatan.
+      const gearSize = top / GEARS;
+      let gear = Math.min(GEARS, 1 + Math.floor(speed / gearSize));
+      if (gear === racer.gear - 1 && speed > gear * gearSize * 0.95) gear = racer.gear;
+      if (gear !== racer.gear) {
+        racer.voice.shift(gear > racer.gear);
+        racer.gear = gear;
+      }
+      let rpm = Math.max(0.08, speed / (gear * gearSize));
+      // Kopling selip: mesin sudah meraung sebelum mobilnya melaju.
+      if (gear === 1) rpm = Math.max(rpm, 0.08 + racer.throttle * (phase === 'countdown' ? 0.67 : 0.42));
+
+      if (racer.you) {
+        racer.voice.set(rpm, racer.throttle);
+        const racing = phase === 'racing';
+        audio.road({
+          speed: speed / top,
+          slip: racing ? tyreSlip : 0,
+          offroad: racing && offroad && speed > 2,
+          scrape: racing && touching ? Math.min(1, speed / 30) : 0,
+        });
+      }
+      else {
+        const dx = racer.x - player.x;
+        const dz = racer.z - player.z;
+        const distance = Math.hypot(dx, dz);
+        const near = clamp(1 - distance / HEARING, 0, 1);
+        const right = -dx * Math.cos(cameraHeading) + dz * Math.sin(cameraHeading);
+        racer.voice.set(rpm, racer.throttle, 0.5 * near * near, (0.8 * right) / Math.max(distance, 8));
+      }
     }
   };
 
@@ -704,8 +902,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   /* ---------- Data untuk layar ---------- */
   const publish = () => {
     const speed = Math.abs(player.v);
-    const gearSize = top / 7;
-    const gear = Math.min(7, 1 + Math.floor(speed / gearSize));
+    const gearSize = top / GEARS;
+    const gear = Math.min(GEARS, 1 + Math.floor(speed / gearSize));
     const rpm = phase === 'countdown' ? (input.gas ? 0.75 : 0.12) : Math.min(1, 0.25 + ((speed - (gear - 1) * gearSize) / gearSize) * 0.75);
     const aim = playerProfile[course.indexAt(player.s + speed * 0.55).i];
     options.onHud({
@@ -730,6 +928,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       muted,
       assist,
       racingLine: showLine,
+      autoGas,
+      autoSteer,
       results,
     });
   };
@@ -752,7 +952,26 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   };
   const cycleCamera = () => {
     cameraMode = (cameraMode + 1) % CAMERAS.length;
+    options.onCamera?.(cameraMode);
     publish();
+  };
+  const toggleAutoGas = () => {
+    autoGas = !autoGas;
+    publish();
+    return autoGas;
+  };
+  const toggleAutoSteer = () => {
+    autoSteer = !autoSteer;
+    publish();
+    return autoSteer;
+  };
+  /** Autopilot penuh nyala/mati (tombol AUTO di layar sentuh, tombol O di keyboard). */
+  const toggleAutopilot = () => {
+    const on = !(autoGas && autoSteer);
+    autoGas = on;
+    autoSteer = on;
+    publish();
+    return on;
   };
   const toggleMuted = () => {
     muted = !muted;
@@ -789,6 +1008,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     if (event.code === 'KeyR') recover();
     if (event.code === 'KeyM') toggleMuted();
     if (event.code === 'KeyG') options.onRacingLine?.(toggleRacingLine());
+    if (event.code === 'KeyO') {
+      const on = toggleAutopilot();
+      options.onAutopilot?.({ autoGas: on, autoSteer: on });
+    }
   };
   const keyup = (event: KeyboardEvent) => {
     const control = KEYS[event.code];
@@ -860,16 +1083,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       moveCamera(dt);
       world.update(camera, dt);
       racingLine.update(player.s, Math.abs(player.v));
-      const braking = input.brake ? 1 : 0;
-      const throttle = input.gas && !input.brake ? 1 : 0;
-      const engineRpm = phase === 'countdown'
-        ? (throttle ? 0.75 : 0.12)
-        : clamp(0.16 + Math.min(1, Math.abs(player.v) / top) * 0.58 + throttle * 0.3 - braking * 0.2, 0.08, 0.98);
-      audio.engine(
-        engineRpm,
-        throttle,
-        braking,
-      );
+      animateCars(dt);
     }
     renderer.render(world.scene, camera);
     sinceHud += dt;
@@ -909,6 +1123,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     toggleMuted,
     toggleAssist,
     toggleRacingLine,
+    toggleAutoGas,
+    toggleAutoSteer,
+    toggleAutopilot,
     restart() {
       release();
       place();

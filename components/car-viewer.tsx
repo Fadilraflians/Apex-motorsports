@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { carUrl, prefetchCar } from '@/lib/car-loader';
 import { createCarStage, type CarStage } from '@/lib/car-stage';
+import type { Driver } from '@/lib/drivers';
 
 type Load = { state: 'loading' | 'ready' | 'error'; progress: number };
 
@@ -12,9 +13,13 @@ type Props = {
   zoom?: boolean;
   onPaintable?: (paintable: boolean) => void;
   showDriver?: boolean;
+  /** Driver yang duduk di mobil saat showDriver aktif. */
+  driver?: Driver;
+  /** Kamera mendekat ke kokpit. */
+  focusDriver?: boolean;
 };
 
-export default function CarViewer({ file, color, zoom = true, onPaintable, showDriver = false }: Props) {
+export default function CarViewer({ file, color, zoom = true, onPaintable, showDriver = false, driver, focusDriver = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<CarStage | null>(null);
   const [load, setLoad] = useState<Load>({ state: 'loading', progress: 0 });
@@ -45,9 +50,18 @@ export default function CarViewer({ file, color, zoom = true, onPaintable, showD
     stage?.setColor(color);
   }, [stage, color]);
 
+  // Driver dipilih sebelum ditampilkan agar model default tidak sempat dimuat.
   useEffect(() => {
-    void stage?.setDriverVisible(showDriver);
-  }, [stage, showDriver]);
+    if (!stage) return;
+    void (async () => {
+      if (driver) await stage.setDriver(driver);
+      await stage.setDriverVisible(showDriver);
+    })();
+  }, [stage, showDriver, driver]);
+
+  useEffect(() => {
+    stage?.setDriverFocus(focusDriver && showDriver);
+  }, [stage, focusDriver, showDriver]);
 
   useEffect(() => {
     if (!stage) return;

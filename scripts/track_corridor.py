@@ -91,7 +91,13 @@ class Stripes:
         tangent /= np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-9)
         normal = np.column_stack([-tangent[:, 1], tangent[:, 0]])
         out = []
-        for i, idx in enumerate(self.tree.query_ball_point(xz, reach)):
+
+        def neighbours(chunk=128):
+            # per blok: kueri semua titik sekaligus bisa kehabisan memori bila garis tepinya rapat/luas
+            for s in range(0, len(xz), chunk):
+                yield from self.tree.query_ball_point(xz[s:s + chunk], reach)
+
+        for i, idx in enumerate(neighbours()):
             items = []
             if idx:
                 q = self.points[idx] - xz[i]

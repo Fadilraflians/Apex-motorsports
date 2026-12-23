@@ -659,12 +659,17 @@ def wall_distances(track, xz, centre_height, normal, reach=30.0):
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
     vertical = (np.abs(nrm[:, 1]) < 0.45) & ~blend[m]
     a, b, c = a[vertical], b[vertical], c[vertical]
+    tree = cKDTree(xz)
+    # hanya segitiga di dekat lintasan yang disampel (model kota besar: puluhan juta titik bila semua)
+    centroid = (a + b + c)[:, [0, 2]] / 3
+    size = np.maximum.reduce([np.linalg.norm(p[:, [0, 2]] - centroid, axis=1) for p in (a, b, c)])
+    near = tree.query(centroid, distance_upper_bound=reach + 2 + size.max())[0] < reach + 2 + size
+    a, b, c = a[near], b[near], c[near]
     points, owners = sample_triangles(a, b, c, 0.8)
     if not len(points):
         return np.full(len(xz), reach), np.full(len(xz), reach)
     lo_y = np.minimum.reduce([a[:, 1], b[:, 1], c[:, 1]])[owners]
     hi_y = np.maximum.reduce([a[:, 1], b[:, 1], c[:, 1]])[owners]
-    tree = cKDTree(xz)
     dist, index = tree.query(points[:, [0, 2]], distance_upper_bound=reach + 2)
     ok = np.isfinite(dist)
     points, index, lo_y, hi_y = points[ok], index[ok], lo_y[ok], hi_y[ok]
@@ -785,8 +790,10 @@ def centre_on_bands(xz, grid, top, track_materials, kinds, colours, passes=2, al
     return xz
 
 
-def trace_route(surfaces, waypoints, materials, exclude=(), gap_cost=25.0, debug=None):
+def trace_route(surfaces, waypoints, materials, exclude=(), gap_cost=25.0, debug=None, closed=True):
     """Garis balap tertutup lewat waypoint berurutan, dicari HANYA di atas aspal lintasan.
+
+    closed=False: jalur terbuka dari waypoint pertama ke terakhir (untuk mengganti sebagian garis).
 
     materials: nama material aspal lintasan. Kerb/garis putih yang menempel ikut boleh dilewati.
     Sel di luar aspal (celah kecil antar material, garis start) boleh dilewati dengan biaya tinggi
@@ -848,7 +855,7 @@ def trace_route(surfaces, waypoints, materials, exclude=(), gap_cost=25.0, debug
         k = int(np.argmin(score))
         nodes.append(int(idx[sj[k] + j1, si[k] + i1]))
     path = []
-    for k in range(len(nodes)):
+    for k in range(len(nodes) if closed else len(nodes) - 1):
         u, v = nodes[k], nodes[(k + 1) % len(nodes)]
         _, pred = dijkstra(graph, directed=False, indices=u, return_predecessors=True)
         seg, cur = [], v
@@ -865,14 +872,21 @@ def trace_route(surfaces, waypoints, materials, exclude=(), gap_cost=25.0, debug
     return xz, grid, road, masks, edt
 
 
-def obstacle_mask(track, grid, ground, low=0.5, high=1.6):
-    """Sel yang berisi penghalang tegak setinggi bodi mobil (tembok, tembok pit, pagar pembatas, ban)."""
+def obstacle_mask(track, grid, ground, low=0.5, high=1.6, near=None, reach=30.0):
+    """Sel yang berisi penghalang tegak setinggi bodi mobil (tembok, tembok pit, pagar pembatas, ban).
+
+    near = garis (n, 2): hanya segitiga dalam jarak reach dari garis (model kota besar hemat memori)."""
     a, b, c, m = track.triangles()
     blend = np.array([mat.get('alphaMode') == 'BLEND' for mat in track.materials] + [False])
     nrm = np.cross(b - a, c - a)
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
     vertical = (np.abs(nrm[:, 1]) < 0.45) & ~blend[m]
     a, b, c = a[vertical], b[vertical], c[vertical]
+    if near is not None:
+        centroid = (a + b + c)[:, [0, 2]] / 3
+        size = np.maximum.reduce([np.linalg.norm(p[:, [0, 2]] - centroid, axis=1) for p in (a, b, c)])
+        keep = cKDTree(near).query(centroid, distance_upper_bound=reach + size.max())[0] < reach + size
+        a, b, c = a[keep], b[keep], c[keep]
     box = (grid.x0, grid.z0, grid.x0 + grid.w * grid.res, grid.z0 + grid.h * grid.res)
     points, owners = sample_triangles(a, b, c, grid.res * 0.5, box)
     lo_y = np.minimum.reduce([a[:, 1], b[:, 1], c[:, 1]])[owners]

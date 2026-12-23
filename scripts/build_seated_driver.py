@@ -183,6 +183,7 @@ def build_pose():
     pose['head'] = (r_head, REST['neck'], neck_new)
     steer_centre = pelvis + np.array([0.0, STEER_UP, STEER_FWD])
     grips = {}
+    joints = {}
     for side in (1.0, -1.0):
         hip, knee, ankle = (mirror(REST[k], side) for k in ('hip', 'knee', 'ankle'))
         r_thigh = rot_between(knee - hip, THIGH_DIR)
@@ -205,9 +206,14 @@ def build_pose():
         pose[('upperarm', side)] = (rot_between(el - sh, el_new - sh_new), sh, sh_new)
         pose[('forearm', side)] = (rot_between(wr - el, wr_new - el_new), el, el_new)
         hand_dir = (grip + np.array([0.0, 0.10, 0.12])) - wr_new
-        pose[('hand', side)] = (rot_between(he - wr, hand_dir), wr, wr_new)
+        r_hand = rot_between(he - wr, hand_dir)
+        pose[('hand', side)] = (r_hand, wr, wr_new)
         grips[side] = grip
-    return pose, steer_centre, grips
+        # sendi setelah pose, untuk IK lengan di runtime (lib/driver-model.ts): titik genggam = tengah kepalan
+        he_new = wr_new + r_hand @ (he - wr)
+        joints['right' if side > 0 else 'left'] = {
+            'shoulder': sh_new, 'elbow': el_new, 'wrist': wr_new, 'grip': wr_new + (he_new - wr_new) * 0.55}
+    return pose, steer_centre, grips, joints
 
 
 def main():
@@ -225,7 +231,7 @@ def main():
             m = node_matrix(nodes[i]) @ m
         return m
 
-    pose, steer_centre, grips = build_pose()
+    pose, steer_centre, grips, joints = build_pose()
     seen = set()
     all_pts = []
     for i, n in enumerate(nodes):
@@ -250,6 +256,13 @@ def main():
                 nm /= np.maximum(np.linalg.norm(nm, axis=1, keepdims=True), 1e-9)
                 set_vec3(doc, binary, ni, nm)
             all_pts.append(p2)
+            if kind == 'hand':
+                # titik genggam = tengah kepalan: verteks sarung tangan di 35% ujung terjauh dari pergelangan
+                j = joints['right' if side > 0 else 'left']
+                axis = j['grip'] - j['wrist']
+                axis /= np.linalg.norm(axis)
+                t = (p2 - j['wrist']) @ axis
+                j['grip'] = p2[t > t.max() - 0.35 * (t.max() - t.min())].mean(0)
             print(f'{name:22} -> {key}')
     # transform dipanggang: semua node jadi identitas
     for n in nodes:
@@ -264,6 +277,7 @@ def main():
         'headTopZ': float(pts[pts[:, 1] > pts[:, 1].max() - 0.3, 2].mean()),
         'steer': steer_centre.round(4).tolist(),
         'bounds': [pts.min(0).round(4).tolist(), pts.max(0).round(4).tolist()],
+        'arms': {side: {k: v.round(4).tolist() for k, v in j.items()} for side, j in joints.items()},
     }
     META.write_text(json.dumps(meta, indent=1))
     print(meta)

@@ -14,11 +14,11 @@ Buka `http://localhost:3000`. Tampilan dibagi menjadi empat halaman:
 | Alamat | Isi |
 | --- | --- |
 | `/` | Menu utama beserta pilihan mobil dan sirkuit saat ini |
-| `/mobil` | Garasi: 29 mobil, pencarian, filter merek dan kelas, warna, model 3D |
+| `/mobil` | Garasi: 35 mobil, pencarian, filter merek dan kelas, warna, model 3D |
 | `/sirkuit` | 10 sirkuit dari folder `Track`: foto, peta, dan detail sirkuit |
 | `/balapan` | Ringkasan pilihan dan arena balap 3D |
 
-Pilihan mobil, warna, sirkuit, dan audio tersimpan di browser.
+Pilihan mobil, warna, sirkuit, driver, audio, kamera, dan autopilot tersimpan di browser.
 
 ### Sirkuit
 
@@ -35,12 +35,58 @@ python scripts/build_track_models.py        # semua sirkuit
 python scripts/build_track_models.py 5      # satu sirkuit
 ```
 
-Foto sirkuit di menu ada di `public/tracks/{id}.webp`, dan layar memuat sebelum balapan memakai `public/loading/sirkuit.webp`. Arena balap berjalan dalam layar penuh dengan lawan AI, beberapa sudut kamera, bantuan kemudi, audio mesin, peta, hasil balapan, serta kendali sentuh. WASD/panah untuk gas, rem, dan kemudi; C mengganti kamera, R kembali ke lintasan, M mematikan suara, dan Esc menjeda.
+Sirkuit 2 (Albert Park), 5–10 memakai garis tengah dari OpenStreetMap (`'method': 'osm'`): `scripts/osm_from_api.py` mengunduh/menyusun putaran GP dari data OSM ke `scripts/osm/{id}.json`, `scripts/osm_fit.py ID -1 [material,...|auto]` mencari transformasi OSM → model, dan `'detours'` di `TRACK_SPECS` membuat bagian garis mengikuti aspal model bila tata letak model lebih lama dari OSM (chicane T9–T10 Albert Park 2018, seksi The Float Marina Bay).
 
-Gambar daftar mobil ada di `public/thumbs` (nama file sama dengan model di `public/cars`). Saat menambah mobil baru, tambahkan juga gambarnya. Nilai kecepatan, akselerasi, dan handling adalah angka permainan, bukan data pabrikan.
+Batas lintasan (tepi aspal dan tembok/pagar) lalu diperiksa dan dirapikan dari tampilan atas model, bukan dari OSM: `scripts/track_limits.py`. Ubin warna dari atas dirender oleh Chrome lewat `public/_debug/track-view.html` (butuh dev server dan Chrome headless dengan `--remote-debugging-port`):
+
+```bash
+python scripts/track_limits.py 8 --daftar-ubin=ubin8              # daftar ubin 80 m
+node scripts/track_topview.mjs 9222 8 ubin8/tiles.json ubin8       # render ubin (bisa dilanjutkan)
+python scripts/track_limits.py 8 --ubin=ubin8                      # laporan saja
+python scripts/track_limits.py 8 --ubin=ubin8 --tulis --objek-pendek=0   # perbaiki public/tracks/3d/8.json
+```
+
+Aspal = warna abu-abu berkroma rendah (+kerb, +garis putih), rumput/pasir/run-off terang bukan; garis tengah digeser ke tengah aspal bila keluar. Tembok = irisan mendatar segitiga tegak (tembok, pagar, pembatas) 0,4–1,1 m di atas jalan, dicari dengan menembakkan sinar ke samping dari tiap titik; `roadLeft/Right` tidak pernah lebih dari tembok − 1,2 m. Saat ini hanya dipakai untuk sirkuit 2 (Albert Park) dan 8 (Marina Bay), dengan `--objek-pendek=0` (semua objek tegak dihitung pembatas); nilai bawaan 2 mengabaikan objek terpencil ≤ 8 m seperti kubus di kotak grid. Setelah menulis ulang JSON, naikkan `TRACK_DATA_VERSION` di `lib/load-track.ts`.
+
+Foto sirkuit di menu ada di `public/tracks/*.jpg` (daftarnya di `components/track-art.tsx`), dan layar memuat sebelum balapan memakai `public/loading/sirkuit.webp`. Arena balap berjalan dalam layar penuh dengan lawan AI, beberapa sudut kamera, bantuan kemudi, audio mesin, peta, hasil balapan, serta kendali sentuh. WASD/panah untuk gas, rem, dan kemudi; C mengganti kamera, O menyalakan/mematikan autopilot, R kembali ke lintasan, M mematikan suara, dan Esc menjeda.
+
+### Kamera POV dan autopilot
+
+* **POV driver** (kamera terakhir, tombol C): kamera di mata driver pemain di dalam kabin mobil asli. Kepala/helm driver disembunyikan, badan dan tangan di setir tetap terlihat; kamera ikut miring bersama mobil. Titik mata ada di `EYE` (`lib/driver-model.ts`).
+* **Autopilot gas** dan **autopilot kemudi** (menu jeda → Pengaturan, ikon ⚙ di bar atas, tombol AUTO di layar sentuh, atau O): gas/rem otomatis mengikuti kecepatan garis balap dan menjaga jarak dari mobil di depan; kemudi otomatis mengikuti garis balap. Pemain tetap bisa mengambil alih kapan saja: menekan gas/rem mengalahkan autopilot gas, menekan belok mengalahkan autopilot kemudi (`drivePlayer` di `lib/race/game.ts`). Pilihan kamera dan autopilot tersimpan di browser.
+
+### Aplikasi HP (PWA)
+
+Game bisa dipasang seperti aplikasi: `app/manifest.ts` (nama, ikon di `public/icons`, layar penuh), `public/sw.js` (service worker: halaman menu dan gambar tetap terbuka saat sinyal putus; model 3D tetap butuh internet), dan `components/pwa.tsx` (pendaftaran service worker hanya di build produksi + tombol **Pasang aplikasi** di menu ⚙). Di Android/Chrome pilih ⚙ → Pasang aplikasi (atau menu browser → Instal aplikasi); di iPhone buka di Safari → Bagikan → Tambah ke Layar Utama. Di HP navigasi pindah ke bilah tab bawah, dan HUD balapan punya tata letak khusus potret dan landscape.
+
+### Deploy (Vercel)
+
+Project Vercel terhubung ke repo GitHub; setiap push ke `master` membuat deploy produksi. Model 3D disimpan dengan Git LFS, jadi **Git LFS harus dinyalakan** di Vercel (Project → Settings → Git → Git Large File Storage) lalu deploy ulang; tanpa itu yang ter-deploy hanya berkas penunjuk LFS (±130 byte) dan mobil/sirkuit gagal dimuat. `.lfsconfig` membuat Vercel (dan clone baru) tidak mengunduh model asli di `Track/` dan `Mobil Sport/` (±1,9 GB) supaya kuota bandwidth LFS GitHub tidak cepat habis; `.vercelignore` membuang folder sumber dan alat debug dari build.
+
+Gambar daftar mobil ada di `public/thumbs` (nama file sama dengan model di `public/cars`, webp 480×270 berlatar transparan, sudut 3/4 depan). Saat menambah mobil baru, tambahkan juga gambarnya; bisa dibuat dengan `createCarStage(el, { thumbnail: true })` lalu `snapshot()`. Model yang depannya menghadap −z diputar lewat `TURN` di `scripts/optimize_cars.py`; setelah membangun ulang mobil, naikkan versinya di `CAR_VERSIONS` (`lib/car-loader.ts`) karena `/cars` disimpan browser sehari. Nilai kecepatan, akselerasi, dan handling adalah angka permainan, bukan data pabrikan.
 
 HTML lama tetap tersedia di `Lamborghini Aventador Racing.html` sebagai sumber gameplay Three.js yang perlu dipakai saat porting tahap berikutnya. Tampilan sebelumnya dicadangkan di `_backup-tampilan-lama`.
 
+### Driver
+
+Menu **Driver** (`/driver`) berisi 5 pembalap fiksi, putra dan putri (`lib/drivers.ts`). Semuanya memakai model dari `Mobil Sport/driver` dengan pose duduk (`scripts/build_seated_driver.py` → `public/models/race-driver-seated.glb`), livery masing-masing (`python scripts/build_driver_variants.py` → `public/models/drivers/*.webp`), postur berbeda, dan kuncir rambut untuk driver putri (`lib/driver-model.ts`). Posisi duduk per mobil ada di `public/models/driver-seats.json` (`python scripts/build_driver_seats.py [file.glb ...]`): setir tiap mobil dicari dari peta kedalaman di depan driver (`scripts/steering_wheel.py`) atau nama materialnya (W14, MCL35M), driver disejajarkan di belakang setir, dan kursi digeser maju/mundur agar setir terjangkau selama helm masih di bawah atap. Di F1 driver duduk di depan roll hoop dengan hanya helm yang menyembul. Lengan diarahkan ke titik genggam setir (jam 9 dan 3) dengan IK dua ruas di `lib/driver-model.ts`; sendi lengan diekspor `build_seated_driver.py` ke `race-driver-seated.json`. Driver pilihan duduk di mobil pemain di garasi, menu utama, dan balapan; lawan memakai driver lain. Tombol **Tampilkan/Sembunyikan driver** di garasi berlaku untuk garasi dan balapan.
+
+### Roda dan suara mesin
+
+* `public/models/wheels.json`: letak keempat roda tiap mobil, dipakai `lib/race/wheels.ts` untuk memutar dan membelokkan roda. Setelah menambah atau mengganti mobil, jalankan `python scripts/build_wheels.py` (numpy dan scipy).
+* `lib/race/engine-sounds.ts`: karakter suara tiap mobil (loop, rentang nada, berat, serak, kecerahan). Ubah angkanya untuk menyetel satu mobil.
+* `public/audio/engines`: loop mesin hasil olahan `scripts/build_engine_loops.py`.
+
 ### Atribusi aset
 
-`public/models/race-driver.glb` — “Race Car Driver - Low Poly” oleh tomkart, dari [Sketchfab](https://sketchfab.com/3d-models/race-car-driver-low-poly-0fedfae53537473ba2ee3d9b722e0c66), berlisensi [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Aset ditampilkan secara opsional di showroom garasi.
+`public/models/race-driver.glb` — “Race Car Driver - Low Poly” oleh tomkart, dari [Sketchfab](https://sketchfab.com/3d-models/race-car-driver-low-poly-0fedfae53537473ba2ee3d9b722e0c66), berlisensi [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Aset ini dasar kelima driver (livery dan kuncir rambut adalah modifikasi).
+
+`public/audio/engines/*.wav` — dibuat dari efek suara [ElevenLabs](https://elevenlabs.io/sound-effects) (elevenlabs.io), lalu dipotong dan diratakan nadanya. Paket gratis ElevenLabs mewajibkan atribusi ini tetap ada; pemakaian komersial mengikuti ketentuan mereka.
+
+Foto sirkuit dari Wikimedia Commons, dipotong ke 1376×768, berlisensi [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) (hasil potongannya berlisensi sama):
+
+* `public/tracks/albert-park.jpg` — “Turn 11 at the 2026 Australian Grand Prix (028A8465)” oleh Yu Chu Chin (Pangalau), [sumber](https://commons.wikimedia.org/wiki/File:Turn_11_at_the_2026_Australian_Grand_Prix_(028A8465).jpg).
+
+Foto Albert Park pilihan pemilik proyek (stok Shutterstock 2285052683, dari `Track/imgres.htm`) disimpan lokal di `Track/albert-park-shutterstock.jpg` dan tidak ikut di-commit/deploy karena butuh lisensi Shutterstock. Setelah punya lisensinya, salin ke `public/tracks/albert-park.jpg` dan naikkan `?v=` di `components/track-art.tsx`.
+
+* `public/tracks/marina-bay.jpg` — “1 singapore f1 night race 2012 city skyline” oleh chensiyuan, [sumber](https://commons.wikimedia.org/wiki/File:1_singapore_f1_night_race_2012_city_skyline.jpg).

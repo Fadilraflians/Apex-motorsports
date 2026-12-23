@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { driverById, drivers } from '@/lib/drivers';
 import { cars, paintColors, tracks } from '@/lib/game-data';
 
 export type UpgradeStat = 'speed' | 'acceleration' | 'handling';
@@ -16,6 +17,16 @@ type Selection = {
   /** Jalur hijau: panah garis balap di aspal. */
   racingLine: boolean;
   upgrades: Record<string, UpgradeLevels>;
+  /** Driver pilihan (lib/drivers.ts). */
+  driver: string;
+  /** Driver terlihat duduk di dalam mobil (garasi, menu, dan balapan). */
+  showDriver: boolean;
+  /** Autopilot: gas/rem otomatis mengikuti kecepatan garis balap (tombol gas/rem tetap mengambil alih). */
+  autoGas: boolean;
+  /** Autopilot: kemudi otomatis mengikuti garis balap (tombol belok tetap mengambil alih). */
+  autoSteer: boolean;
+  /** Sudut kamera balapan terakhir (indeks di lib/race/game.ts). */
+  camera: number;
 };
 
 const STORAGE_KEY = 'apex-selection-v1';
@@ -24,7 +35,7 @@ const MAX_UPGRADE_LEVEL = 3;
 const UPGRADE_AMOUNT = 4;
 const STAT_KEYS: UpgradeStat[] = ['speed', 'acceleration', 'handling'];
 const emptyUpgrades = (): UpgradeLevels => ({ speed: 0, acceleration: 0, handling: 0 });
-const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {} };
+const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, showDriver: true, autoGas: false, autoSteer: false, camera: 0 };
 
 function readUpgrades(value: unknown): Record<string, UpgradeLevels> {
   if (!value || typeof value !== 'object') return {};
@@ -75,6 +86,11 @@ function useSelection() {
           music: saved.music !== false,
           racingLine: saved.racingLine !== false,
           upgrades: readUpgrades(saved.upgrades),
+          driver: driverById(saved.driver).id,
+          showDriver: saved.showDriver !== false,
+          autoGas: saved.autoGas === true,
+          autoSteer: saved.autoSteer === true,
+          camera: Number.isInteger(saved.camera) && saved.camera >= 0 && saved.camera < 8 ? saved.camera : 0,
         });
       }
     } catch {
@@ -134,6 +150,11 @@ function useSelection() {
       music: selection.music,
       raceLoaded,
       racingLine: selection.racingLine,
+      driver: driverById(selection.driver),
+      showDriver: selection.showDriver,
+      autoGas: selection.autoGas,
+      autoSteer: selection.autoSteer,
+      camera: selection.camera,
       upgradeLevels,
       upgradePoints,
       upgrade,

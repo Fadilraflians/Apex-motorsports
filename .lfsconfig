@@ -1,0 +1,6 @@
+# Model asli (Track/, Mobil Sport/) hanya dibutuhkan skrip pengolah, bukan oleh game.
+# Tanpa baris ini setiap build Vercel ikut mengunduh ~1,9 GB berkas LFS tersebut dari GitHub
+# (memakan kuota bandwidth LFS). Ambil manual bila perlu:
+#   git lfs pull --include="Track/**,Mobil Sport/**" --exclude=""
+[lfs]
+	fetchexclude = Track/**,Mobil Sport/**

@@ -23,8 +23,16 @@ export default function RaceBrief() {
   return (
     <main className="page race">
       <header className="race-head">
-        <p className="eyebrow">Race brief</p>
-        <h1>Grid sudah <em>siap.</em></h1>
+        <div>
+          <p className="eyebrow">Race brief</p>
+          <h1>Grid sudah <em>siap.</em></h1>
+        </div>
+        <div className="race-keys" aria-label="Kontrol">
+          <span><kbd>W</kbd><kbd>S</kbd> Gas · Rem</span>
+          <span><kbd>A</kbd><kbd>D</kbd> Kemudi</span>
+          <span><kbd>C</kbd> Kamera</span>
+          <span><kbd>Esc</kbd> Jeda</span>
+        </div>
       </header>
 
       <div className="race-cards">

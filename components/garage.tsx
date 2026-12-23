@@ -4,18 +4,16 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { prefetchCar } from '@/lib/car-loader';
 import { brands, cars, categories, paintColors } from '@/lib/game-data';
-import CarThumbnail from './car-thumbnail';
 import CarViewer from './car-viewer';
 import { useGame, type UpgradeStat } from './game-state';
 
 export default function Garage() {
-  const { ready, car, color, update, updateColor, upgradeLevels, upgradePoints, upgrade, resetUpgrades } = useGame();
+  const { ready, car, color, update, updateColor, upgradeLevels, upgradePoints, upgrade, resetUpgrades, driver, showDriver } = useGame();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('SEMUA');
   const [brand, setBrand] = useState('SEMUA');
   const [paintable, setPaintable] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
-  const [showDriver, setShowDriver] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const showroom = useRef<HTMLElement>(null);
 
@@ -120,10 +118,8 @@ export default function Garage() {
         <div className="car-list" ref={list}>
           {visible.map(item => (
             <button key={item.slug} className="car-card" aria-pressed={item.slug === car.slug} onPointerEnter={() => prefetchCar(item.file)} onFocus={() => prefetchCar(item.file)} onClick={() => update({ car: item.slug })}>
-              {item.livePreview ? <CarThumbnail file={item.file} /> : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={item.thumb} alt="" aria-hidden="true" loading="lazy" width="480" height="270" />
-              )}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={item.thumb} alt="" aria-hidden="true" loading="lazy" width="480" height="270" />
               <span className="car-card-text">
                 <small>{item.brand} · {item.year}</small>
                 <b>{item.name}</b>
@@ -146,15 +142,17 @@ export default function Garage() {
           <h2>{car.name}</h2>
         </div>
         <div className="showroom-controls">
-          <button className="driver-toggle" aria-pressed={showDriver} onClick={() => setShowDriver(value => !value)}>
+          <button className="driver-toggle" aria-pressed={showDriver} onClick={() => update({ showDriver: !showDriver })} title={`Driver: ${driver.name}`}>
+            <span className="driver-toggle-dot" style={{ '--driver': driver.suit } as React.CSSProperties} aria-hidden="true" />
             {showDriver ? 'Sembunyikan driver' : 'Tampilkan driver'}
           </button>
+          <Link className="driver-change" href="/driver">Ganti driver</Link>
           <button className="showroom-fullscreen" onClick={toggleFullscreen} aria-label={fullscreen ? 'Tutup tampilan penuh' : 'Lihat mobil layar penuh'} title={fullscreen ? 'Tutup tampilan penuh (Esc)' : 'Lihat mobil layar penuh'}>
             <span aria-hidden="true">{fullscreen ? '×' : '⛶'}</span>
             {fullscreen ? 'Tutup' : 'Lihat detail'}
           </button>
         </div>
-        {ready && <CarViewer file={car.file} color={color} onPaintable={onPaintable} showDriver={showDriver} />}
+        {ready && <CarViewer file={car.file} color={color} onPaintable={onPaintable} showDriver={showDriver} driver={driver} />}
         <p className="showroom-hint">Seret untuk memutar · gulir untuk zoom</p>
         <div className="showroom-bar">
           <button className="arrow-button" onClick={() => step(-1)} aria-label="Mobil sebelumnya">←</button>

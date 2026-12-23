@@ -1,5 +1,7 @@
 /* Panggung 3D untuk menampilkan satu mobil. `three` tidak punya tipe, jadi objeknya bertipe any. */
 import { createCar } from './car-loader';
+import { createDriverModel, type Seat } from './driver-model';
+import { defaultDriver, type Driver } from './drivers';
 
 export type CarInfo = { paintable: boolean };
 
@@ -9,6 +11,10 @@ export type CarStage = {
   /** null = warna asli dari model. */
   setColor: (color: string | null) => void;
   setDriverVisible: (visible: boolean) => Promise<void>;
+  /** Driver yang duduk di mobil (livery, kuncir, postur). */
+  setDriver: (driver: Driver) => Promise<void>;
+  /** Kamera mendekat ke kokpit untuk melihat driver. */
+  setDriverFocus: (focus: boolean) => void;
   snapshot: () => string;
   dispose: () => void;
 };
@@ -41,7 +47,7 @@ export async function createCarStage(
   key.position.set(4, 7, 5);
   const rim = new THREE.DirectionalLight(0x6ea4ff, 2);
   rim.position.set(-6, 3, -4);
-  const accent = new THREE.DirectionalLight(0xff3347, 1.1);
+  const accent = new THREE.DirectionalLight(0xffc98a, 0.9);
   accent.position.set(5, 1.5, -5);
   scene.add(key, rim, accent);
 
@@ -74,7 +80,7 @@ export async function createCarStage(
       }),
       -0.06,
     );
-    flat(new THREE.RingGeometry(2.72, 2.75, 128), new THREE.MeshBasicMaterial({ color: 0xff2d3b, transparent: true, opacity: 0.75 }), -0.035);
+    flat(new THREE.RingGeometry(2.72, 2.75, 128), new THREE.MeshBasicMaterial({ color: 0xd7b472, transparent: true, opacity: 0.7 }), -0.035);
     flat(new THREE.RingGeometry(3.1, 3.124, 128), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.11 }), -0.04);
   }
 
@@ -106,6 +112,11 @@ export async function createCarStage(
 
   const direction = new THREE.Vector3(0.74, 0.3, 0.86).normalize();
   let baseDistance = 0;
+  // Fokus kokpit: titik pandang dan jarak kamera bergeser halus selama beberapa frame.
+  let focus = false;
+  let focusUntil = 0;
+  let focusClock = 0;
+  let seatPoint: any = null;
   const resize = () => {
     const width = Math.max(1, host.clientWidth);
     const height = Math.max(1, host.clientHeight);
@@ -117,10 +128,12 @@ export async function createCarStage(
     const next = (fullscreen ? 6.5 : thumbnail ? 5.5 : 7.2) * Math.max(1, 1.45 / camera.aspect);
     if (Math.abs(next - baseDistance) < 0.01) return;
     baseDistance = next;
-    controls.minDistance = next * 0.7;
+    controls.minDistance = next * (focus ? 0.28 : 0.7);
     controls.maxDistance = next * 1.35;
     camera.position.copy(direction).multiplyScalar(next).add(controls.target);
     controls.update();
+    // Ukuran berubah saat fokus kokpit: dekati lagi driver dari jarak baru.
+    if (focus) focusUntil = performance.now() + 1600;
   };
   resize();
   const observer = new ResizeObserver(resize);
@@ -128,7 +141,31 @@ export async function createCarStage(
 
   let dead = false;
   let frame = 0;
+  const home = new THREE.Vector3(0, thumbnail ? 0.55 : 0.5, 0);
+  const shift = new THREE.Vector3();
+  const offset = new THREE.Vector3();
+  // Arah pandang kokpit: depan-samping sisi driver dan agak tinggi, menembus kaca depan/samping.
+  const focusDirection = new THREE.Vector3();
+  const autoRotate = controls.autoRotate;
+  const moveFocus = () => {
+    const now = performance.now();
+    // Berbasis waktu (bukan jumlah frame) agar sama cepatnya di perangkat lambat.
+    const step = 1 - Math.exp(-Math.min(now - focusClock, 500) / 160);
+    focusClock = now;
+    if (now > focusUntil) return;
+    const goal = focus && seatPoint ? seatPoint : home;
+    shift.copy(controls.target);
+    controls.target.lerp(goal, step);
+    camera.position.add(shift.subVectors(controls.target, shift));
+    offset.subVectors(camera.position, controls.target);
+    const want = baseDistance * (focus && seatPoint ? 0.42 : 1);
+    const length = offset.length() + (want - offset.length()) * step;
+    if (focus && seatPoint) offset.normalize().lerp(focusDirection, step);
+    offset.setLength(length);
+    camera.position.copy(controls.target).add(offset);
+  };
   const loop = () => {
+    moveFocus();
     controls.update();
     renderer.render(scene, camera);
     frame = requestAnimationFrame(loop);
@@ -151,34 +188,59 @@ export async function createCarStage(
   let color: string | null = null;
   let request = 0;
   let driverVisible = false;
-  let driverSourcePromise: Promise<any> | null = null;
+  let driverChoice: Driver = defaultDriver;
   let currentDriver: any = null;
-
-  // Driver duduk (pose dipanggang oleh scripts/build_seated_driver.py) + posisi kursi per mobil
-  // (scripts/build_driver_seats.py). Koordinat kursi: mobil dipusatkan, roda di y=0, sisi terpanjang 4, depan +z.
-  type Seat = { x: number; y: number; z: number; s: number };
+  let currentDriverId = '';
+  let driverToken = 0;
   let currentFile = '';
-  const loadDriver = () => {
-    driverSourcePromise ??= Promise.all([
-      import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-seated.glb?v=1')),
-      fetch('/models/race-driver-seated.json?v=1').then(r => r.json()),
-      fetch('/models/driver-seats.json?v=1').then(r => r.json()),
-    ]).then(([gltf, meta, seats]) => ({ scene: gltf.scene, hip: meta.hip as number[], seats: seats as Record<string, Seat> }));
-    return driverSourcePromise;
+
+  const placeFocus = (seat: Seat | null) => {
+    // Titik pandang di kepala driver: pinggul + sekitar setengah tinggi duduk.
+    seatPoint = seat ? new THREE.Vector3(seat.x, seat.y + seat.s * 1.1, seat.z) : null;
+    if (seat) focusDirection.set(seat.x >= 0 ? 0.55 : -0.55, 0.62, 0.56).normalize();
+    if (focus) focusUntil = performance.now() + 1600;
   };
 
-  const addDriver = (group: any, scale: number) => loadDriver().then(({ scene: source, hip, seats }) => {
-    if (!driverVisible || dead || group !== current || currentDriver?.parent === group) return;
-    // Mobil tanpa data kursi: perkiraan umum kabin mobil sport (kursi kiri, sedikit di belakang tengah).
-    const seat: Seat = seats[currentFile] ?? { x: 0.32, y: 0.225, z: 0.1, s: 0.32 };
-    const driver = source.clone(true);
-    driver.scale.setScalar(seat.s / scale);
-    driver.position.set((seat.x - hip[0] * seat.s) / scale, (seat.y - hip[1] * seat.s) / scale, (seat.z - hip[2] * seat.s) / scale);
-    group.add(driver);
-    currentDriver = driver;
-    renderer.compileAsync(driver, camera, scene).catch(() => {});
-    renderer.render(scene, camera);
-  });
+  // Kompilasi shader yang sedang berjalan: renderer baru boleh dibuang setelah semuanya selesai,
+  // karena compileAsync three.js memeriksa program shader lewat setTimeout dan akan error
+  // (lalu tidak pernah selesai) bila renderer/material dibuang di tengah jalan.
+  let compiling = 0;
+  let disposeWhenIdle: (() => void) | null = null;
+  const compile = async (object: any) => {
+    compiling++;
+    try {
+      await renderer.compileAsync(object, camera, scene);
+    } catch {
+      // Kompilasi gagal: model tetap ditampilkan, shader dikompilasi saat render pertama.
+    } finally {
+      compiling--;
+      if (compiling === 0 && disposeWhenIdle) disposeWhenIdle();
+    }
+  };
+
+  /** Pasang, ganti, atau sembunyikan driver di mobil yang tampil sekarang. */
+  const refreshDriver = async () => {
+    const token = ++driverToken;
+    const group = current;
+    if (!driverVisible || !group) {
+      if (currentDriver) currentDriver.visible = false;
+      return;
+    }
+    if (currentDriver?.parent === group && currentDriverId === driverChoice.id) {
+      currentDriver.visible = true;
+      return;
+    }
+    const wanted = driverChoice;
+    const made = await createDriverModel(THREE, wanted);
+    if (dead || token !== driverToken || group !== current) return;
+    currentDriver?.parent?.remove(currentDriver);
+    placeFocus(made.seat(currentFile, 1 / group.scale.x));
+    group.add(made.object);
+    currentDriver = made.object;
+    currentDriverId = wanted.id;
+    await compile(made.object);
+    if (!dead) renderer.render(scene, camera);
+  };
 
   const clearCar = () => {
     if (!current) return;
@@ -214,9 +276,7 @@ export async function createCarStage(
       group.scale.setScalar(scale);
       next.setColor(color);
       // Kompilasi shader sebelum model baru ditampilkan agar kemunculan 3D stabil.
-      try {
-        await renderer.compileAsync(group, camera, scene);
-      } catch {}
+      await compile(group);
       if (dead || id !== request) {
         next.dispose();
         return null;
@@ -230,13 +290,15 @@ export async function createCarStage(
       current = group;
       currentFile = file;
       currentDriver = null;
+      currentDriverId = '';
+      placeFocus(null);
       car = next;
       car.setColor(color);
       shadow.scale.set(size.x * scale * 1.35, size.z * scale * 1.25, 1);
       shadow.visible = true;
       // Render satu kali sebelum viewer melepas status loading agar tekstur dan shader siap ditampilkan.
       renderer.render(scene, camera);
-      if (driverVisible) await addDriver(group, scale);
+      if (driverVisible) await refreshDriver();
       return { paintable: car.paintable };
     },
     setColor(next) {
@@ -245,32 +307,44 @@ export async function createCarStage(
     },
     async setDriverVisible(visible) {
       driverVisible = visible;
-      if (!visible) {
-        if (currentDriver) currentDriver.visible = false;
-      } else if (currentDriver) {
-        currentDriver.visible = true;
-      } else if (current) {
-        await addDriver(current, current.scale.x);
-      }
-      renderer.render(scene, camera);
+      await refreshDriver();
+      if (!dead) renderer.render(scene, camera);
+    },
+    async setDriver(driver) {
+      if (driver.id === driverChoice.id) return;
+      driverChoice = driver;
+      await refreshDriver();
+    },
+    setDriverFocus(next) {
+      focus = next;
+      focusUntil = performance.now() + 1600;
+      // Kokpit diam agar driver tidak tertutup atap saat kamera berputar ke belakang.
+      controls.autoRotate = autoRotate && !next;
+      controls.minDistance = baseDistance * (next ? 0.28 : 0.7);
     },
     snapshot() {
       renderer.render(scene, camera);
       return renderer.domElement.toDataURL('image/webp', 0.86);
     },
     dispose() {
+      if (dead) return;
       dead = true;
       cancelAnimationFrame(frame);
       observer.disconnect();
       controls.dispose();
-      clearCar();
-      disposeObject(scene);
-      disposeObject(room);
-      environment.dispose();
-      pmrem.dispose();
-      renderer.dispose();
-      renderer.forceContextLoss();
       renderer.domElement.remove();
+      const release = () => {
+        disposeWhenIdle = null;
+        clearCar();
+        disposeObject(scene);
+        disposeObject(room);
+        environment.dispose();
+        pmrem.dispose();
+        renderer.dispose();
+        renderer.forceContextLoss();
+      };
+      if (compiling > 0) disposeWhenIdle = release;
+      else release();
     },
   };
 }

@@ -11,9 +11,12 @@ const LOOKS: Record<string, Look> = {
   CERAH: { top: 0x3f7fd0, horizon: 0xcfe2f2, fog: [450, 2050], sun: 0xfff0d8, sunIntensity: 2.6, sky: 0xdcecff, ground: 0x6d6450, ambient: 1.5, exposure: 1.05, rain: false },
   BERAWAN: { top: 0x7d8ea3, horizon: 0xc9d1da, fog: [380, 1950], sun: 0xf2f2f2, sunIntensity: 1.6, sky: 0xdfe6ee, ground: 0x5f5a50, ambient: 1.9, exposure: 1.08, rain: false },
   HUJAN: { top: 0x4c5662, horizon: 0x9aa3ad, fog: [200, 1300], sun: 0xdfe6ee, sunIntensity: 0.9, sky: 0xc5ced8, ground: 0x4b4a46, ambient: 2.1, exposure: 1.12, rain: true },
+  // Balapan malam di bawah lampu sorot: langit gelap, lintasan tetap terang dengan cahaya putih hangat dari atas.
+  MALAM: { top: 0x02040c, horizon: 0x1a1f33, fog: [320, 1700], sun: 0xfff1dc, sunIntensity: 1.35, sky: 0xc9d3ee, ground: 0x2c2822, ambient: 1.55, exposure: 1.0, rain: false },
 };
 
-export const lookFor = (weather: string) => (weather.includes('HUJAN') ? LOOKS.HUJAN : weather === 'CERAH' ? LOOKS.CERAH : LOOKS.BERAWAN);
+export const lookFor = (weather: string) =>
+  weather.includes('HUJAN') ? LOOKS.HUJAN : weather === 'CERAH' ? LOOKS.CERAH : weather === 'MALAM' ? LOOKS.MALAM : LOOKS.BERAWAN;
 
 /** Siapkan model sirkuit: statis (tanpa hitung matriks tiap bingkai) dan material yang aman. */
 export function prepareTrack(THREE: any, track: any) {
@@ -46,8 +49,11 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
   renderer.toneMappingExposure = look.exposure;
 
   scene.add(new THREE.HemisphereLight(look.sky, look.ground, look.ambient));
+  const night = weather === 'MALAM';
   const sun = new THREE.DirectionalLight(look.sun, look.sunIntensity);
-  sun.position.set(0.45, 1, 0.3);
+  // malam: "matahari" = lampu sorot hampir tegak lurus di atas lintasan
+  if (night) sun.position.set(0.12, 1, 0.08);
+  else sun.position.set(0.45, 1, 0.3);
   scene.add(sun);
   const bounce = new THREE.DirectionalLight(look.sky, look.sunIntensity * 0.24);
   bounce.position.set(-0.5, 0.35, -0.45);
@@ -64,14 +70,15 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
       horizon: { value: horizon.clone() },
       sunDir: { value: sunDir },
       sunColor: { value: new THREE.Color(look.sun) },
-      sunGlow: { value: weather === 'CERAH' ? 1.0 : weather.includes('HUJAN') ? 0.1 : 0.38 },
-      cloudCover: { value: weather === 'CERAH' ? 0.38 : weather.includes('HUJAN') ? 0.78 : 0.62 },
+      sunGlow: { value: night ? 0 : weather === 'CERAH' ? 1.0 : weather.includes('HUJAN') ? 0.1 : 0.38 },
+      cloudCover: { value: night ? 0.3 : weather === 'CERAH' ? 0.38 : weather.includes('HUJAN') ? 0.78 : 0.62 },
+      night: { value: night ? 1 : 0 },
       time: { value: 0 },
     },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }',
     fragmentShader: `
       uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunColor;
-      uniform float sunGlow; uniform float cloudCover; uniform float time;
+      uniform float sunGlow; uniform float cloudCover; uniform float time; uniform float night;
       varying vec3 vDir;
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
       float noise(vec2 p){
@@ -96,8 +103,18 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
           float n = fbm(uv);
           float wisp = smoothstep(1.0 - cloudCover, 0.96, n) * smoothstep(0.015, 0.14, d.y);
           vec3 cloudCol = mix(vec3(0.95, 0.96, 0.98), sunColor * 1.04, 0.18 + 0.25 * pow(mu, 4.0) * sunGlow);
+          // malam: awan tipis disinari cahaya kota dari bawah, bukan matahari
+          cloudCol = mix(cloudCol, vec3(0.16, 0.15, 0.2), night);
           cloudCol = mix(horizon * 0.92, cloudCol, smoothstep(0.02, 0.28, d.y));
           col = mix(col, cloudCol, wisp * 0.72);
+        }
+        if (night > 0.5 && d.y > 0.04) {
+          // bintang: titik kecil acak yang berkelip pelan, memudar dekat cakrawala yang terang oleh kota
+          vec2 cell = floor(d.xz / (d.y + 0.35) * 260.0);
+          float star = step(0.9965, hash(cell)) * (0.55 + 0.45 * sin(time * 1.7 + hash(cell + 3.1) * 40.0));
+          col += vec3(0.85, 0.9, 1.0) * star * smoothstep(0.04, 0.35, d.y) * 0.8;
+          // pendar oranye kota di cakrawala
+          col += vec3(0.32, 0.2, 0.12) * pow(1.0 - h, 6.0) * 0.55;
         }
         gl_FragColor = vec4(col, 1.0);
       }`,

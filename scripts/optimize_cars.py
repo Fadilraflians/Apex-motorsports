@@ -24,6 +24,12 @@ TARGET = ROOT / 'public' / 'cars'
 
 DTYPES = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTHS = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
+# Bagian yang bukan mobil (alas pajangan, bidang bayangan) dibuang: nama model -> awalan nama material.
+DROP = {
+    '2022__mercedes-amg_one_livery_thx_1.2k': ('Metal_-_Car', 'Glass_-_Glass', 'Misc'),
+}
+# Model yang depannya menghadap -z diputar 180 derajat agar depan = +z seperti mobil lain (permainan memakai +z).
+TURN = {'2022__mercedes-amg_one_livery_thx_1.2k'}
 
 
 def read_glb(path):
@@ -120,12 +126,16 @@ def optimize(source, target):
         for child in node.get('children', []):
             visit(child, matrix)
 
+    start = np.diag([-1.0, 1.0, -1.0, 1.0]) if Path(source).stem in TURN else np.eye(4)
     for root in document['scenes'][document.get('scene', 0)]['nodes']:
-        visit(root, np.eye(4))
+        visit(root, start)
 
     groups = {}
+    drop = DROP.get(Path(source).stem, ())
     for primitive, matrix in instances:
         if primitive.get('mode', 4) != 4:
+            continue
+        if drop and 'material' in primitive and materials[primitive['material']].get('name', '').startswith(drop):
             continue
         material_index = remap.get(primitive.get('material'), None)
         material = unique[material_index] if material_index is not None else {}

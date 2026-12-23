@@ -1,0 +1,7 @@
+# Berkas sumber besar dan alat pengembangan: tidak dipakai game di produksi.
+Track/
+Mobil Sport/
+Mobil Sport.zip
+scripts/
+public/_debug/
+.claude/

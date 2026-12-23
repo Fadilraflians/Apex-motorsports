@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { drivers } from '@/lib/drivers';
 import { cars } from '@/lib/game-data';
 import type { Control, Hud, Race } from '@/lib/race/game';
 import { useGame } from './game-state';
@@ -10,20 +11,24 @@ const RIVAL_CARS = [
   '2014_ferrari_laferrari', '2019_mclaren_600lt', '2014_mclaren_p1_gtr_concept', '2012_koenigsegg_agera_r',
   '2020_ferrari_sf90_stradale', '2015_mclaren_650s_gt3', '2016_mclaren_mp4-x', '2019_ferrari_488_pista', '2025_bugatti_bolide',
 ];
-const DRIVERS = ['M. Rivera', 'K. Tanaka', 'L. Novak'];
+const RIVALS = 3;
 
-// Busur takometer: 270 derajat, mulai dari kiri bawah.
-const TICKS = Array.from({ length: 36 }, (_, i) => {
-  const angle = ((135 + (270 * i) / 35) * Math.PI) / 180;
+// Takometer: busur 270 derajat dari kiri bawah, searah jarum jam.
+const ARC = 'M44.95 175.05 A92 92 0 1 1 175.05 175.05';
+const TICKS = Array.from({ length: 41 }, (_, i) => {
+  const angle = ((135 + (270 * i) / 40) * Math.PI) / 180;
+  const major = i % 5 === 0;
   const at = (radius: number) => ({ x: +(110 + Math.cos(angle) * radius).toFixed(2), y: +(110 + Math.sin(angle) * radius).toFixed(2) });
-  return { from: at(84), to: at(101), zone: i >= 30 ? 'high' : i >= 22 ? 'mid' : 'low' };
+  return { from: at(major ? 76 : 79), to: at(84), zone: `${major ? 'major' : ''} ${i >= 35 ? 'high' : ''}` };
 });
+// Lampu pindah gigi: hijau, kuning, merah; semuanya berkedip di garis merah.
+const SHIFT_LIGHTS = Array.from({ length: 12 }, (_, i) => ({ at: 0.55 + (i / 11) * 0.4, color: i < 4 ? 'g' : i < 8 ? 'y' : 'r' }));
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(3).padStart(6, '0')}`;
 
 export default function RaceArena({ onExit }: { onExit: () => void }) {
-  const { car, color, track, sound, racingLine, update, setRaceLoaded } = useGame();
+  const { car, color, track, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera } = useGame();
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
@@ -35,7 +40,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   // Menu jeda: daftar utama atau halaman Pengaturan.
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Pengaturan saat balapan dimulai; perubahan suara di tengah balapan tidak memuat ulang arena.
-  const [setup] = useState(() => ({ car, color, track, muted: !sound, racingLine }));
+  const [setup] = useState(() => ({ car, color, track, muted: !sound, racingLine, driver, showDriver, autoGas, autoSteer, camera }));
 
   useEffect(() => setPortalTarget(document.body), []);
 
@@ -52,12 +57,15 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     if (!portalTarget) return;
     let dead = false;
     const controller = new AbortController();
+    // Lawan: driver lain (acak) di mobil lain (acak).
+    const rivalDrivers = drivers.filter(item => item.id !== setup.driver.id).sort(() => Math.random() - 0.5);
     const rivals = RIVAL_CARS.filter(slug => slug !== setup.car.slug)
       .sort(() => Math.random() - 0.5)
-      .slice(0, DRIVERS.length)
+      .slice(0, RIVALS)
       .map((slug, i) => {
         const rival = cars.find(item => item.slug === slug)!;
-        return { file: rival.file, car: rival.name, driver: DRIVERS[i], color: null };
+        const person = rivalDrivers[i % rivalDrivers.length];
+        return { file: rival.file, car: rival.name, driver: person.short, driverId: person.id, color: null };
       });
     document.body.style.overflow = 'hidden';
     frame.current?.focus();
@@ -81,8 +89,14 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
             muted: setup.muted,
             racingLine: setup.racingLine,
             onRacingLine: on => !dead && update({ racingLine: on }),
+            autoGas: setup.autoGas,
+            autoSteer: setup.autoSteer,
+            onAutopilot: state => !dead && update(state),
+            camera: setup.camera,
+            onCamera: index => !dead && update({ camera: index }),
             signal: controller.signal,
-            player: { file: setup.car.file, car: setup.car.name, driver: 'Kamu', color: setup.color, stats: setup.car.stats },
+            player: { file: setup.car.file, car: setup.car.name, driver: setup.driver.short, driverId: setup.driver.id, color: setup.color, stats: setup.car.stats },
+            showDrivers: setup.showDriver,
             rivals,
             onProgress: (message, percent) => !dead && setLoading({ message, percent }),
             onHud: next => !dead && setHud(next),
@@ -127,10 +141,28 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     onPointerCancel: () => race.current?.setControl(control, false),
     onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
   });
+  const toggleAutopilot = () => {
+    const on = race.current?.toggleAutopilot();
+    if (on !== undefined) update({ autoGas: on, autoSteer: on });
+  };
   const fullscreen = () => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else frame.current?.requestFullscreen().catch(() => {});
   };
+
+  // Nama kamera muncul sebentar hanya saat kamera diganti (bukan saat balapan dimulai).
+  const [cameraName, setCameraName] = useState<string | null>(null);
+  const lastCamera = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const name = hud?.camera;
+    if (!name) return;
+    const changed = lastCamera.current !== undefined && lastCamera.current !== name;
+    lastCamera.current = name;
+    if (!changed) return;
+    setCameraName(name);
+    const timer = window.setTimeout(() => setCameraName(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [hud?.camera]);
 
   // Saat lanjut balapan, menu jeda berikutnya kembali ke daftar utama.
   useEffect(() => {
@@ -149,6 +181,8 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   }, []);
 
   const playing = hud && !failed;
+  const rpm = hud?.rpm ?? 0;
+  const redline = rpm > 0.95 && hud?.gear !== 'N';
 
   if (!portalTarget) return null;
 
@@ -205,13 +239,26 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
           {hud?.brakeNow && !hud.wrongWay && <strong className="hud-brake">Rem!</strong>}
         </div>
 
-        <div className={`hud-speed ${(hud?.rpm ?? 0) > 0.92 && hud?.gear !== 'N' ? 'redline' : ''}`}>
+        <div className={`hud-shift ${redline ? 'flash' : ''}`} aria-hidden="true">
+          {SHIFT_LIGHTS.map((light, i) => <i key={i} className={`${light.color} ${rpm >= light.at ? 'on' : ''}`} />)}
+        </div>
+
+        <div className={`hud-speed ${redline ? 'redline' : ''}`}>
           <svg viewBox="0 0 220 220" aria-hidden="true">
-            <circle className="dial" cx="110" cy="110" r="107" />
-            <circle className="dial-inner" cx="110" cy="110" r="74" />
+            <defs>
+              <linearGradient id="rpm-gold" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0" stopColor="#8f6d3a" />
+                <stop offset=".55" stopColor="#d7b472" />
+                <stop offset="1" stopColor="#f6e5bd" />
+              </linearGradient>
+            </defs>
+            <circle className="dial" cx="110" cy="110" r="108" />
+            <circle className="dial-inner" cx="110" cy="110" r="70" />
+            <path className="arc-track" d={ARC} pathLength={100} />
+            <path className="arc-red" d={ARC} pathLength={100} strokeDasharray="12 100" strokeDashoffset={-88} />
+            <path className="arc-value" d={ARC} pathLength={100} strokeDasharray={`${Math.max(0.5, rpm * 100)} 100`} />
             {TICKS.map((tick, i) => (
-              <line key={i} x1={tick.from.x} y1={tick.from.y} x2={tick.to.x} y2={tick.to.y}
-                className={`${tick.zone} ${(hud?.rpm ?? 0) * TICKS.length > i ? 'on' : ''}`} />
+              <line key={i} x1={tick.from.x} y1={tick.from.y} x2={tick.to.x} y2={tick.to.y} className={tick.zone} />
             ))}
           </svg>
           <div className="hud-kmh"><b>{hud?.speed ?? 0}</b><span>km/jam</span></div>
@@ -220,7 +267,20 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
 
         {/* Tombol pengaturan disembunyikan saat balapan (ada di menu jeda / Esc). Hanya layar sentuh yang
             mendapat tombol jeda kecil karena tidak punya tombol Esc. */}
-        <button className="hud-pause-touch" aria-label="Jeda" onClick={press(() => race.current?.setPaused(true))}>❚❚</button>
+        <div className="hud-tools">
+          <button className="hud-tool-touch" aria-label={`Kamera: ${hud?.camera ?? ''}`} onClick={press(() => race.current?.cycleCamera())}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
+          </button>
+          <button className={`hud-tool-touch auto ${hud?.autoGas || hud?.autoSteer ? 'on' : ''}`} aria-pressed={Boolean(hud?.autoGas && hud?.autoSteer)} aria-label="Autopilot" onClick={press(toggleAutopilot)}>AUTO</button>
+          <button className="hud-tool-touch" aria-label="Jeda" onClick={press(() => race.current?.setPaused(true))}>❚❚</button>
+        </div>
+
+        {(hud?.autoGas || hud?.autoSteer) && hud.phase !== 'finished' && (
+          <p className="hud-autopilot" aria-live="polite">
+            <i aria-hidden="true" /> Autopilot <b>{hud.autoGas && hud.autoSteer ? 'gas + kemudi' : hud.autoGas ? 'gas' : 'kemudi'}</b>
+          </p>
+        )}
+        {cameraName && <p className="hud-camera" key={cameraName}>{cameraName}</p>}
 
         <div className="hud-touch">
           <div><button aria-label="Belok kiri" {...hold('left')}>◀</button><button aria-label="Belok kanan" {...hold('right')}>▶</button></div>
@@ -238,7 +298,16 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
             ) : (
               <>
                 <div className="arena-progress"><i style={{ width: `${loading.percent}%` }} /></div>
-                <p role="status">{loading.message}…</p>
+                <p role="status">{loading.message}… {loading.percent}%</p>
+                <div className="loading-keys" aria-label="Kontrol">
+                  <span><kbd>W</kbd><kbd>↑</kbd> Gas</span>
+                  <span><kbd>S</kbd><kbd>↓</kbd> Rem</span>
+                  <span><kbd>A</kbd><kbd>D</kbd> Kemudi</span>
+                  <span><kbd>C</kbd> Kamera / POV</span>
+                  <span><kbd>O</kbd> Autopilot</span>
+                  <span><kbd>R</kbd> Kembali ke lintasan</span>
+                  <span><kbd>Esc</kbd> Jeda</span>
+                </div>
               </>
             )}
             <button className="button ghost" onClick={onExit}>Batal</button>
@@ -254,11 +323,18 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
               <h2>Pengaturan</h2>
               <div className="arena-settings">
                 <button onClick={press(() => race.current?.cycleCamera())}>Kamera <b>{hud.camera}</b><kbd>C</kbd></button>
+                <button aria-pressed={hud.autoGas} onClick={press(() => { const on = race.current?.toggleAutoGas(); if (on !== undefined) update({ autoGas: on }); })}>
+                  Autopilot gas <b>{hud.autoGas ? 'On' : 'Off'}</b>
+                </button>
+                <button aria-pressed={hud.autoSteer} onClick={press(() => { const on = race.current?.toggleAutoSteer(); if (on !== undefined) update({ autoSteer: on }); })}>
+                  Autopilot kemudi <b>{hud.autoSteer ? 'On' : 'Off'}</b>
+                </button>
                 <button aria-pressed={hud.assist} onClick={press(() => race.current?.toggleAssist())}>Bantuan kemudi <b>{hud.assist ? 'On' : 'Off'}</b></button>
                 <button aria-pressed={!hud.muted} onClick={press(() => { const muted = race.current?.toggleMuted(); if (muted !== undefined) update({ sound: !muted }); })}>Suara <b>{hud.muted ? 'Off' : 'On'}</b><kbd>M</kbd></button>
                 <button aria-pressed={hud.racingLine} onClick={press(() => { const on = race.current?.toggleRacingLine(); if (on !== undefined) update({ racingLine: on }); })}>Jalur hijau <b>{hud.racingLine ? 'On' : 'Off'}</b><kbd>G</kbd></button>
                 <button onClick={press(fullscreen)}>Layar penuh <kbd>F</kbd></button>
               </div>
+              <p className="arena-note">Autopilot tetap bisa diambil alih: tekan Gas/Rem atau belok kapan saja. <kbd>O</kbd> menyalakan atau mematikan keduanya.</p>
               <button className="button primary" autoFocus onClick={press(() => setSettingsOpen(false))}>Kembali</button>
             </div>
           ) : (
@@ -283,7 +359,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
               {hud.results.map((result, i) => (
                 <li key={result.driver} className={result.you ? 'you' : ''}>
                   <b>{i + 1}</b>
-                  <span>{result.driver}<small>{result.car}</small></span>
+                  <span>{result.you ? `${result.driver} · Kamu` : result.driver}<small>{result.car}</small></span>
                   <time>{clock(result.time)}</time>
                 </li>
               ))}

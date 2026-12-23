@@ -42,21 +42,31 @@ TRACK_SPECS = {
         'wps': [(-500, 795), (-420, 847)],
     },
     2: {
-        # Aspal GP: apsh-shader-norm (juga dipakai oval lama) + variasinya di lurusan belakang.
-        # Rute mengikuti garis panduan rapat agar oval/jalan servis tidak terambil.
-        'method': 'route',
-        'materials': ('apsh-shader-norm.005', 'apsh-shader-scuro.005', 'apsh-shader2.005'),
-        'guide': 'guides/2.json',
-        # lurusan utama Monza penuh garis putih (garis pit, kotak grid): garis putih bukan batas
-        'white_break': False,
+        # Albert Park (Melbourne) tata letak 2018. Garis tengah dari relasi OSM "Albert Park Circuit"
+        # (osm/2.json dari osm/albert-park/*.osm lewat osm_from_api.py --relasi 280443), diselaraskan ke model.
+        # OSM sudah tata letak 2021+ (chicane T9-T10 dihapus): bagian itu mengikuti aspal model (detour).
+        'method': 'osm',
+        'materials': ('PAT_rolex.004_65', 'PAT_rolex.004_30', 'PAT_rolex.004_27', 'PAT_rolex.004_85'),
+        'osm': {
+            'start_way': -1,  # GP loop
+            'transform': (-1.2871, 0.99344, -46.35, -64.68),
+            'kerbs': ('PAT_rolex.004_73', 'PAT_rolex.004_16'),
+            'detours': [
+                [(40, -760), (121, -470), (105, -400), (60, -370), (38, -320)],
+                # tikungan timur (T13-T14): garis OSM memotong rumput di dalam tikungan
+                {'direct': True, 'points': [(723, 711), (727, 753), (727, 787), (709, 799), (668, 816), (626, 833),
+                                            (586, 845), (541, 864), (500, 873)]},
+                # tikungan terakhir: lintasan utama di luar, bukan pulau pemisah jalur masuk pit
+                {'direct': True, 'points': [(280, 749), (247, 764), (214, 763), (185, 748), (160, 723)]},
+            ],
+            # garis OSM di sisi timur meleset beberapa meter ke rumput/balik pagar: tengah pita aspal
+            'between_walls': {'keep': [((40, -760), (38, -320)), ((723, 711), (500, 873)), ((280, 749), (160, 723))]},
+        },
         'straighten': 'auto',
+        'straight_bow': 1.0,
         'map_rotation': 'auto',
-        'closing': 3, 'radius': 24.0,
-        'wps': [
-            (-178, 187), (-158, -270), (-115, -810), (95, -1125), (955, -1290),
-            (1005, -985), (635, -610), (330, -400), (185, -240), (120, -150),
-            (85, 340), (45, 720), (-55, 875), (-150, 740), (-192, 340),
-        ],
+        # garis start di lurusan pit (Aughtie Drive), searah jarum jam menuju T1
+        'wps': [(50, 645), (0, 592)],
     },
     3: {
         # Garis tengah diukur otomatis dari pita aspal (find_loop). Start di lurusan utama,
@@ -110,14 +120,20 @@ TRACK_SPECS = {
                 (108, 220), (66, 330), (53, 372), (16, 384), (-12, 372), (-24, 345), (-14, 220)],
     },
     5: {
-        # aspal utama asph.010; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
-        'method': 'route',
+        # Aspal asph.010 juga menutupi runoff yang luas (La Source, Bus Stop, Raidillon), jadi garis tengah
+        # diambil dari bentuk sirkuit asli di OpenStreetMap (osm/5.json, La Source -> ... -> Chicane),
+        # diselaraskan ke model, lalu ditengahkan di koridor aspal antara kerb (kerb_new/CURB_B).
+        'method': 'osm',
         'materials': ('asph.010',),
-        'guide': 'guides/5.json',
-        'guide_spacing': 150,
+        'osm': {
+            'start_way': 175178443,  # La Source
+            'transform': (-2.2755, 1.00057, 13.75, 314.1),
+            'kerbs': ('kerb_new.005', 'CURB_B.005'),
+        },
         'straighten': 'auto',
+        'straight_bow': 1.0,
         'map_rotation': 'auto',
-        'closing': 3, 'radius': 24.0,
+        # garis start di lurusan pit, arah menuju La Source
         'wps': [
             (-364, -812), (-505, -1010), (-320, -875), (105, -585), (235, -330),
             (455, 195), (585, 835), (260, 1070), (145, 315), (-105, 745),
@@ -125,14 +141,18 @@ TRACK_SPECS = {
         ],
     },
     6: {
-        # aspal asph.001 + tambalan asph_new.001; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
-        'method': 'route',
+        # Sama dengan Spa 2009: garis tengah dari OpenStreetMap (osm/6.json = salinan osm/5.json),
+        # diselaraskan ke model (scripts/osm_fit.py) lalu ditengahkan di koridor aspal antara kerb.
+        'method': 'osm',
         'materials': ('asph.001', 'asph_new.001'),
-        'guide': 'guides/6.json',
-        'guide_spacing': 150,
+        'osm': {
+            'start_way': 175178443,  # La Source
+            'transform': (-2.9429, 0.99927, 11.87, 300.19),
+            'kerbs': ('kerb_new.001',),
+        },
         'straighten': 'auto',
+        'straight_bow': 1.0,
         'map_rotation': 'auto',
-        'closing': 3, 'radius': 24.0,
         'wps': [
             (-364, -812), (-505, -1010), (-320, -875), (105, -585), (235, -330),
             (455, 195), (585, 835), (260, 1070), (145, 315), (-105, 745),
@@ -140,14 +160,20 @@ TRACK_SPECS = {
         ],
     },
     7: {
-        # aspal drs_floor _76 dan variasinya; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
-        'method': 'route',
-        'materials': ('drs_floor_a_01.001_76', 'drs_floor_a_01.001_56', 'drs_floor_a_01.001_75', 'drs_floor_a_01.001_8', 'drs_floor_a_01.001_6'),
-        'guide': 'guides/7.json',
-        'guide_spacing': 150,
+        # Garis tengah dari bentuk sirkuit asli di OpenStreetMap (osm/7.json, satu way "Hungaroring";
+        # "Bokszutca" = pit lane tidak dipakai), diselaraskan ke model lalu ditengahkan di koridor aspal.
+        # Aspal lintasan = drs_floor _76 (+ tambalan _56); kerb = _0/_1/_2 (tekstur merah-putih).
+        'method': 'osm',
+        'materials': ('drs_floor_a_01.001_76', 'drs_floor_a_01.001_56'),
+        'osm': {
+            'start_way': 231328650,
+            'transform': (1.3955, 0.99969, 34.5, 48.5),
+            'kerbs': ('drs_floor_a_01.001_0', 'drs_floor_a_01.001_1', 'drs_floor_a_01.001_2'),
+        },
         'straighten': 'auto',
+        'straight_bow': 1.0,
         'map_rotation': 'auto',
-        'closing': 3, 'radius': 24.0,
+        # garis start di lurusan utama, arah menuju T1
         'wps': [
             (-240, 355), (-590, 25), (-360, 125), (-155, 205), (-205, 40),
             (-205, -55), (10, -355), (75, -605), (360, -220), (390, 210),
@@ -155,30 +181,49 @@ TRACK_SPECS = {
         ],
     },
     8: {
-        # aspal Object6521 dan variasinya; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
-        'method': 'route',
-        'materials': ('Object6521Mtl.002', 'Object6121Mtl.002', 'Object3521Mtl.002', 'Object821Mtl.002'),
-        'guide': 'guides/8.json',
-        'guide_spacing': 150,
+        # Marina Bay Street Circuit (Singapura), tata letak sebelum 2023. Garis tengah dari relasi OSM
+        # "Marina Bay Street Circuit" (osm/8.json dari osm/marina-bay.osm: putaran dicari lewat graf jalan
+        # anggotanya, ~4,97 km = tata letak 2023). Model masih punya seksi lama yang memutari tribun
+        # The Float (T16-T19): bagian itu mengikuti aspal model (detour). Arah balap berlawanan jarum jam.
+        'method': 'osm',
+        # aspal saja: 11001Mtl_87/_8 = atap tribun miring di atas lurusan start (bukan jalan)
+        'materials': ('11001Mtl_14', '11001Mtl_15', '11001Mtl_96'),
+        'osm': {
+            'start_way': -1,  # GP loop
+            'transform': (-179.9855, 0.99997, 71.7, 191.51),
+            'kerbs': ('11001Mtl_16', '11001Mtl_72'),
+            'detours': [
+                [(-200, 50), (-145, 0), (0, -50), (130, 0), (180, 70)],
+                # T1-T3: pita aspal berbekas ban (bukan run-off bercat biru / jalur keluar pit di sebelahnya)
+                [(-560, 545), (-556, 567), (-540, 575), (-517, 577), (-500, 580), (-479, 592), (-460, 613),
+                 (-443, 628), (-425, 629), (-411, 614), (-409, 590)],
+                # hairpin mengelilingi pulau segitiga (garis OSM memotong pulau dan membentuk simpul)
+                {'direct': True, 'points': [(402, 327), (412, 305), (421, 286), (430, 269), (441, 262), (452, 267), (461, 280), (473, 295), (489, 312)]},
+                # Jembatan Anderson: dek jalan, bukan trotoar di sisinya
+                {'direct': True, 'points': [(601, -255), (612, -238), (630, -224), (651, -209), (672, -194), (687, -183), (703, -170)]},
+            ],
+            # sirkuit jalan raya: tengah ruas jalan di antara pembatas beton (bukan trotoar di baliknya)
+            'between_walls': {'keep': [((-560, 545), (-409, 590)), ((402, 327), (489, 312)), ((601, -255), (703, -170))]},
+        },
         'straighten': 'auto',
+        'straight_bow': 1.0,
         'map_rotation': 'auto',
-        'closing': 3, 'radius': 18.0,
-        'wps': [
-            (-10, -450), (-15, -240), (-80, -220), (-195, -195), (-105, -145),
-            (40, 125), (195, 115), (175, 490), (160, 565), (130, 350),
-            (-35, 45), (-135, -60), (-275, -50), (-285, -380), (-150, -685),
-            (-180, -700), (-45, -860),
-        ],
+        # garis start di lurusan pit (Republic Boulevard), menuju T1 (Sheares)
+        'wps': [(-620, 150), (-615, 300)],
     },
     9: {
-        # aspal asph.003 dan variasinya; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
-        'method': 'route',
+        # Garis tengah dari OpenStreetMap: osm/9.json dibuat osm_from_api.py dari osm/nurburgring.osm, putaran GP
+        # (--wajib goodyear,ngk,schumacher,ford --panjang 5148), tanpa pit, Nordschleife, rallycross.
+        'method': 'osm',
         'materials': ('asph.003', 'asph_mid.001', 'asph_ext_new.001', 'asph_new.001'),
-        'guide': 'guides/9.json',
-        'guide_spacing': 150,
+        'osm': {
+            'start_way': -1,  # GP loop
+            'transform': (-2.316, 0.9921, -1260.97, 3114.83),
+            'kerbs': ('curb_b.001', 'schumacher_s.001', 'curbs_new.001', 'curb_b_yellow.001'),
+        },
         'straighten': 'auto',
+        'straight_bow': 1.0,
         'map_rotation': 'auto',
-        'closing': 3, 'radius': 24.0,
         'wps': [
             (-952, 2655), (-1190, 2860), (-1335, 2810), (-1375, 2930), (-1255, 3040),
             (-1305, 3155), (-1230, 3500), (-1450, 3620), (-1725, 3880), (-1415, 3250),
@@ -186,14 +231,23 @@ TRACK_SPECS = {
         ],
     },
     10: {
-        # aspal asphalt.001; rute di atas aspal mengikuti garis panduan lama (tiap ~150 m)
-        'method': 'route',
+        # Garis tengah dari bentuk sirkuit GP asli di OpenStreetMap (osm/10.json: Abbey -> Farm -> Village
+        # -> The Loop -> Aintree -> Wellington -> Brooklands -> Luffield -> Woodcote -> Copse -> Maggotts
+        # -> Becketts -> Chapel -> Hangar -> Stowe -> Vale -> Club -> Hamilton Straight), diselaraskan
+        # ke model lalu ditengahkan di koridor aspal antara kerb. Aspal sirkuit International/National
+        # di infield tidak dipakai. "National Pit Straight" adalah lintasan, jadi hanya "pit lane" yang dilewati.
+        'method': 'osm',
         'materials': ('asphalt.001',),
-        'guide': 'guides/10.json',
-        'guide_spacing': 150,
+        'osm': {
+            'start_way': 169854842,  # Abbey
+            'avoid': ('pit lane', 'circuitpit', 'circuit pit', 'moto', 'kart'),
+            'transform': (-1.5381, 1.00143, 40.42, -69.03),
+            'kerbs': ('Curb_new.001', 'curb.001'),
+        },
         'straighten': 'auto',
+        'straight_bow': 1.0,
         'map_rotation': 'auto',
-        'closing': 3, 'radius': 24.0,
+        # garis start di Hamilton Straight (Wing), arah menuju Abbey
         'wps': [
             (-368, 212), (-268, 65), (-155, -10), (185, -155), (265, -205), (-220, -595),
             (-270, -550), (-200, -830), (325, -870), (415, -210), (380, -25),
@@ -331,7 +385,11 @@ def build_course(track_id, track):
     exclude = ()
     if spec.get('exclude'):
         exclude = list(json.loads((Path(__file__).parent / spec['exclude']).read_text(encoding='utf-8')).values())
-    if spec.get('method') == 'medial':
+    osm_stripes = None
+    if spec.get('method') == 'osm':
+        from track_osm import osm_course
+        xz, grid, width_mask, masks, osm_stripes = osm_course(track, surfaces, dict(spec, id=track_id), exclude, SPACING)
+    elif spec.get('method') == 'medial':
         debug = {}
         xz, grid, width_mask, depth = find_loop(surfaces, debug=debug, materials=spec.get('materials'), exclude=exclude)
         masks = debug['masks']
@@ -354,10 +412,12 @@ def build_course(track_id, track):
             surfaces, wps, closing=spec['closing'], radius=spec['radius']
         )
     xz = resample(xz, SPACING)
-    xz = smooth_loop(xz, 4)
-    xz = orient(xz, wps[0], wps[1])
-    xz = centre_on_road(xz, width_mask, grid)
-    xz = resample(smooth_loop(xz, 8), SPACING)
+    if spec.get('method') != 'osm':
+        # garis OSM sudah halus dan tepat di tengah koridor: tidak dihaluskan/digeser lagi
+        xz = smooth_loop(xz, 4)
+        xz = orient(xz, wps[0], wps[1])
+        xz = centre_on_road(xz, width_mask, grid)
+        xz = resample(smooth_loop(xz, 8), SPACING)
     band_materials = None
     if spec.get('method') in ('medial', 'route'):
         names = [m.get('name') for m in track.materials]
@@ -436,6 +496,10 @@ def build_course(track_id, track):
             filled = nd.gaussian_filter1d(nd.minimum_filter1d(filled, 5, mode='wrap'), 2, mode='wrap')
             values[:] = np.clip(filled, 3.5, 12)
         print('   garis tepi ditemukan di', f'{np.isfinite(sl + sr).mean():.0%}', 'titik; lebar median', float(np.median(left + right)))
+    if osm_stripes is not None:
+        from track_osm import corridor_widths
+        left, right, found = corridor_widths(track, xz, spec, osm_stripes, exclude)
+        print(f'   koridor aspal ditemukan di {found:.0%} titik; lebar median {np.median(left + right):.1f} m, min {(left + right).min():.1f} m')
     # Aspal di balik tembok (runoff berpagar) bukan bagian lintasan: lebar dibatasi tembok.
     left = np.maximum(np.minimum(left, wall_left - 1.2), 3.5)
     right = np.maximum(np.minimum(right, wall_right - 1.2), 3.5)

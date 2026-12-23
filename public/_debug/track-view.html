@@ -1,0 +1,119 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Track debug view</title>
+<style>html,body{margin:0;background:#111;overflow:hidden}#info{position:fixed;left:6px;top:4px;color:#ff0;font:12px monospace;z-index:2;text-shadow:0 0 3px #000}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.174.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.174.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="info">loading…</div>
+<script type="module">
+// Sementara (debug): tampilan atas model sirkuit + garis balap. ?id=5&path=/_debug/x.json&box=x0,z0,x1,z1
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const q = new URLSearchParams(location.search);
+const id = q.get('id') || '5';
+const paths = (q.get("path") || `/tracks/3d/${id}.json?t=${Date.now()}`).split('|');
+const colors = [0xff00ff, 0x00ffff, 0xffff00];
+const info = document.getElementById('info');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x111111);
+scene.add(new THREE.AmbientLight(0xffffff, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2); sun.position.set(100, 300, 50); scene.add(sun);
+const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 5000);
+cam.up.set(0, 0, -1);
+function setBox(x0, z0, x1, z1) {
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  let hw = (x1 - x0) / 2, hh = (z1 - z0) / 2;
+  const aspect = innerWidth / innerHeight;
+  if (hw / hh > aspect) hh = hw / aspect; else hw = hh * aspect;
+  cam.left = -hw; cam.right = hw; cam.top = hh; cam.bottom = -hh;
+  cam.position.set(cx, 2000, cz); cam.lookAt(cx, 0, cz);
+  cam.updateProjectionMatrix();
+  window.__box = [cx - hw, cz - hh, cx + hw, cz + hh];
+}
+window.setBox = (...a) => { setBox(...a); draw(); };
+const gltf = await new GLTFLoader().loadAsync(`/tracks/3d/${id}.glb`);
+scene.add(gltf.scene);
+gltf.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; } });
+const overlay = new THREE.Group(); scene.add(overlay);
+for (const [k, url] of paths.entries()) {
+  const d = await (await fetch(url)).json();
+  const n = d.x.length;
+  const y = d.y || new Array(n).fill(0);
+  const mk = (pts, color, w) => {
+    const g = new THREE.BufferGeometry().setFromPoints(pts);
+    const line = new THREE.LineLoop(g, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: w }));
+    line.renderOrder = 10; overlay.add(line);
+  };
+  const c = [], l = [], r = [], wl = [], wr = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i + 2) % n, b = (i - 2 + n) % n;
+    let tx = d.x[a] - d.x[b], tz = d.z[a] - d.z[b]; const len = Math.hypot(tx, tz); tx /= len; tz /= len;
+    const nx = -tz, nz = tx;
+    const at = off => new THREE.Vector3(d.x[i] + nx * off, y[i] + 1, d.z[i] + nz * off);
+    c.push(at(0)); l.push(at(-d.roadLeft[i])); r.push(at(d.roadRight[i]));
+    wl.push(at(-(d.wallLeft[i] - 1.1))); wr.push(at(d.wallRight[i] - 1.1));
+  }
+  mk(c, colors[k % 3], 1);
+  if (q.get('edges') !== '0' && k === 0) { mk(l, 0xff9900, 0.9); mk(r, 0xff9900, 0.9); mk(wl, 0xff0000, 0.9); mk(wr, 0xff0000, 0.9); }
+  // penanda indeks tiap 50 titik
+  for (let i = 0; i < n; i += 50) {
+    const s = new THREE.Mesh(new THREE.CircleGeometry(0.8, 12), new THREE.MeshBasicMaterial({ color: 0x00ff66, depthTest: false }));
+    s.rotation.x = -Math.PI / 2; s.position.set(d.x[i], y[i] + 1.2, d.z[i]); s.renderOrder = 11; overlay.add(s);
+  }
+  window['__path' + k] = d;
+}
+const box = (q.get('box') || '').split(',').map(Number);
+if (box.length === 4) setBox(...box); else {
+  const bb = new THREE.Box3().setFromObject(gltf.scene); setBox(bb.min.x, bb.min.z, bb.max.x, bb.max.z);
+}
+let view = cam;
+function draw() { renderer.render(scene, view); info.textContent = view === cam ? `id ${id} box ${window.__box.map(v => v.toFixed(0)).join(',')}` : `id ${id} titik ${window.__at}`; }
+// pandangan pembalap: kamera di belakang titik i garis balap, menghadap arah balap
+const chaseCam = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.3, 4000);
+window.chase = (i, back = 9, up = 3.2) => {
+  const d = window.__path0, n = d.x.length, y = d.y;
+  const at = (k) => new THREE.Vector3(d.x[(k + n) % n], y[(k + n) % n], d.z[(k + n) % n]);
+  const p = at(i), ahead = at(i + 12);
+  const dir = ahead.clone().sub(p).setY(0).normalize();
+  chaseCam.position.copy(p).addScaledVector(dir, -back).setY(p.y + up);
+  chaseCam.lookAt(at(i + 14).setY(p.y + 1));
+  view = chaseCam; window.__at = i; draw();
+};
+window.topView = () => { view = cam; draw(); };
+// Ubin warna asli dari atas (tanpa cahaya, tanpa overlay), dipotong di atas jalan setempat: dibaca track_limits.py.
+let unlit = false;
+window.tile = (x0, z0, x1, z1, w, h, clipY) => {
+  if (!unlit) {
+    unlit = true;
+    gltf.scene.traverse(o => {
+      if (!o.isMesh) return;
+      const m = o.material;
+      o.material = new THREE.MeshBasicMaterial({ map: m.map, color: m.color, transparent: m.transparent, opacity: m.opacity,
+        alphaTest: m.alphaTest, side: THREE.DoubleSide, vertexColors: m.vertexColors });
+    });
+    renderer.localClippingEnabled = true;
+  }
+  overlay.visible = false; scene.fog = null; scene.background = new THREE.Color(0xff00ff);
+  const tcam = new THREE.OrthographicCamera((x0 - x1) / 2, (x1 - x0) / 2, (z1 - z0) / 2, (z0 - z1) / 2, 1, 5000);
+  tcam.up.set(0, 0, -1); tcam.position.set((x0 + x1) / 2, clipY + 1000, (z0 + z1) / 2); tcam.lookAt((x0 + x1) / 2, 0, (z0 + z1) / 2);
+  tcam.updateProjectionMatrix();
+  renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), clipY)];
+  renderer.setSize(w, h);
+  renderer.render(scene, tcam);
+  const url = renderer.domElement.toDataURL('image/png');
+  renderer.clippingPlanes = [];
+  return url;
+};
+scene.fog = new THREE.Fog(0x111111, 600, 3000);
+draw();
+window.__ready = true;
+</script>
+</body>
+</html>

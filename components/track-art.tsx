@@ -36,7 +36,7 @@ export function TrackMap({ trackId, animate = false }: { trackId: number; animat
   return (
     <svg className="track-map" viewBox="0 0 100 100" aria-hidden="true">
       <path className="map-glow" d={path} />
-      <path className="map-line" d={path} />
+      <path className="map-line" d={path} pathLength={100} />
       <circle className="map-start" cx={x} cy={y} r="2.4" />
       {animate && (
         // key memaksa animasi diulang dari awal saat sirkuit berganti
@@ -48,7 +48,7 @@ export function TrackMap({ trackId, animate = false }: { trackId: number; animat
   );
 }
 
-/** Foto sirkuit, dipotret dari model GLB asli (public/tracks/{id}.webp). */
+/** Foto sirkuit (public/tracks/*.jpg; foto asli Wikimedia Commons, kredit di README). */
 export function TrackPhoto({ track }: { track: Track }) {
   // eslint-disable-next-line @next/next/no-img-element
   return <img className="track-photo" src={trackPhotoUrl(track.id)} alt="" decoding="async" />;
@@ -56,13 +56,13 @@ export function TrackPhoto({ track }: { track: Track }) {
 
 const trackPhotos: Record<number, string> = {
   1: '/tracks/circuit-of-the-americas.jpg',
-  2: '/tracks/monza.jpg',
+  2: '/tracks/albert-park.jpg?v=4',
   3: '/tracks/barcelona-catalunya.jpg',
   4: '/tracks/bugatti-circuit.jpg',
   5: '/tracks/spa-francorchamps-2009.jpg',
   6: '/tracks/spa-francorchamps-2022.jpg',
   7: '/tracks/hungaroring.jpg',
-  8: '/tracks/nurburgring-gp-2016.jpg',
+  8: '/tracks/marina-bay.jpg',
   9: '/tracks/nurburgring-gp-2022.jpg',
   10: '/tracks/silverstone.jpg',
 };

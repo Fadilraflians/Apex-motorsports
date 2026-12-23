@@ -16,7 +16,9 @@ type Entry = {
 const cache = new Map<string, Entry>();
 const prefetching = new Set<string>();
 
-export const carUrl = (file: string) => `/cars/${encodeURIComponent(file)}`;
+// /cars disimpan browser sehari: model yang dibangun ulang diberi versi baru agar salinan lama tidak terpakai.
+const CAR_VERSIONS: Record<string, number> = { '2022__mercedes-amg_one_livery_thx_1.2k.glb': 2 };
+export const carUrl = (file: string) => `/cars/${encodeURIComponent(file)}${CAR_VERSIONS[file] ? `?v=${CAR_VERSIONS[file]}` : ''}`;
 
 function disposeModel(root: any) {
   root.traverse((object: any) => {

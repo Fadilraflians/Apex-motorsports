@@ -2,13 +2,13 @@ export type Track = { id: number; name: string; country: string; region: string;
 
 export const tracks: Track[] = [
   { id: 1, name: 'Circuit of the Americas', country: 'AMERIKA SERIKAT', region: 'Austin · Texas', length: '5.51 km', turns: 20, laps: 3, difficulty: 'AHLI', weather: 'CERAH', tag: 'GRAND PRIX', description: 'Lintasan Austin dengan tanjakan menuju tikungan pertama dan sektor teknis yang mengalir.' },
-  { id: 2, name: 'Autodromo Nazionale Monza', country: 'ITALIA', region: 'Monza · Lombardia', length: '5.79 km', turns: 11, laps: 3, difficulty: 'PRO', weather: 'CERAH', tag: 'TEMPLE OF SPEED', description: 'Lintasan berkecepatan tinggi dengan chicane tajam dan lintasan lurus panjang di taman Monza.' },
+  { id: 2, name: 'Albert Park Circuit', country: 'AUSTRALIA', region: 'Melbourne · Victoria', length: '5.30 km', turns: 16, laps: 3, difficulty: 'AHLI', weather: 'CERAH', tag: 'SEMI-STREET', description: 'Sirkuit semi-jalan raya mengelilingi danau Albert Park, cepat dan mengalir dengan tembok yang dekat.' },
   { id: 3, name: 'Circuit de Barcelona-Catalunya', country: 'SPANYOL', region: 'Montmeló · Barcelona', length: '4.66 km', turns: 16, laps: 3, difficulty: 'AHLI', weather: 'CERAH', tag: 'GRAND PRIX', description: 'Kombinasi tikungan cepat dan teknis di lintasan Catalunya.' },
   { id: 4, name: 'Bugatti Circuit', country: 'PRANCIS', region: 'Le Mans · Pays de la Loire', length: '4.19 km', turns: 11, laps: 3, difficulty: 'PRO', weather: 'BERAWAN', tag: 'LE MANS', description: 'Lintasan permanen Le Mans dengan chicane, tikungan rapat, dan tribun besar.' },
   { id: 5, name: 'Spa-Francorchamps 2009', country: 'BELGIA', region: 'Stavelot · Ardennes', length: '7.00 km', turns: 20, laps: 3, difficulty: 'LEGENDA', weather: 'HUJAN RINGAN', tag: 'ARDENNES', description: 'Lintasan panjang bergelombang melewati hutan Ardennes dan tanjakan Eau Rouge.' },
   { id: 6, name: 'Spa-Francorchamps 2022', country: 'BELGIA', region: 'Stavelot · Ardennes', length: '7.00 km', turns: 19, laps: 3, difficulty: 'LEGENDA', weather: 'BERAWAN', tag: 'ARDENNES', description: 'Tata lintasan Spa era modern dengan perubahan elevasi dan rangkaian tikungan cepat.' },
   { id: 7, name: 'Hungaroring', country: 'HUNGARIA', region: 'Mogyoród · Budapest', length: '4.38 km', turns: 14, laps: 3, difficulty: 'AHLI', weather: 'CERAH', tag: 'GRAND PRIX', description: 'Sirkuit berliku di lembah dekat Budapest dengan sedikit lintasan lurus panjang.' },
-  { id: 8, name: 'Nürburgring GP 2016', country: 'JERMAN', region: 'Nürburg · Eifel', length: '5.15 km', turns: 17, laps: 3, difficulty: 'AHLI', weather: 'BERAWAN', tag: 'EIFEL', description: 'Lintasan Grand Prix Nürburgring dengan tikungan teknis dan zona pengereman berat.' },
+  { id: 8, name: 'Marina Bay Street Circuit', country: 'SINGAPURA', region: 'Marina Bay · Singapura', length: '5.06 km', turns: 23, laps: 3, difficulty: 'EKSTREM', weather: 'MALAM', tag: 'NIGHT RACE', description: 'Sirkuit jalan raya di tengah kota Singapura: tikungan rapat, tembok beton, dan seksi di bawah tribun The Float.' },
   { id: 9, name: 'Nürburgring GP 2022', country: 'JERMAN', region: 'Nürburg · Eifel', length: '5.15 km', turns: 17, laps: 3, difficulty: 'AHLI', weather: 'BERAWAN', tag: 'EIFEL', description: 'Model tata arena Nürburgring versi 2022, dikelilingi suasana hutan Eifel.' },
   { id: 10, name: 'Silverstone Circuit', country: 'INGGRIS', region: 'Silverstone · Northamptonshire', length: '5.89 km', turns: 18, laps: 3, difficulty: 'AHLI', weather: 'BERAWAN', tag: 'HOME OF BRITISH RACING', description: 'Sirkuit cepat Inggris dengan rangkaian Maggotts-Becketts dan lintasan lurus Hangar.' },
 ];
@@ -30,6 +30,7 @@ export const paintColors = [
 const rawCars = [
   '1962_ferrari_250_gto','2012_koenigsegg_agera_r','2013_ferrari_458_spider','2014_ferrari_laferrari','2014_koenigsegg_one-1','2014_mclaren_p1_gtr_concept','2015_mclaren_650s_gt3','2016_bugatti_chiron','2016_mclaren_mp4-x','2018_ferrari_fxx-k_evo','2018_mclaren_720s_silverstone_aero_by_vorsteiner','2019_bugatti_divo','2019_bugatti_la_voiture_noire','2019_ferrari_488_pista','2019_lamborghini_sc18_alston','2019_mclaren_600lt','2019_mclaren_720s_gt3','2019_mclaren_senna','2020_bugatti_centodieci','2020_ferrari_sf90_stradale','2020_lamborghini_sian_fkp_37','2020_mclaren_senna_gtr','2021_bugatti_chiron_super_sport_300','2021_koenigsegg_jesko_absolut','2023_ferrari_sf90_xx_stradale','2023_koenigsegg_jesko_attack','2023_koenigsegg_regera_0-400-0_world_record','2025_bugatti_bolide','2025_mclaren_w1',
   '2015_ferrari_fxx_k','amg_w14_s1__www.vecarz.com','aston_martin_f1_amr23_2023','f1_2021_mclaren_mcl35m','scuderia_ferrari_f1_sf23_2023',
+  '2022__mercedes-amg_one_livery_thx_1.2k',
 ];
 // Penulisan nama model yang tidak bisa ditebak dari nama file.
 const spelling: Record<string, string> = {
@@ -45,12 +46,12 @@ const carOverrides: Record<string, { name: string; year: string; brand: string; 
   'aston_martin_f1_amr23_2023': { name: 'Aston Martin AMR23', year: '2023', brand: 'ASTON MARTIN', category: 'TRACK' },
   'f1_2021_mclaren_mcl35m': { name: 'McLaren MCL35M', year: '2021', brand: 'MCLAREN', category: 'TRACK' },
   'scuderia_ferrari_f1_sf23_2023': { name: 'Ferrari SF-23', year: '2023', brand: 'FERRARI', category: 'TRACK' },
+  '2022__mercedes-amg_one_livery_thx_1.2k': { name: 'Mercedes-AMG ONE', year: '2022', brand: 'MERCEDES-AMG', category: 'HYPERCAR' },
 };
 export const cars = rawCars.map((slug, i) => ({
   slug,
   file: `${slug}.glb`,
   thumb: `/thumbs/${slug}.webp`,
-  livePreview: Boolean(carOverrides[slug]),
   name: carOverrides[slug]?.name ?? brandName(slug),
   year: carOverrides[slug]?.year ?? slug.slice(0, 4),
   brand: carOverrides[slug]?.brand ?? slug.split('_')[1].toUpperCase(),
