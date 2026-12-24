@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { carUrl, prefetchCar } from '@/lib/car-loader';
 import { createCarStage, type CarStage } from '@/lib/car-stage';
 import type { Driver } from '@/lib/drivers';
+import type { AeroMode } from '@/lib/car-aero';
 
 type Load = { state: 'loading' | 'ready' | 'error'; progress: number };
 
@@ -17,9 +18,11 @@ type Props = {
   driver?: Driver;
   /** Kamera mendekat ke kokpit. */
   focusDriver?: boolean;
+  /** Tampilan aerodinamika (peta tekanan dan aliran udara). */
+  aero?: AeroMode | null;
 };
 
-export default function CarViewer({ file, color, zoom = true, onPaintable, showDriver = false, driver, focusDriver = false }: Props) {
+export default function CarViewer({ file, color, zoom = true, onPaintable, showDriver = false, driver, focusDriver = false, aero = null }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<CarStage | null>(null);
   const [load, setLoad] = useState<Load>({ state: 'loading', progress: 0 });
@@ -62,6 +65,10 @@ export default function CarViewer({ file, color, zoom = true, onPaintable, showD
   useEffect(() => {
     stage?.setDriverFocus(focusDriver && showDriver);
   }, [stage, focusDriver, showDriver]);
+
+  useEffect(() => {
+    stage?.setAero(aero);
+  }, [stage, aero]);
 
   useEffect(() => {
     if (!stage) return;

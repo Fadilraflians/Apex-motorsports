@@ -2,10 +2,26 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AeroMode } from '@/lib/car-aero';
 import { prefetchCar } from '@/lib/car-loader';
 import { brands, cars, categories, paintColors } from '@/lib/game-data';
 import CarViewer from './car-viewer';
 import { useGame, type UpgradeStat } from './game-state';
+import './hangar.css';
+
+type Mode = 'studio' | AeroMode;
+
+const MODES: { id: Mode; label: string; note: string }[] = [
+  { id: 'studio', label: 'Studio', note: 'Cat dan bodi asli' },
+  { id: 'smoke', label: 'Asap', note: 'Terowongan angin' },
+  { id: 'pressure', label: 'Tekanan', note: 'Peta tekanan udara' },
+];
+
+const SEGMENTS = 20;
+
+const Chevron = ({ flip = false }: { flip?: boolean }) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true" style={flip ? { transform: 'scaleX(-1)' } : undefined}><path d="M15 4 7 12l8 8" /></svg>
+);
 
 export default function Garage() {
   const { ready, car, color, update, updateColor, upgradeLevels, upgradePoints, upgrade, resetUpgrades, driver, showDriver } = useGame();
@@ -14,17 +30,18 @@ export default function Garage() {
   const [brand, setBrand] = useState('SEMUA');
   const [paintable, setPaintable] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
+  const [mode, setMode] = useState<Mode>('studio');
   const list = useRef<HTMLDivElement>(null);
-  const showroom = useRef<HTMLElement>(null);
+  const stage = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    const syncFullscreen = () => setFullscreen(document.fullscreenElement === showroom.current);
+    const syncFullscreen = () => setFullscreen(document.fullscreenElement === stage.current);
     document.addEventListener('fullscreenchange', syncFullscreen);
     return () => document.removeEventListener('fullscreenchange', syncFullscreen);
   }, []);
 
   const toggleFullscreen = async () => {
-    const element = showroom.current;
+    const element = stage.current;
     if (!element) return;
     try {
       if (document.fullscreenElement === element) await document.exitFullscreen();
@@ -73,99 +90,80 @@ export default function Garage() {
     return () => window.removeEventListener('keydown', keydown);
   });
 
-  // Gulirkan daftar (bukan halaman) agar mobil terpilih terlihat.
+  // Gulirkan film strip (bukan halaman) agar mobil terpilih terlihat.
   useEffect(() => {
     const box = list.current;
     const active = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (!box || !active) return;
     const outer = box.getBoundingClientRect();
     const inner = active.getBoundingClientRect();
+    if (inner.left < outer.left || inner.right > outer.right) box.scrollBy({ left: inner.left - outer.left - (outer.width - inner.width) / 2, behavior: 'smooth' });
     if (inner.top < outer.top || inner.bottom > outer.bottom) box.scrollTop += inner.top - outer.top - (outer.height - inner.height) / 2;
-    if (inner.left < outer.left || inner.right > outer.right) box.scrollLeft += inner.left - outer.left - (outer.width - inner.width) / 2;
   }, [car.slug, ready]);
 
   const overall = Math.round((car.stats.speed + car.stats.acceleration + car.stats.handling) / 3);
   const position = cars.findIndex(item => item.slug === car.slug) + 1;
-  const stats = [
-    ['Kecepatan', car.stats.speed],
-    ['Akselerasi', car.stats.acceleration],
-    ['Handling', car.stats.handling],
-  ] as const;
-  const upgradeRows: { key: UpgradeStat; label: string; part: string }[] = [
+  const number = String(position).padStart(2, '0');
+  const paintName = color ? paintColors.find(paint => paint.value === color)?.name ?? 'Kustom' : 'Asli pabrik';
+  const rows: { key: UpgradeStat; label: string; part: string }[] = [
     { key: 'speed', label: 'Kecepatan', part: 'Mesin' },
     { key: 'acceleration', label: 'Akselerasi', part: 'Turbo' },
     { key: 'handling', label: 'Handling', part: 'Suspensi' },
   ];
+  const ring = 2 * Math.PI * 34;
 
   return (
-    <main className="page garage">
-      <aside className="panel car-browser" aria-label="Daftar mobil">
-        <div className="panel-head">
-          <h1>Garasi</h1>
-          <span>{visible.length} / {cars.length} mobil</span>
-        </div>
-        <div className="filters">
-          <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Cari mobil..." aria-label="Cari mobil" />
-          <select value={brand} onChange={e => setBrand(e.target.value)} aria-label="Filter merek">
-            {brands.map(name => <option key={name} value={name}>{name === 'SEMUA' ? 'Semua merek' : name}</option>)}
-          </select>
-          <div className="tabs" role="group" aria-label="Filter kelas">
-            {categories.map(name => (
-              <button key={name} aria-pressed={category === name} onClick={() => setCategory(name)}>{name}</button>
-            ))}
-          </div>
-        </div>
-        <div className="car-list" ref={list}>
-          {visible.map(item => (
-            <button key={item.slug} className="car-card" aria-pressed={item.slug === car.slug} onPointerEnter={() => prefetchCar(item.file)} onFocus={() => prefetchCar(item.file)} onClick={() => update({ car: item.slug })}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={item.thumb} alt="" aria-hidden="true" loading="lazy" width="480" height="270" />
-              <span className="car-card-text">
-                <small>{item.brand} · {item.year}</small>
-                <b>{item.name}</b>
-              </span>
-              <span className="car-card-tag">{item.category}</span>
+    <main className="page hangar" data-mode={mode}>
+      <section className="hangar-stage" aria-label="Tampilan 3D mobil" ref={stage}>
+        <div className="hangar-tunnel" aria-hidden="true" />
+        <span className="hangar-ghost" aria-hidden="true">{number}</span>
+
+        <header className="hangar-plate">
+          <p className="hangar-brand"><i aria-hidden="true" />{car.brand}<span>{car.year}</span></p>
+          <h1 className="hangar-name">{car.name}</h1>
+          <p className="hangar-class">{car.category} <span>·</span> Mobil {number} dari {cars.length}</p>
+        </header>
+
+        <div className="hangar-modes" role="radiogroup" aria-label="Mode tampilan">
+          {MODES.map((item, index) => (
+            <button key={item.id} role="radio" aria-checked={mode === item.id} onClick={() => setMode(item.id)} title={item.note}>
+              <small>0{index + 1}</small>
+              {item.label}
             </button>
           ))}
-          {!visible.length && (
-            <div className="empty">
-              Tidak ada mobil yang cocok.
-              <button onClick={() => { setSearch(''); setCategory('SEMUA'); setBrand('SEMUA'); }}>Hapus filter</button>
-            </div>
-          )}
         </div>
-      </aside>
 
-      <section className="showroom" aria-label="Tampilan 3D" ref={showroom} data-model-number={String(position).padStart(2, '0')}>
-        <div className="showroom-title">
-          <small>{car.brand} <span>///</span> {car.category}</small>
-          <h2>{car.name}</h2>
-        </div>
-        <div className="showroom-controls">
-          <button className="driver-toggle" aria-pressed={showDriver} onClick={() => update({ showDriver: !showDriver })} title={`Driver: ${driver.name}`}>
-            <span className="driver-toggle-dot" style={{ '--driver': driver.suit } as React.CSSProperties} aria-hidden="true" />
-            {showDriver ? 'Sembunyikan driver' : 'Tampilkan driver'}
-          </button>
-          <Link className="driver-change" href="/driver">Ganti driver</Link>
-          <button className="showroom-fullscreen" onClick={toggleFullscreen} aria-label={fullscreen ? 'Tutup tampilan penuh' : 'Lihat mobil layar penuh'} title={fullscreen ? 'Tutup tampilan penuh (Esc)' : 'Lihat mobil layar penuh'}>
-            <span aria-hidden="true">{fullscreen ? '×' : '⛶'}</span>
-            {fullscreen ? 'Tutup' : 'Lihat detail'}
-          </button>
-        </div>
-        {ready && <CarViewer file={car.file} color={color} onPaintable={onPaintable} showDriver={showDriver} driver={driver} />}
-        <p className="showroom-hint">Seret untuk memutar · gulir untuk zoom</p>
-        <div className="showroom-bar">
-          <button className="arrow-button" onClick={() => step(-1)} aria-label="Mobil sebelumnya">←</button>
-          <div className="paint">
+        {ready && (
+          <CarViewer file={car.file} color={color} onPaintable={onPaintable} showDriver={showDriver} driver={driver} aero={mode === 'studio' ? null : mode} />
+        )}
+
+        <button className="hangar-nav prev" onClick={() => step(-1)} aria-label="Mobil sebelumnya"><Chevron /></button>
+        <button className="hangar-nav next" onClick={() => step(1)} aria-label="Mobil berikutnya"><Chevron flip /></button>
+
+        {mode === 'pressure' && (
+          <div className="hangar-legend" role="note">
+            <span>Tekanan &amp; kecepatan udara</span>
+            <i className="hangar-scale" aria-hidden="true" />
+            <p><em>Rendah</em><em>Tinggi</em></p>
+          </div>
+        )}
+        {mode === 'smoke' && (
+          <div className="hangar-legend smoke" role="note">
+            <span>Terowongan angin</span>
+            <p className="hangar-wind"><i aria-hidden="true" />Angin dari depan · asap rapat = udara cepat</p>
+          </div>
+        )}
+
+        <footer className="hangar-dock">
+          <div className="hangar-paint">
             {paintable ? (
-              <fieldset className="paint-mod" aria-label="Modifikasi cat mobil">
-                <legend>Modifikasi cat</legend>
-                <div className="swatches" role="group" aria-label="Warna mobil">
-                  <button className="swatch-original" aria-pressed={color === null} onClick={() => updateColor(null)}>Asli</button>
+              <>
+                <span className="hangar-label">Cat <b>{paintName}</b></span>
+                <div className="hangar-swatches" role="group" aria-label="Warna mobil">
+                  <button className="original" aria-pressed={color === null} onClick={() => updateColor(null)} aria-label="Warna asli" title="Warna asli" />
                   {paintColors.map(paint => (
                     <button
                       key={paint.value}
-                      className="swatch"
                       aria-label={paint.name}
                       title={paint.name}
                       aria-pressed={color === paint.value}
@@ -174,63 +172,128 @@ export default function Garage() {
                     />
                   ))}
                 </div>
-              </fieldset>
+              </>
             ) : (
-              <span className="paint-note">Model ini hanya tersedia dalam warna asli</span>
+              <span className="hangar-label">Cat <b>Hanya warna asli</b></span>
             )}
           </div>
-          <button className="arrow-button" onClick={() => step(1)} aria-label="Mobil berikutnya">→</button>
-        </div>
+          <div className="hangar-tools">
+            <button aria-pressed={showDriver} onClick={() => update({ showDriver: !showDriver })} title={`Driver: ${driver.name}`}>
+              <i className="hangar-driver-dot" style={{ '--driver': driver.suit } as React.CSSProperties} aria-hidden="true" />
+              {showDriver ? 'Driver tampil' : 'Driver'}
+            </button>
+            <Link href="/driver">Ganti driver</Link>
+            <button onClick={toggleFullscreen} aria-label={fullscreen ? 'Tutup tampilan penuh' : 'Lihat mobil layar penuh'}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">{fullscreen ? <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /> : <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />}</svg>
+              {fullscreen ? 'Tutup' : 'Layar penuh'}
+            </button>
+          </div>
+        </footer>
       </section>
 
-      <aside className="panel spec-panel" aria-label="Spesifikasi">
-        <div className="rating">
+      <aside className="hangar-sheet" aria-label="Spesifikasi dan tuning">
+        <div className="sheet-head">
+          <span>Lembar teknis</span>
+          <b>No. {number}</b>
+        </div>
+
+        <div className="sheet-rating">
+          <svg viewBox="0 0 80 80" aria-hidden="true">
+            <circle cx="40" cy="40" r="34" className="track" />
+            <circle cx="40" cy="40" r="34" className="value" strokeDasharray={`${(overall / 100) * ring} ${ring}`} />
+          </svg>
           <b>{overall}</b>
-          <span>Rating<small>Mobil {position} dari {cars.length}</small></span>
+          <p>Rating<span>Rata-rata tiga atribut</span></p>
         </div>
-        <div className="stats">
-          {stats.map(([label, value]) => (
-            <div className="stat" key={label}>
-              <span>{label}</span><b>{value}</b>
-              <div className="stat-bar"><i style={{ width: `${value}%` }} /></div>
-            </div>
-          ))}
-        </div>
-        <dl className="facts">
+
+        <section className="sheet-block" aria-label="Performa">
+          <h2><small>01</small>Performa</h2>
+          {rows.map(row => {
+            const value = car.stats[row.key];
+            const base = value - upgradeLevels[row.key] * 4;
+            const lit = Math.round(value / (100 / SEGMENTS));
+            const stock = Math.round(base / (100 / SEGMENTS));
+            return (
+              <div className="sheet-stat" key={row.key}>
+                <span>{row.label}</span>
+                <b>{value}</b>
+                <div className="sheet-segments" aria-hidden="true">
+                  {Array.from({ length: SEGMENTS }, (_, index) => (
+                    <i key={index} className={index < stock ? 'on' : index < lit ? 'boost' : undefined} />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+
+        <dl className="sheet-facts">
           <div><dt>Merek</dt><dd>{car.brand}</dd></div>
           <div><dt>Tahun</dt><dd>{car.year}</dd></div>
           <div><dt>Kelas</dt><dd>{car.category}</dd></div>
         </dl>
-        <section className="upgrade-panel" aria-label="Upgrade dan modifikasi performa">
-          <div className="upgrade-head">
-            <span>Upgrade performa</span>
-            <b>{upgradePoints} POIN</b>
-          </div>
-          <p className="upgrade-note">Setiap level menambah 4 poin atribut. Upgrade disimpan untuk mobil ini.</p>
-          <div className="upgrade-list">
-            {upgradeRows.map(row => {
-              const level = upgradeLevels[row.key];
-              const canUpgrade = upgradePoints > 0 && level < 3 && car.stats[row.key] + 4 <= 100;
-              return (
-                <div className="upgrade-row" key={row.key}>
-                  <div className="upgrade-copy">
-                    <span>{row.part}<small>{row.label} · Lv {level}/3</small></span>
-                    <div className="upgrade-levels" aria-label={`Level ${level} dari 3`}>
-                      {[0, 1, 2].map(index => <i key={index} className={index < level ? 'active' : ''} />)}
-                    </div>
-                  </div>
-                  <button className="upgrade-button" disabled={!canUpgrade} onClick={() => upgrade(row.key)} aria-label={`Upgrade ${row.part}`}>+</button>
-                </div>
-              );
-            })}
-          </div>
-          <button className="upgrade-reset" disabled={upgradePoints === 6} onClick={resetUpgrades}>Reset upgrade</button>
+
+        <section className="sheet-block sheet-tune" aria-label="Tuning performa">
+          <h2><small>02</small>Tuning<em>{upgradePoints} poin</em></h2>
+          {rows.map(row => {
+            const level = upgradeLevels[row.key];
+            const canUpgrade = upgradePoints > 0 && level < 3 && car.stats[row.key] + 4 <= 100;
+            return (
+              <div className="tune-row" key={row.key}>
+                <span>{row.part}<small>+4 {row.label.toLowerCase()} / level</small></span>
+                <i className="tune-pips" aria-label={`Level ${level} dari 3`}>
+                  {[0, 1, 2].map(index => <em key={index} className={index < level ? 'on' : undefined} />)}
+                </i>
+                <button disabled={!canUpgrade} onClick={() => upgrade(row.key)} aria-label={`Upgrade ${row.part}`}>+</button>
+              </div>
+            );
+          })}
+          <button className="tune-reset" disabled={upgradePoints === 6} onClick={resetUpgrades}>Reset tuning</button>
         </section>
-        <div className="actions">
-          <Link className="button primary" href="/sirkuit">Lanjut pilih sirkuit <span aria-hidden="true">→</span></Link>
-          <Link className="button ghost" href="/">Kembali ke menu</Link>
+
+        <div className="sheet-actions">
+          <Link className="sheet-go" href="/sirkuit">Lanjut pilih sirkuit <span aria-hidden="true">→</span></Link>
+          <Link className="sheet-back" href="/">Kembali ke menu</Link>
         </div>
       </aside>
+
+      <nav className="hangar-strip" aria-label="Daftar mobil">
+        <div className="strip-tools">
+          <label className="strip-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
+            <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Cari mobil" aria-label="Cari mobil" />
+          </label>
+          <div className="strip-tabs" role="group" aria-label="Filter kelas">
+            {categories.map(name => (
+              <button key={name} aria-pressed={category === name} onClick={() => setCategory(name)}>{name === 'SEMUA' ? 'Semua' : name.toLowerCase()}</button>
+            ))}
+          </div>
+          <select value={brand} onChange={e => setBrand(e.target.value)} aria-label="Filter merek">
+            {brands.map(name => <option key={name} value={name}>{name === 'SEMUA' ? 'Semua merek' : name}</option>)}
+          </select>
+          <span className="strip-count">{visible.length}/{cars.length}</span>
+        </div>
+        <div className="strip-list" ref={list}>
+          {visible.map(item => {
+            const index = cars.findIndex(entry => entry.slug === item.slug) + 1;
+            return (
+              <button key={item.slug} className="strip-card" aria-pressed={item.slug === car.slug} onPointerEnter={() => prefetchCar(item.file)} onFocus={() => prefetchCar(item.file)} onClick={() => update({ car: item.slug })}>
+                <small>{String(index).padStart(2, '0')}</small>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={item.thumb} alt="" aria-hidden="true" loading="lazy" width="480" height="270" />
+                <span>{item.brand}</span>
+                <b>{item.name.replace(new RegExp(`^${item.brand}\\s+`, 'i'), '')}</b>
+              </button>
+            );
+          })}
+          {!visible.length && (
+            <div className="strip-empty">
+              Tidak ada mobil yang cocok.
+              <button onClick={() => { setSearch(''); setCategory('SEMUA'); setBrand('SEMUA'); }}>Hapus filter</button>
+            </div>
+          )}
+        </div>
+      </nav>
     </main>
   );
 }

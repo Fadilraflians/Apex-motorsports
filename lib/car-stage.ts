@@ -1,4 +1,5 @@
 /* Panggung 3D untuk menampilkan satu mobil. `three` tidak punya tipe, jadi objeknya bertipe any. */
+import { createAero, type Aero, type AeroMode } from './car-aero';
 import { createCar } from './car-loader';
 import { createDriverModel, type Seat } from './driver-model';
 import { defaultDriver, type Driver } from './drivers';
@@ -15,6 +16,8 @@ export type CarStage = {
   setDriver: (driver: Driver) => Promise<void>;
   /** Kamera mendekat ke kokpit untuk melihat driver. */
   setDriverFocus: (focus: boolean) => void;
+  /** Tampilan aerodinamika: peta tekanan di bodi dan garis aliran udara. */
+  setAero: (mode: AeroMode | null) => void;
   snapshot: () => string;
   dispose: () => void;
 };
@@ -120,7 +123,7 @@ export async function createCarStage(
   const resize = () => {
     const width = Math.max(1, host.clientWidth);
     const height = Math.max(1, host.clientHeight);
-    const fullscreen = host.closest('.showroom')?.matches(':fullscreen') ?? false;
+    const fullscreen = host.closest('.showroom, .hangar-stage')?.matches(':fullscreen') ?? false;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, fullscreen ? 2 : 1.35));
     renderer.setSize(width, height);
     // Kanvas boleh melebar ke kiri di luar bingkainya ([data-stage-frame], mis. menu utama) agar lantai
@@ -176,7 +179,24 @@ export async function createCarStage(
     offset.setLength(length);
     camera.position.copy(controls.target).add(offset);
   };
+  let aero: Aero | null = null;
+  let aeroMode: AeroMode | null = null;
+  let aeroClock = performance.now();
+  // Mode asap: kamera pindah pelan ke sudut samping (seperti foto terowongan angin) dan berhenti berputar.
+  let viewGoal: any = null;
+  let viewUntil = 0;
+  const moveView = () => {
+    if (!viewGoal || performance.now() > viewUntil) return;
+    offset.subVectors(camera.position, controls.target);
+    const length = offset.length();
+    offset.normalize().lerp(viewGoal, 0.07).normalize().multiplyScalar(length);
+    camera.position.copy(controls.target).add(offset);
+  };
   const loop = () => {
+    moveView();
+    const now = performance.now();
+    aero?.update(Math.min(0.1, (now - aeroClock) / 1000));
+    aeroClock = now;
     moveFocus();
     controls.update();
     renderer.render(scene, camera);
@@ -250,6 +270,7 @@ export async function createCarStage(
     currentDriver?.parent?.remove(currentDriver);
     placeFocus(made.seat(currentFile, 1 / group.scale.x));
     group.add(made.object);
+    aero?.paint(made.object);
     currentDriver = made.object;
     currentDriverId = wanted.id;
     await compile(made.object);
@@ -257,6 +278,8 @@ export async function createCarStage(
   };
 
   const clearCar = () => {
+    aero?.dispose();
+    aero = null;
     if (!current) return;
     scene.remove(current);
     // Clone berbagi geometri dan tekstur dengan cache GLTF.
@@ -296,6 +319,8 @@ export async function createCarStage(
         return null;
       }
 
+      aero?.dispose();
+      aero = null;
       const previous = current;
       const previousCar = car;
       scene.add(group);
@@ -311,6 +336,7 @@ export async function createCarStage(
       shadow.scale.set(size.x * scale * 1.35, size.z * scale * 1.25, 1);
       shadow.visible = true;
       // Render satu kali sebelum viewer melepas status loading agar tekstur dan shader siap ditampilkan.
+      if (aeroMode) aero = createAero(THREE, renderer, scene, group, aeroMode);
       renderer.render(scene, camera);
       if (driverVisible) await refreshDriver();
       return { paintable: car.paintable };
@@ -335,6 +361,20 @@ export async function createCarStage(
       // Kokpit diam agar driver tidak tertutup atap saat kamera berputar ke belakang.
       controls.autoRotate = autoRotate && !next;
       controls.minDistance = baseDistance * (next ? 0.36 : 0.7);
+    },
+    setAero(mode) {
+      if (mode === aeroMode) return;
+      aeroMode = mode;
+      if (mode === 'smoke') {
+        viewGoal = new THREE.Vector3(1, 0.14, -0.12).normalize();
+        viewUntil = performance.now() + 2000;
+        controls.autoRotate = false;
+      } else {
+        viewGoal = null;
+        controls.autoRotate = autoRotate && !focus;
+      }
+      aero?.dispose();
+      aero = mode && current ? createAero(THREE, renderer, scene, current, mode) : null;
     },
     snapshot() {
       renderer.render(scene, camera);

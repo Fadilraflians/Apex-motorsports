@@ -25,6 +25,13 @@ export type EngineSound = {
   pops: number;
   /** Seberapa tebal lapisan harmonik sintetis 0..1 (dengung mekanis yang mengikuti rpm). */
   growl: number;
+  /** Mesin sintetis: rpm langsam dan garis merah mesin aslinya. */
+  idleRpm?: number;
+  redline?: number;
+  /** Kekasaran antar-silinder 0..0.4, ketajaman ledakan (1 = normal), saturasi knalpot. */
+  rough?: number;
+  edge?: number;
+  drive?: number;
 };
 
 /** Sifat bawaan tiap jenis loop: nada dasar terukur, turbo, letupan, dan dengung.
@@ -98,5 +105,49 @@ const sounds: Record<string, EngineSound> = {
   '2016_mclaren_mp4-x': sound('f1', 0.6, 1.85, 1.45, -2, 2200, 3, 9000, 0.95, 'idle-race', { pops: 0.1, turbo: 0.2, growl: 0.2 }),
 };
 
-export const engineSoundFor = (file: string): EngineSound =>
-  sounds[file.replace(/\.glb$/, '')] ?? sounds['2019_mclaren_720s_gt3'];
+/* Mesin asli tiap mobil untuk mesin sintetis: [rpm langsam, garis merah, kekasaran, ketajaman, saturasi].
+ * Kekasaran tinggi = gemuruh bergetar (V8 besar, mesin balap); ketajaman tinggi = jeritan terang (V12, F1). */
+const real: Record<string, [number, number, number, number, number]> = {
+  '1962_ferrari_250_gto': [950, 7500, 0.24, 1.05, 1.7],
+  '2014_ferrari_laferrari': [1000, 9250, 0.16, 1.25, 1.6],
+  '2015_ferrari_fxx_k': [1100, 9200, 0.2, 1.3, 1.8],
+  '2018_ferrari_fxx-k_evo': [1100, 9500, 0.22, 1.35, 1.9],
+  '2019_lamborghini_sc18_alston': [950, 8500, 0.3, 1.15, 2.1],
+  '2020_lamborghini_sian_fkp_37': [950, 8500, 0.28, 1.15, 2],
+  '2013_ferrari_458_spider': [1000, 9000, 0.18, 1.3, 1.7],
+  '2019_ferrari_488_pista': [1000, 8000, 0.22, 1.1, 1.8],
+  '2020_ferrari_sf90_stradale': [1000, 8000, 0.18, 1.05, 1.6],
+  '2023_ferrari_sf90_xx_stradale': [1050, 8250, 0.22, 1.15, 1.8],
+  '2014_mclaren_p1_gtr_concept': [1000, 8500, 0.26, 1.05, 2],
+  '2015_mclaren_650s_gt3': [1100, 7800, 0.32, 1, 2.2],
+  '2018_mclaren_720s_silverstone_aero_by_vorsteiner': [950, 8200, 0.22, 1, 1.8],
+  '2019_mclaren_600lt': [950, 8100, 0.26, 1.05, 1.9],
+  '2019_mclaren_720s_gt3': [1100, 8000, 0.34, 1, 2.3],
+  '2019_mclaren_senna': [950, 8250, 0.26, 1.05, 2],
+  '2020_mclaren_senna_gtr': [1100, 8500, 0.34, 1.1, 2.3],
+  '2025_mclaren_w1': [1000, 9200, 0.22, 1.2, 1.9],
+  '2012_koenigsegg_agera_r': [900, 7250, 0.3, 0.95, 2.1],
+  '2014_koenigsegg_one-1': [900, 7500, 0.3, 1, 2.1],
+  '2023_koenigsegg_regera_0-400-0_world_record': [850, 8250, 0.26, 0.95, 1.9],
+  '2021_koenigsegg_jesko_absolut': [950, 8500, 0.26, 1.15, 2],
+  '2023_koenigsegg_jesko_attack': [1000, 8500, 0.32, 1.2, 2.2],
+  '2016_bugatti_chiron': [750, 6700, 0.2, 0.85, 1.8],
+  '2019_bugatti_divo': [750, 6800, 0.22, 0.9, 1.9],
+  '2019_bugatti_la_voiture_noire': [700, 6700, 0.2, 0.82, 1.8],
+  '2020_bugatti_centodieci': [750, 6900, 0.24, 0.9, 1.9],
+  '2021_bugatti_chiron_super_sport_300': [750, 7100, 0.24, 0.92, 2],
+  '2025_bugatti_bolide': [900, 7400, 0.32, 1.05, 2.3],
+  'amg_w14_s1__www.vecarz.com': [4000, 13000, 0.2, 1.3, 2],
+  'aston_martin_f1_amr23_2023': [4000, 12800, 0.2, 1.3, 2],
+  'f1_2021_mclaren_mcl35m': [4000, 13000, 0.22, 1.35, 2.1],
+  'scuderia_ferrari_f1_sf23_2023': [4000, 13200, 0.22, 1.4, 2.1],
+  '2022__mercedes-amg_one_livery_thx_1.2k': [1300, 11000, 0.2, 1.25, 1.9],
+  '2016_mclaren_mp4-x': [1500, 10000, 0.1, 1.2, 1.4],
+};
+
+export const engineSoundFor = (file: string): EngineSound => {
+  const key = file.replace(/\.glb$/, '');
+  const base = sounds[key] ?? sounds['2019_mclaren_720s_gt3'];
+  const spec = real[key];
+  return spec ? { ...base, idleRpm: spec[0], redline: spec[1], rough: spec[2], edge: spec[3], drive: spec[4] } : base;
+};

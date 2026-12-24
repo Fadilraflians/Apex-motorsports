@@ -31,7 +31,9 @@ export const viewport: Viewport = {
 const EARLY_PWA = `window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__apexInstall=e;window.dispatchEvent(new Event('apex-install'));});${
   process.env.NODE_ENV === 'production'
     ? "if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}"
-    : ''
+    // Mode dev: service worker sisa versi produksi di localhost menyimpan JS dev (nama berkas tanpa hash)
+    // selamanya, sehingga halaman memakai kode lama dan hidrasi gagal. Hapus, lalu muat ulang sekali.
+    : "if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(function(r){if(!r.length)return;Promise.all(r.map(function(x){return x.unregister();}).concat(window.caches?caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n);}));}):[])).then(function(){location.reload();});});}"
 }`;
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

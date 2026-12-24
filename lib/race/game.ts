@@ -166,13 +166,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const pixelRatio = ultra
     ? touchDevice
       ? Math.min(window.devicePixelRatio || 1, 3)
-      : Math.min((window.devicePixelRatio || 1) * 1.34, 2.5)
+      : Math.min((window.devicePixelRatio || 1) * 1.34, 2)
     : Math.min(window.devicePixelRatio || 1, touchDevice ? 2 : 1.5);
   renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = ultra;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // PCF biasa: tepi bayangan tetap halus, jauh lebih ringan dari PCFSoft (yang mengambil banyak sampel).
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   const pmrem = new THREE.PMREMGenerator(renderer);
   const room = new RoomEnvironment();
   const environment = pmrem.fromScene(room, 0.04).texture;
@@ -199,16 +200,16 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   if (ultra) {
     track.traverse((object: any) => { if (object.isMesh) object.receiveShadow = true; });
     sun.castShadow = true;
-    sun.shadow.mapSize.set(touchDevice ? 1024 : 2048, touchDevice ? 1024 : 2048);
+    sun.shadow.mapSize.set(1024, 1024);
     const box = sun.shadow.camera;
-    box.left = box.bottom = -32;
-    box.right = box.top = 32;
+    box.left = box.bottom = -22;
+    box.right = box.top = 22;
     box.near = 1;
     box.far = 320;
     box.updateProjectionMatrix();
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.04;
-    sun.shadow.radius = 3;
+    sun.shadow.radius = 2;
     world.scene.add(sun.target);
   }
   let raceGroups: any[] = [];
@@ -1462,7 +1463,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // HP mulai sedikit di bawah penuh lalu naik sendiri bila GPU sanggup: awal balapan tidak tersendat.
   if (touchDevice && pixelRatio > 1.25) renderScale = Math.max(minScale, 0.75);
   // Ultra mulai dari resolusi menengah (sekitar 1,6x piksel CSS) dan hanya naik bila bingkai tetap lancar.
-  if (ultra && pixelRatio > 1.6) renderScale = Math.max(minScale, Math.min(renderScale, 1.6 / pixelRatio));
+  // Laptop/PC: mulai tepat di resolusi asli layar; supersampling hanya ditambah bila bingkai tetap lancar.
+  if (ultra && touchDevice && pixelRatio > 1.6) renderScale = Math.max(minScale, Math.min(renderScale, 1.6 / pixelRatio));
+  if (ultra && !touchDevice) renderScale = Math.max(minScale, Math.min(1, (window.devicePixelRatio || 1) / pixelRatio));
   // Rem darurat Ultra: bila resolusi sudah paling rendah tapi masih lambat, bayangan matahari dimatikan.
   // Lewat intensitas + berhenti menggambar peta bayangan, bukan castShadow=false: itu menyusun ulang semua shader
   // sirkuit sekaligus dan justru membuat satu jeda panjang.
