@@ -1177,3 +1177,273 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 @media (prefers-reduced-motion: reduce) {
   .app-splash *, .app-rotate * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
+
+/* ===== HP mendatar (landscape): setiap halaman pas satu layar, tanpa gulir halaman ===== */
+@media (orientation: landscape) and (max-height: 500px) {
+  :root { --top: 46px; --tabs: 0px; --gap: 8px; --radius: 14px; --side: max(10px, env(safe-area-inset-left)); --side-r: max(10px, env(safe-area-inset-right)); }
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  body { padding-bottom: 0; }
+  .page { height: calc(100dvh - var(--top)); min-height: 0; overflow: hidden; }
+
+  /* Bar atas tipis dengan navigasi di tengah (bilah tab bawah versi tegak tidak dipakai). */
+  .topbar {
+    grid-template-columns: auto 1fr auto; gap: 10px; height: var(--top); padding: 0 var(--side-r) 0 var(--side);
+    background: rgba(5, 5, 7, .96); backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  .brand { gap: 8px; }
+  .brand-mark { width: 28px; height: 28px; flex-basis: 28px; }
+  .brand-name { font-size: 11px; }
+  .brand-name small { display: none; }
+  .top-nav {
+    position: static; justify-self: center; height: var(--top); gap: 0; padding: 0; border: 0; background: none; box-shadow: none;
+  }
+  .top-nav a { flex: none; flex-direction: row; gap: 0; padding: 0 clamp(8px, 1.6vw, 16px); font-size: 9.5px; letter-spacing: .18em; }
+  .top-nav a::after { top: auto; bottom: 8px; height: 1px; }
+  .top-nav a[aria-current]::after { width: calc(100% - 2 * clamp(8px, 1.6vw, 16px)); }
+  .top-nav small, .nav-icon { display: none; }
+  .top-tools { gap: 8px; }
+  .settings-toggle { width: 32px; height: 32px; }
+  .profile-avatar { width: 32px; height: 32px; font-size: 12px; }
+  .profile-text { display: none; }
+  .settings-popover { position: fixed; top: calc(var(--top) + 6px); right: var(--side-r); max-height: calc(100dvh - var(--top) - 14px); overflow-y: auto; }
+
+  .button { min-height: 38px; padding: 8px 14px; font-size: 10px; letter-spacing: .14em; gap: 8px; white-space: nowrap; }
+  .eyebrow { font-size: 8.5px; letter-spacing: .26em; gap: 8px; }
+  .eyebrow::before { width: 18px; }
+
+  /* ---- Menu utama ---- */
+  .home { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); }
+  .home-backdrop::after {
+    background:
+      radial-gradient(70% 70% at 70% 55%, transparent 0, rgba(5, 5, 7, .55) 70%),
+      linear-gradient(90deg, #050507 6%, rgba(5, 5, 7, .9) 34%, rgba(5, 5, 7, .45) 60%, rgba(5, 5, 7, .2) 100%),
+      linear-gradient(0deg, #050507 2%, transparent 40%, rgba(5, 5, 7, .55) 100%);
+  }
+  .home-menu { justify-content: center; max-width: none; padding: 8px 0 8px var(--side); padding-left: max(18px, env(safe-area-inset-left)); }
+  .home h1 { margin: 8px 0 4px; font-size: clamp(22px, 7.4vh, 34px); }
+  .lead, .home-count { display: none; }
+  .menu-list { margin: 6px 0 0; gap: 0; }
+  .menu-item { grid-template-columns: 24px 1fr 28px; gap: 8px; padding: 6px 4px 6px 0; }
+  .menu-number { font-size: 9px; }
+  .menu-text b { font-size: clamp(13px, 4.2vh, 17px); }
+  .menu-text small { font-size: 10.5px; }
+  .menu-arrow { width: 28px; height: 28px; font-size: 12px; }
+  .home-stage { min-height: 0; }
+  .home-car { top: 10px; left: auto; right: var(--side-r); text-align: right; }
+  .home-car small, .home-track small { font-size: 8px; letter-spacing: .22em; }
+  .home-car b { max-width: 46vw; margin-top: 4px; font-size: clamp(14px, 2.2vw, 20px); }
+  .home-car-stats { grid-template-columns: repeat(3, 58px); justify-content: end; gap: 10px; margin-top: 8px; }
+  .home-car-stats span { gap: 3px; font-size: 7.5px; letter-spacing: .14em; }
+  .home-car-stats span b { font-size: 14px; }
+  .home-track { left: auto; right: var(--side-r); bottom: 10px; gap: 10px; padding: 6px 14px 6px 8px; border-radius: 12px; }
+  .home-track .track-map { width: 46px; height: 36px; }
+  .home-track b { margin-top: 2px; font-size: 12px; }
+
+  /* ---- Garasi (mobil): daftar | panggung | spesifikasi ---- */
+  .garage {
+    display: grid; height: calc(100dvh - var(--top)); min-height: 0;
+    grid-template-columns: clamp(180px, 24vw, 230px) minmax(0, 1fr) clamp(190px, 25vw, 240px);
+    grid-template-rows: minmax(0, 1fr); grid-template-areas: 'list stage spec';
+    padding: var(--gap) var(--side-r) var(--gap) var(--side);
+  }
+  .panel-head { padding: 10px 12px 2px; }
+  .panel-head h1 { font-size: 13px; }
+  .panel-head { gap: 8px; }
+  .panel-head span { font-size: 8px; letter-spacing: .06em; white-space: nowrap; }
+  .filters { gap: 6px; padding: 6px 10px 8px; }
+  .filters input, .filters select { height: 30px; padding: 0 12px; font-size: 11px; }
+  .filters select { background-position: calc(100% - 18px) 13px, calc(100% - 13px) 13px; }
+  .tabs button { padding: 5px 1px; font-size: 7.5px; letter-spacing: .04em; }
+  .car-list { display: grid; gap: 6px; padding: 8px 8px 10px; overflow-x: hidden; overflow-y: auto; }
+  .car-card { flex: none; min-height: 0; gap: 8px; padding: 5px 8px 5px 5px; border-radius: 10px; }
+  .car-card img { flex-basis: 54px; width: 54px; height: 36px; border-radius: 7px; }
+  .car-card small { padding-right: 0; font-size: 7.5px; }
+  .car-card b { font-size: 10.5px; }
+  .car-card-tag { display: none; }
+  .showroom { height: auto; min-height: 0; }
+  .showroom .car-viewer { inset: 50px 0 48px; }
+  .showroom::after { font-size: min(18vw, 150px); }
+  .showroom-title, .garage:not(.driver-page) .showroom-title { top: 10px; left: 12px; right: 12px; }
+  .showroom-title small { font-size: 8px; letter-spacing: .2em; }
+  .showroom-title h2 { margin-top: 3px; font-size: clamp(13px, 2vw, 18px); }
+  .showroom-controls { top: auto; bottom: 52px; right: 8px; flex-direction: column; align-items: flex-end; gap: 5px; }
+  .driver-toggle, .showroom-fullscreen, .driver-change { padding: 5px 9px; font-size: 7.5px; letter-spacing: .12em; gap: 5px; }
+  .showroom-fullscreen span { font-size: 11px; }
+  .showroom-hint { display: none; }
+  .showroom-bar { left: 8px; right: 8px; bottom: 8px; gap: 6px; }
+  .arrow-button { width: 32px; height: 32px; font-size: 13px; }
+  .paint-mod legend { display: none; }
+  .swatches { gap: 6px; padding: 5px 8px; }
+  .swatch { width: 16px; height: 16px; }
+  .swatch-original { height: 18px; padding: 0 7px; font-size: 7px; }
+  .paint-note { padding: 6px 10px; font-size: 9.5px; }
+  .spec-panel { gap: 8px; padding: 10px 12px; }
+  .rating { gap: 10px; }
+  .rating b { width: 42px; height: 42px; font-size: 20px; box-shadow: inset 0 0 0 1px var(--gold-line); }
+  .rating span { font-size: 10px; }
+  .rating small { margin-top: 1px; font-size: 8px; }
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; }
+  .stat { gap: 3px; font-size: 7px; letter-spacing: .08em; }
+  .stat { grid-template-columns: minmax(0, 1fr); }
+  .stat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat b { font-size: 11.5px; }
+  .stat-bar { height: 2px; }
+  .spec-panel .facts, .upgrade-note { display: none; }
+  .upgrade-panel { gap: 5px; padding-top: 8px; }
+  .upgrade-head { font-size: 8px; letter-spacing: .16em; }
+  .upgrade-head b { padding: 2px 7px; }
+  .upgrade-list { gap: 4px; }
+  .upgrade-row { gap: 6px; padding: 3px 4px 3px 9px; border-radius: 10px; }
+  .upgrade-copy { gap: 6px; font-size: 10px; letter-spacing: .06em; }
+  .upgrade-copy > span { min-width: 0; }
+  .upgrade-copy small { margin-top: 0; font-size: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .upgrade-levels i { width: 9px; }
+  .upgrade-button { width: 24px; height: 24px; font-size: 14px; }
+  .upgrade-reset { padding: 0; font-size: 7.5px; }
+  .spec-panel .actions { gap: 6px; padding-top: 4px; }
+  .spec-panel .actions .button { min-height: 34px; }
+  .spec-panel .actions .button.ghost { display: none; }
+
+  /* ---- Driver: panggung + deretan driver | profil ---- */
+  .driver-page {
+    grid-template-columns: minmax(0, 1fr) clamp(210px, 28vw, 260px); grid-template-rows: minmax(0, 1fr) auto; gap: var(--gap);
+    height: calc(100dvh - var(--top)); align-content: stretch; padding: var(--gap) var(--side-r) var(--gap) var(--side);
+  }
+  .driver-stage { grid-column: 1; grid-row: 1; min-height: 0; }
+  .driver-stage .car-viewer { inset: 10% 0 1%; }
+  .driver-stage-number { font-size: min(32vh, 140px); }
+  .driver-stage-title { top: 10px; left: 14px; right: 14px; }
+  .driver-stage-title .eyebrow { display: none; }
+  .driver-stage-title h1 { margin: 0 0 3px; font-size: clamp(16px, 2.6vw, 22px); }
+  .driver-stage-title small { font-size: 8px; letter-spacing: .18em; }
+  .driver-arrow { width: 32px; height: 32px; margin-top: -16px; font-size: 13px; }
+  .driver-arrow.prev { left: 8px; } .driver-arrow.next { right: 8px; }
+  .driver-stage-hint { display: none; }
+  .driver-roster { grid-column: 1; grid-row: 2; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; overflow: visible; padding: 0; }
+  .driver-pick { gap: 6px; padding: 6px 6px 8px; border-radius: 10px; }
+  .driver-pick b { font-size: 17px; }
+  .driver-pick small, .driver-pick em { display: none; }
+  .driver-pick strong { font-size: 9px; letter-spacing: .02em; }
+  .driver-panel { grid-column: 2; grid-row: 1 / span 2; overflow: hidden; }
+  .driver-panel-body { gap: 8px; padding: 10px; overflow-y: auto; }
+  .driver-card-hero { min-height: 0; gap: 10px; padding: 10px 12px 12px; border-radius: 10px; }
+  .driver-card-hero b { font-size: 34px; }
+  .driver-card-hero small { font-size: 7.5px; letter-spacing: .14em; }
+  .driver-card-hero strong { font-size: 13px; }
+  .driver-bio { flex: none; font-size: 10.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .driver-facts div { padding: 4px 0; gap: 8px; }
+  .driver-facts dt { font-size: 7.5px; letter-spacing: .14em; }
+  .driver-facts dd { font-size: 10.5px; }
+  .driver-swatches { display: none; }
+  .driver-show { gap: 8px; padding: 6px 9px; font-size: 7.5px; letter-spacing: .06em; }
+  .driver-show span { flex-basis: 28px; height: 15px; }
+  .driver-show span::after { width: 9px; height: 9px; }
+  .driver-show[aria-pressed="true"] span::after { transform: translateX(13px); }
+  .driver-panel-foot { gap: 6px; padding: 8px 10px 10px; }
+  .driver-panel-foot .button { min-height: 34px; }
+
+  /* ---- Sirkuit: foto + peta | detail, deretan sirkuit di bawah (geser ke samping) ---- */
+  .circuits {
+    height: calc(100dvh - var(--top)); min-height: 0;
+    grid-template-columns: minmax(0, 1fr) clamp(200px, 27vw, 250px); grid-template-rows: minmax(0, 1fr) auto;
+    padding: var(--gap) var(--side-r) var(--gap) var(--side);
+  }
+  .circuit-stage { min-height: 0; }
+  .circuit-tag { top: 10px; left: 12px; padding: 4px 10px; font-size: 7.5px; letter-spacing: .2em; }
+  .circuit-map { top: 10px; right: 10px; width: 34%; height: 62%; padding: 18px 10px 8px; border-radius: 12px; }
+  .circuit-map-label { top: 7px; left: 12px; font-size: 7px; }
+  .circuit-title { left: 14px; right: 14px; bottom: 10px; }
+  .circuit-title small { font-size: 8px; letter-spacing: .2em; }
+  .circuit-title h1 { margin-top: 4px; font-size: clamp(16px, 2.8vw, 24px); }
+  .circuit-info { gap: 7px; padding: 10px 12px; }
+  .circuit-info .eyebrow { font-size: 8px; }
+  .circuit-description { font-size: 10.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .circuit-info .facts { gap: 8px; padding: 6px 0; }
+  .facts dt { font-size: 7.5px; letter-spacing: .16em; }
+  .facts dd { font-size: 13px; }
+  .info-row { grid-template-columns: 62px 1fr auto; gap: 6px; font-size: 7.5px; letter-spacing: .14em; }
+  .info-row b { font-size: 10.5px; letter-spacing: .06em; }
+  .meter i { width: 9px; }
+  .weather-icon { font-size: 15px; }
+  .circuit-info .actions { gap: 6px; padding-top: 2px; }
+  .circuit-info .button { min-height: 34px; }
+  .circuit-info .button.ghost { display: none; }
+  .circuit-list {
+    grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: clamp(118px, 16vw, 150px);
+    gap: 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain;
+  }
+  .circuit-list::-webkit-scrollbar { display: none; }
+  .circuit-card { border-radius: 10px; }
+  .circuit-card:hover { transform: none; }
+  .circuit-card-art { height: 30px; padding: 4px 8px; }
+  .circuit-card-art > span { font-size: 6.5px; }
+  .circuit-card-art i { top: 4px; left: 8px; font-size: 10px; }
+  .circuit-card-text { gap: 0; padding: 4px 8px 6px; }
+  .circuit-card-text small { font-size: 7px; }
+  .circuit-card-text small:last-child { display: none; }
+  .circuit-card-text b { font-size: 10px; }
+
+  /* ---- Balapan (briefing): panggung | pengaturan ---- */
+  .race {
+    grid-template-columns: minmax(0, 1fr) clamp(250px, 36vw, 320px); gap: var(--gap);
+    height: calc(100dvh - var(--top)); align-content: stretch; padding: var(--gap) var(--side-r) var(--gap) var(--side);
+  }
+  .race-stage { min-height: 0; }
+  .race-stage .car-viewer { inset: 16% 0 22%; }
+  .race-title { top: 10px; left: 14px; }
+  .race-title .eyebrow { font-size: 7.5px; }
+  .race-title h1 { margin-top: 4px; font-size: clamp(16px, 2.8vw, 24px); }
+  .race-car { left: 14px; right: 14px; bottom: 10px; gap: 8px; flex-wrap: nowrap; align-items: flex-end; }
+  .race-car small { font-size: 7.5px; letter-spacing: .18em; }
+  .race-car b { margin-top: 3px; font-size: clamp(12px, 1.9vw, 16px); }
+  .race-car .button { width: auto; min-height: 28px; padding: 4px 12px; font-size: 8px; letter-spacing: .14em; flex: none; }
+  .race-keys { display: none; }
+  .race-panel, .race-panel-body { overflow: hidden; }
+  .race-panel-body { gap: 6px; padding: 8px 10px; overflow-y: auto; }
+  .race-circuit { grid-template-columns: 38px minmax(0, 1fr); gap: 8px; padding: 6px 8px; border-radius: 10px; }
+  .race-circuit-map { height: 38px; padding: 3px; border-radius: 7px; }
+  .race-circuit-text { padding-right: 44px; }
+  .race-circuit-text small { font-size: 7px; letter-spacing: .14em; }
+  .race-circuit-text b { margin: 1px 0 0; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .race-circuit-text span { display: none; }
+  .race-circuit-change { top: 50%; right: 8px; transform: translateY(-50%); padding: 4px 8px; font-size: 7.5px; }
+  .race-option { gap: 4px; padding-top: 6px; }
+  .race-option-head span { font-size: 7.5px; letter-spacing: .18em; }
+  .race-option-head output { font-size: 9.5px; }
+  .race-option-note { display: none; }
+  .race-segments { gap: 2px; padding: 2px; border-radius: 10px; }
+  .race-segments button, .race-weather button { min-height: 26px; padding: 3px 2px; gap: 2px; border-radius: 8px; font-size: 8.5px; letter-spacing: .04em; }
+  .race-segments.laps button { font-size: 11px; }
+  .race-level em { width: 3px; height: 5px; }
+  .race-weather { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
+  .race-weather button { min-height: 36px; font-size: 6.5px; letter-spacing: 0; overflow: hidden; }
+  .race-weather button span { font-size: 13px; }
+  .race-panel-foot { gap: 6px; padding: 6px 10px 8px; }
+  .race-summary { display: none; }
+  .launch, .race-panel .launch { min-height: 38px; font-size: 10.5px; }
+}
+
+/* HP mendatar yang lebih pendek (tinggi layar sekitar 360 px): panel dipadatkan lagi. */
+@media (orientation: landscape) and (max-height: 380px) {
+  :root { --top: 42px; --gap: 6px; }
+  .home h1 { font-size: 22px; }
+  .menu-item { padding: 4px 4px 4px 0; }
+  .rating b { width: 36px; height: 36px; font-size: 17px; }
+  .spec-panel { gap: 6px; padding: 8px 10px; }
+  .upgrade-row { padding: 2px 4px 2px 9px; }
+  .upgrade-button { width: 22px; height: 22px; }
+  .spec-panel .actions .button, .driver-panel-foot .button, .circuit-info .button { min-height: 32px; }
+  .driver-card-hero { display: none; }
+  .driver-bio { -webkit-line-clamp: 2; line-clamp: 2; }
+  .driver-panel-foot { padding: 6px 10px 8px; }
+  .race-panel-body { gap: 4px; padding: 6px 8px; }
+  .race-circuit { grid-template-columns: 30px minmax(0, 1fr); padding: 4px 6px; }
+  .race-circuit-map { height: 30px; }
+  .race-option { gap: 3px; padding-top: 4px; }
+  .race-segments button { min-height: 24px; }
+  .race-weather button { min-height: 32px; }
+  .race-panel-foot { padding: 5px 8px 6px; }
+  .launch, .race-panel .launch { min-height: 34px; }
+  .circuit-card-art { height: 24px; }
+  .circuit-card-art > span { display: none; }
+}
