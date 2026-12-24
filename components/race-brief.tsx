@@ -2,14 +2,14 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { DIFFICULTIES, LAP_CHOICES, WEATHERS, weatherIcon } from '@/lib/game-data';
+import { DIFFICULTIES, LAP_CHOICES, RACER_CHOICES, WEATHERS, weatherIcon } from '@/lib/game-data';
 import CarViewer from './car-viewer';
 import { useGame } from './game-state';
 import RaceArena from './race-arena';
 import { TrackMap, TrackPhoto } from './track-art';
 
 export default function RaceBrief() {
-  const { ready, car, color, track, driver, laps, weather, customWeather, difficulty, graphics, update } = useGame();
+  const { ready, car, color, track, driver, laps, weather, customWeather, difficulty, graphics, racers, showDriver, update } = useGame();
   const [race, setRace] = useState(false);
   const distance = (parseFloat(track.length) * laps).toFixed(2);
   const weatherName = (id: string) => WEATHERS.find(item => item.id === id)?.label ?? id.toLowerCase();
@@ -26,7 +26,7 @@ export default function RaceBrief() {
       {/* Panggung: mobil pemain di atas foto sirkuit yang akan dibalap. */}
       <section className="race-stage" aria-label="Mobil kamu">
         <div className="race-backdrop" aria-hidden="true"><TrackPhoto track={track} /></div>
-        {ready && !race && <CarViewer file={car.file} color={color} zoom={false} />}
+        {ready && !race && <CarViewer file={car.file} color={color} zoom={false} showDriver={showDriver} driver={driver} />}
 
         <header className="race-title">
           <p className="eyebrow">Race brief</p>
@@ -70,6 +70,18 @@ export default function RaceBrief() {
           <div className="race-segments laps">
             {LAP_CHOICES.map(count => (
               <button key={count} aria-pressed={laps === count} onClick={() => update({ laps: count })}>{count}</button>
+            ))}
+          </div>
+        </div>
+
+        <div className="race-option">
+          <div className="race-option-head">
+            <span>Jumlah peserta</span>
+            <output>{racers} mobil · {racers - 1} lawan</output>
+          </div>
+          <div className="race-segments racers">
+            {RACER_CHOICES.map(count => (
+              <button key={count} aria-pressed={racers === count} onClick={() => update({ racers: count })}>{count}</button>
             ))}
           </div>
         </div>
@@ -127,7 +139,7 @@ export default function RaceBrief() {
 
         <div className="race-panel-foot">
         <dl className="race-summary">
-          <div><dt>Grid</dt><dd>4</dd></div>
+          <div><dt>Grid</dt><dd>{racers}</dd></div>
           <div><dt>Lap</dt><dd>{laps}</dd></div>
           <div><dt>Jarak</dt><dd>{distance}<small>km</small></dd></div>
         </dl>

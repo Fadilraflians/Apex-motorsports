@@ -8,11 +8,23 @@ import type { Control, Hud, Race } from '@/lib/race/game';
 import { useGame } from './game-state';
 import PodiumViewer from './podium-viewer';
 
+// Lawan diutamakan dari mobil berkas ringan (cepat dimuat); grid besar memakai mobil lain lalu mengulang.
 const RIVAL_CARS = [
   '2014_ferrari_laferrari', '2019_mclaren_600lt', '2014_mclaren_p1_gtr_concept', '2012_koenigsegg_agera_r',
   '2020_ferrari_sf90_stradale', '2015_mclaren_650s_gt3', '2016_mclaren_mp4-x', '2019_ferrari_488_pista', '2025_bugatti_bolide',
 ];
-const RIVALS = 3;
+// Mobil berkas besar (F1, AMG One, W1, Jesko Attack) tidak dijadikan lawan agar grid 20 mobil tetap ringan.
+const HEAVY = /f1|amg_w14|mercedes-amg_one|mclaren_w1|jesko_attack/;
+const shuffle = <T,>(list: T[]) => list.map(item => [Math.random(), item] as const).sort((a, b) => a[0] - b[0]).map(([, item]) => item);
+// Grid besar: driver yang sama tampil lagi dengan nama pembalap tamu agar papan posisi tidak kembar.
+const GUESTS = ['L. Moreau', 'K. Tanaka', 'R. Silva', 'J. Becker', 'A. Novak', 'T. Lindqvist', 'F. Rossi', 'H. Park',
+  'E. Costa', 'N. Kowalski', 'O. Haddad', 'P. Duval', 'S. Ivanova', 'C. Mendes', 'B. Fischer', 'Y. Sato'];
+function rivalSlugs(count: number, player: string) {
+  const preferred = shuffle(RIVAL_CARS.filter(slug => slug !== player));
+  const others = shuffle(cars.map(item => item.slug).filter(slug => slug !== player && !RIVAL_CARS.includes(slug) && !HEAVY.test(slug)));
+  const pool = [...preferred, ...others];
+  return Array.from({ length: count }, (_, i) => pool[i % pool.length]);
+}
 
 // Takometer: busur 270 derajat dari kiri bawah, searah jarum jam.
 const ARC = 'M44.95 175.05 A92 92 0 1 1 175.05 175.05';
@@ -29,7 +41,7 @@ const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(3).padStart(6, '0')}`;
 
 export default function RaceArena({ onExit }: { onExit: () => void }) {
-  const { car, color, track, laps, weather, difficulty, graphics, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera } = useGame();
+  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera } = useGame();
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
@@ -41,7 +53,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   // Menu jeda: daftar utama atau halaman Pengaturan.
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Pengaturan saat balapan dimulai; perubahan suara di tengah balapan tidak memuat ulang arena.
-  const [setup] = useState(() => ({ car, color, track, laps, weather, difficulty, graphics, muted: !sound, racingLine, driver, showDriver, autoGas, autoSteer, camera }));
+  const [setup] = useState(() => ({ car, color, track, laps, weather, difficulty, graphics, racers, muted: !sound, racingLine, driver, showDriver, autoGas, autoSteer, camera }));
 
   useEffect(() => setPortalTarget(document.body), []);
 
@@ -60,13 +72,12 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     const controller = new AbortController();
     // Lawan: driver lain (acak) di mobil lain (acak).
     const rivalDrivers = drivers.filter(item => item.id !== setup.driver.id).sort(() => Math.random() - 0.5);
-    const rivals = RIVAL_CARS.filter(slug => slug !== setup.car.slug)
-      .sort(() => Math.random() - 0.5)
-      .slice(0, RIVALS)
+    const rivals = rivalSlugs(setup.racers - 1, setup.car.slug)
       .map((slug, i) => {
         const rival = cars.find(item => item.slug === slug)!;
         const person = rivalDrivers[i % rivalDrivers.length];
-        return { file: rival.file, car: rival.name, driver: person.short, driverId: person.id, color: null };
+        const name = i < rivalDrivers.length ? person.short : GUESTS[(i - rivalDrivers.length) % GUESTS.length];
+        return { file: rival.file, car: rival.name, driver: name, driverId: person.id, color: null };
       });
     document.body.style.overflow = 'hidden';
     frame.current?.focus();

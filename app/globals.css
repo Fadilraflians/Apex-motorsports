@@ -558,6 +558,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .race-option-note { font-size: 12px; line-height: 1.5; color: var(--muted); }
 .race-segments { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px; border-radius: 14px; border: 1px solid var(--line); background: var(--ink); }
 .race-segments.laps { grid-template-columns: repeat(6, 1fr); }
+.race-segments.racers { grid-template-columns: repeat(7, 1fr); }
 .race-segments button, .race-weather button {
   display: grid; place-items: center; gap: 6px; min-height: 40px; padding: 6px 4px; border: 1px solid transparent; border-radius: 10px;
   background: transparent; color: var(--soft); font: 600 11.5px var(--head); letter-spacing: .1em; text-transform: uppercase; cursor: pointer;
@@ -568,7 +569,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   color: var(--gold-hi); border-color: var(--gold-line); background: rgba(215, 180, 114, .12); box-shadow: 0 0 18px var(--gold-glow);
 }
 .race-segments button:focus-visible, .race-weather button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.race-segments.laps button { font: 600 14px var(--head); letter-spacing: .02em; }
+.race-segments.racers button, .race-segments.laps button { font: 600 14px var(--head); letter-spacing: .02em; }
 .race-level { display: flex; gap: 2px; }
 .race-level em { width: 5px; height: 8px; border-radius: 1px; background: rgba(255, 255, 255, .14); }
 .race-level em.on { background: var(--gold); }

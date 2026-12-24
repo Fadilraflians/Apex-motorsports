@@ -12,12 +12,49 @@ export const loadWheelSpecs = (signal?: AbortSignal): Promise<WheelSpecs> =>
     .catch(() => ({}));
 
 // Di atas laju ini putaran 60 fps tampak mundur (efek roda kereta di film), jadi putaran yang terlihat dibatasi halus.
-const MAX_VISIBLE_SPIN = 20;
+const MAX_VISIBLE_SPIN = 26;
+// Kabur gerak roda: mulai terlihat di atas BLUR_START rad/detik, penuh di BLUR_FULL (sekitar 25 dan 90 km/jam).
+const BLUR_START = 20;
+const BLUR_FULL = 70;
+
+/** Tekstur pelek berputar cepat seperti tertangkap kamera: jari-jari melebur jadi cakram, ban tetap gelap. */
+function blurTexture(THREE: any, rim: any) {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext('2d')!;
+  const c = size / 2;
+  const rgb = (k: number, a: number) => `rgba(${Math.round(rim.r * 255 * k)},${Math.round(rim.g * 255 * k)},${Math.round(rim.b * 255 * k)},${a})`;
+  // Ban tidak ditutup (dindingnya tetap terlihat seperti aslinya); hanya pelek yang jari-jarinya melebur:
+  // agak tembus pandang agar kaliper rem dan cakram tetap terlihat di baliknya.
+  const face = g.createRadialGradient(c, c, 0, c, c, c * 0.72);
+  face.addColorStop(0, rgb(0.4, 0.9));
+  face.addColorStop(0.15, rgb(0.6, 0.8));
+  face.addColorStop(0.22, rgb(0.95, 0.42));
+  face.addColorStop(0.78, rgb(0.9, 0.36));
+  face.addColorStop(0.92, rgb(1.1, 0.7));
+  face.addColorStop(0.985, rgb(0.7, 0.75));
+  face.addColorStop(1, rgb(0.7, 0));
+  g.fillStyle = face;
+  g.beginPath(); g.arc(c, c, c * 0.72, 0, Math.PI * 2); g.fill();
+  // garis melingkar halus (jejak tepi jari-jari dan baut yang berputar)
+  for (let i = 0; i < 26; i++) {
+    const r = c * (0.12 + Math.random() * 0.58);
+    g.strokeStyle = Math.random() < 0.5 ? rgb(1.25, 0.12 + Math.random() * 0.12) : 'rgba(0,0,0,0.14)';
+    g.lineWidth = 0.6 + Math.random() * 1.6;
+    g.beginPath(); g.arc(c, c, r, 0, Math.PI * 2); g.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
 
 /** `object` adalah scene GLTF mobil. Geometri aslinya (dipakai bersama cache) tidak diubah. */
 export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undefined) {
   const geometries: any[] = [];
   const pivots: { pivot: any; radius: number; front: boolean }[] = [];
+  const blurs: any[] = [];
+  let blurMaterial: any = null;
   if (specs) {
     object.updateMatrixWorld(true);
     const toObject = object.matrixWorld.clone().invert();
@@ -81,19 +118,60 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
       mesh.geometry = subset(source, rest);
     });
     pivots.forEach(({ pivot }) => object.add(pivot));
+
+    // Warna pelek: material roda polos (tanpa tekstur) paling terang; pelek bertekstur dianggap perak.
+    let rim = new THREE.Color(0x9aa0a8);
+    let best = -1;
+    pivots.forEach(({ pivot }) => pivot.traverse((part: any) => {
+      [part.material].flat().forEach((material: any) => {
+        const color = material?.color;
+        if (!color || material.map) return;
+        const light = color.r * 0.3 + color.g * 0.59 + color.b * 0.11;
+        if (light > best && !material.transparent) { best = light; rim = color.clone(); }
+      });
+    }));
+    blurMaterial = new THREE.MeshStandardMaterial({
+      map: blurTexture(THREE, rim), transparent: true, opacity: 0, depthWrite: false,
+      metalness: 0.3, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2,
+    });
+    const disc = new THREE.CircleGeometry(1, 40);
+    geometries.push(disc);
+    specs.forEach((spec, wheel) => {
+      // Cakram di sisi luar roda (menghadap keluar mobil), ikut membelok bersama roda depan.
+      const side = spec.c[0] >= 0 ? 1 : -1;
+      const outer = (side > 0 ? spec.x[1] : spec.x[0]) - spec.c[0];
+      const mesh = new THREE.Mesh(disc, blurMaterial);
+      mesh.scale.setScalar(spec.r * 0.985);
+      mesh.rotation.y = side * Math.PI / 2;
+      mesh.position.x = outer + side * spec.r * 0.01;
+      mesh.renderOrder = 2;
+      mesh.visible = false;
+      pivots[wheel].pivot.add(mesh);
+      blurs.push(mesh);
+    });
   }
 
   return {
     /** speed dalam m/detik (negatif = mundur), steer dalam radian (positif = kiri), scale = ukuran mobil di arena. */
     update(speed: number, steer: number, scale: number, dt: number) {
+      let fastest = 0;
       for (const { pivot, radius, front } of pivots) {
         const spin = speed / (radius * scale);
+        fastest = Math.max(fastest, Math.abs(spin));
         pivot.rotation.x = (pivot.rotation.x + MAX_VISIBLE_SPIN * Math.tanh(spin / MAX_VISIBLE_SPIN) * dt) % (Math.PI * 2);
         if (front) pivot.rotation.y = steer;
+      }
+      if (blurMaterial) {
+        const t = Math.min(1, Math.max(0, (fastest - BLUR_START) / (BLUR_FULL - BLUR_START)));
+        blurMaterial.opacity = 0.9 * t * t * (3 - 2 * t);
+        const show = blurMaterial.opacity > 0.02;
+        for (const mesh of blurs) mesh.visible = show;
       }
     },
     dispose() {
       geometries.forEach(geometry => geometry.dispose());
+      blurMaterial?.map?.dispose();
+      blurMaterial?.dispose();
     },
   };
 }

@@ -134,6 +134,14 @@ export async function createCar(url: string, onProgress?: (percent: number) => v
   }
 }
 
+/**
+ * Unduh dan olah model lebih awal (masuk cache model), agar menu Mobil dan Balapan langsung menampilkan
+ * mobil pilihan tanpa menunggu unduhan dan penguraian GLB.
+ */
+export function warmCar(file: string) {
+  load(carUrl(file));
+}
+
 /** Unduh lebih awal ke cache browser (tanpa mengolah), agar pindah mobil terasa instan. */
 export function prefetchCar(file: string) {
   const url = carUrl(file);

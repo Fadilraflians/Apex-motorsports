@@ -338,7 +338,8 @@ export async function createCarStage(
       // Render satu kali sebelum viewer melepas status loading agar tekstur dan shader siap ditampilkan.
       if (aeroMode) aero = createAero(THREE, renderer, scene, group, aeroMode);
       renderer.render(scene, camera);
-      if (driverVisible) await refreshDriver();
+      // Mobil langsung tampil; driver menyusul duduk begitu modelnya siap (tidak menahan kemunculan mobil).
+      if (driverVisible) void refreshDriver();
       return { paintable: car.paintable };
     },
     setColor(next) {

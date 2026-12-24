@@ -754,10 +754,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       // Pemain selalu start paling belakang.
       const slot = racer.you ? racers.length - 1 : index;
       // Kotak grid bercat di model bila ada; jika tidak, grid selang-seling 8 m.
-      const box = courseData.grid?.[slot];
-      racer.progress = box ? box.s : -5 - slot * 8 - 2.4;
+      const boxes = courseData.grid ?? [];
+      const box = boxes[slot];
+      // Grid lebih panjang dari kotak bercat: lanjut di belakang kotak terakhir dengan jarak yang sama.
+      const last = boxes[boxes.length - 1];
+      const extra = slot - boxes.length + 1;
+      racer.progress = box ? box.s : last ? last.s - extra * 9 : -5 - slot * 8 - 2.4;
       racer.s = course.length + racer.progress;
-      racer.lane = box ? box.lane : slot % 2 ? -3 : 3;
+      racer.lane = box ? box.lane : last ? (extra % 2 ? -last.lane : last.lane) : slot % 2 ? -3 : 3;
       racer.gridLane = racer.lane;
       racer.passSide = 0;
       racer.clearTime = 0;

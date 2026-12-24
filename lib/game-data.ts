@@ -15,6 +15,7 @@ export const tracks: Track[] = [
 
 /** Pilihan balapan yang bisa diatur pemain di race brief. */
 export const LAP_CHOICES = [1, 2, 3, 5, 8, 10] as const;
+export const RACER_CHOICES = [2, 4, 6, 8, 12, 16, 20] as const;
 export const WEATHERS = [
   { id: 'CERAH', label: 'Cerah' },
   { id: 'BERAWAN', label: 'Berawan' },

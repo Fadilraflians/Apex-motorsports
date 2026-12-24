@@ -37,6 +37,9 @@ class EngineProcessor extends AudioWorkletProcessor {
     this.smooth = 0;
     this.dc = 0;
     this.lastIn = 0;
+    // Mobil lawan di luar jangkauan dengar: tidak dihitung sama sekali (hemat CPU saat grid berisi banyak mobil).
+    this.asleep = false;
+    this.port.onmessage = event => { this.asleep = Boolean(event.data && event.data.sleep); };
   }
 
   random() {
@@ -49,7 +52,7 @@ class EngineProcessor extends AudioWorkletProcessor {
 
   process(_inputs, outputs, parameters) {
     const out = outputs[0][0];
-    if (!out) return true;
+    if (!out || this.asleep) return true;
     const rate = sampleRate;
     const targetRpm = parameters.rpm[0];
     const targetThrottle = parameters.throttle[0];

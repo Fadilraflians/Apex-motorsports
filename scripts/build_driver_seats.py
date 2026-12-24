@@ -38,6 +38,19 @@ F1_WHEEL = {'centre': [0.0, 0.42, 0.37], 'half': 0.085, 'tilt': 20.0}
 # Mobil yang setirnya tak terdeteksi: offset median dari 25 mobil yang terdeteksi (relatif pinggul)
 ROAD_OFFSET = np.array([-0.035, 0.375, 0.179])
 ROAD_HALF = 0.14
+# Setir yang tak terdeteksi / salah tebak: diukur manual dari irisan kabin model (pusat, setengah lebar genggam, miring)
+WHEEL_FIX = {
+    'one-1': ([0.30, 0.62, 0.40], 0.14, 15.0),
+    '600lt': ([0.275, 0.60, 0.35], 0.13, 15.0),
+    'centodieci': ([0.29, 0.58, 0.57], 0.115, 15.0),
+    'bolide': ([0.28, 0.555, 0.44], 0.08, 15.0),
+    'mp4-x': ([0.0, 0.49, 0.41], 0.12, 15.0),
+    'amr23': ([0.0, 0.50, 0.375], 0.085, 20.0),
+    'sf23': ([0.0, 0.435, 0.435], 0.08, 20.0),
+    'mcl35m': ([0.0, 0.43, 0.37], 0.085, 20.0),
+}
+# Kursi yang hasil profil atapnya meleset jauh: pinggul digeser bebas sampai jangkauan lengan pas (tanpa batas atap)
+FREE_SEAT = ('one-1', 'mp4-x', 'sf90_xx')
 
 
 def arm_lengths():
@@ -119,7 +132,10 @@ def seat_for(path):
     # ---- setir ----
     name = path.stem.lower()
     wheel, source = None, 'deteksi'
-    for key, pattern in WHEEL_MATERIAL.items():
+    for key, (centre, half, tilt) in WHEEL_FIX.items():
+        if key in name:
+            wheel, source = {'centre': list(centre), 'half': half, 'tilt': tilt}, 'manual'
+    for key, pattern in WHEEL_MATERIAL.items() if wheel is None else ():
         if key in name:
             wheel, source = wheel_from_material(t, to_seat, pattern), 'material'
     if wheel is None and single:
@@ -164,10 +180,11 @@ def seat_for(path):
             if not len(above):
                 return False
             return float(np.percentile(above[:, 1], 10)) >= hip_y + head_up + 0.015
-        want = float(np.clip(shift, -0.15, 0.35))
+        free = any(k in name for k in FREE_SEAT)
+        want = float(shift if free else np.clip(shift, -0.15, 0.35))
         step = -0.01 if want > 0 else 0.01
         dz = want
-        while abs(dz) > 1e-6 and not clear(dz):
+        while not free and abs(dz) > 1e-6 and not clear(dz):
             dz = dz + step if abs(dz) > 0.01 else 0.0
         hip_z += dz
     grips = [[round(cx - wheel['half'], 3), round(cy, 3), round(cz, 3)], [round(cx + wheel['half'], 3), round(cy, 3), round(cz, 3)]]

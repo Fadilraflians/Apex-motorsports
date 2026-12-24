@@ -160,13 +160,19 @@ function rigArm(THREE: any, object: any, joints: Joints, parts: { upper: string;
     if (!target) {
       shoulder.quaternion.identity();
       elbow.quaternion.identity();
+      shoulder.scale.setScalar(1);
       return;
     }
     d.copy(target).sub(S);
-    const dist = Math.min(Math.max(d.length(), Math.abs(l1 - l2) + 1e-3), l1 + l2 - 1e-3);
+    // Setir sedikit di luar jangkauan (kabin sempit, kursi tak bisa maju): lengan direntang seragam (maks 20%)
+    // agar telapak tetap menggenggam setir, tidak berhenti di depannya.
+    const k = Math.min(Math.max(d.length() / ((l1 + l2) * 0.97), 1), 1.2);
+    shoulder.scale.setScalar(k);
+    const L1 = l1 * k, L2 = l2 * k;
+    const dist = Math.min(Math.max(d.length(), Math.abs(L1 - L2) + 1e-3), L1 + L2 - 1e-3);
     d.normalize();
-    const a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist);
-    const h = Math.sqrt(Math.max(l1 * l1 - a * a, 0));
+    const a = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist);
+    const h = Math.sqrt(Math.max(L1 * L1 - a * a, 0));
     bend.copy(pole).addScaledVector(d, -pole.dot(d)).normalize();
     elbowNew.copy(S).addScaledVector(d, a).addScaledVector(bend, h);
     q1.setFromUnitVectors(upperRest, elbowNew.clone().sub(S).normalize());

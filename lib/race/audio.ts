@@ -131,6 +131,7 @@ export function createAudio(_rain: boolean) {
       });
 
       let lastTime = audio.currentTime;
+      let asleep = false;
       // Nilai terakhir tiap parameter: perubahan yang tidak terdengar tidak dikirim ke mesin audio.
       const sent = new Map<AudioParam, number>();
       const glide = (param: AudioParam, value: number, now: number, time: number, step: number) => {
@@ -146,6 +147,13 @@ export function createAudio(_rain: boolean) {
           // Mesin lawan cukup diperbarui ~30 kali per detik (lebih ringan, tidak terdengar bedanya).
           if (!detail && now - lastTime < 0.03) return;
           lastTime = now;
+          // Lawan yang tak terdengar: mesin sintesisnya ditidurkan (banyak mobil di grid tetap ringan).
+          const quiet = !detail && level < 0.002;
+          if (node && quiet !== asleep) {
+            asleep = quiet;
+            node.port.postMessage({ sleep: quiet });
+          }
+          if (quiet) return;
           const r = unit((rpm - 0.08) / 0.92);
           const gas = unit(throttle);
           const idleRpm = sound.idleRpm ?? spec.idle;
