@@ -129,6 +129,16 @@ TRACK_SPECS = {
         'materials': ('tarmac', 'raceline', 'skid', 'Line_asf'),
         # pit lane juga beraspal 'tarmac' dan sejajar lurusan start: dikeluarkan agar rute tetap di lintasan
         'exclude': 'track_exclude_5.json',
+        # alpha tekstur aspal Shanghai = peta kilap, bukan transparansi
+        'opaque': ('tarmac',),
+        'edge_lines': ('Line_asf',),
+        # racing line & bekas ban = lapisan transparan di atas aspal (di GLB tertulis OPAQUE, jadi tampak hitam pekat);
+        # tekstur pit lane hitam polos: pakai tekstur aspal
+        'model_materials': {
+            'raceline': {'overlay': True},
+            'skid': {'overlay': True},
+            'Pit_lane': {'texture_from': 'tarmac', 'tint': 0.85},
+        },
         'paint': ('sha_gridlines_a',),
         # gerbang spanduk di atas lintasan: bukan permukaan jalan (tinggi jalan tidak boleh diambil dari sini)
         'not_road': ('sha_banner_greyframe_a', 'sha_banner_startfinish_a', 'sha_banner_pitentrance_a'),
@@ -396,7 +406,7 @@ def start_light_panels(track, xz, centre, material, reach=15.0):
 BARRIER_WORDS = ('barrier', 'wall', 'muro', 'rail', 'recinto', 'armco', 'fence')
 
 
-def surface_reach(track, xz, materials, cell=0.5, far=14.0, not_wall=(), exclude=()):
+def surface_reach(track, xz, materials, cell=0.5, far=14.0, not_wall=(), exclude=(), edge_lines=(), edge_from=4.0):
     """Jarak dari garis tengah ke ujung aspal bersambung (material `materials`) di kiri dan kanan tiap titik.
     Pembatas (tembok pit, pagar, armco) selalu menghentikan pencarian walau aspal berlanjut di baliknya."""
     import cv2
@@ -435,6 +445,12 @@ def surface_reach(track, xz, materials, cell=0.5, far=14.0, not_wall=(), exclude
     for polygon in exclude:
         cv2.fillPoly(blocked, [np.round((np.asarray(polygon, float) - lo) / cell * 4).astype(np.int32)], 1, shift=2)
     surface &= blocked == 0
+    # Garis putih tepi lintasan = batas lintasan: jalan keluar darurat/jalan servis di baliknya tidak dihitung.
+    lines = np.zeros_like(surface, np.uint8)
+    for part in track.parts:
+        if part['material'] is not None and names[part['material']] in edge_lines:
+            tri = (part['POSITION'][part['indices']][:, :, [0, 2]] - lo) / cell
+            cv2.fillPoly(lines, list(np.round(tri * 4).astype(np.int32)), 1, shift=2)
     tangent = np.roll(xz, -1, 0) - np.roll(xz, 1, 0)
     tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
     side = np.column_stack([-tangent[:, 1], tangent[:, 0]])
@@ -449,17 +465,17 @@ def surface_reach(track, xz, materials, cell=0.5, far=14.0, not_wall=(), exclude
             # aspal berakhir bila 3 m berturut-turut bukan aspal (logo/kotak grid yang dicat bukan ujung jalan)
             on = surface[cj, ci].astype(np.int32)
             run = np.convolve(1 - on, np.ones(12, np.int32), 'full')[11:]
-            ends = np.nonzero(((run >= 12) & (on == 0)) | (blocked[cj, ci] > 0))[0]
+            ends = np.nonzero(((run >= 12) & (on == 0)) | (blocked[cj, ci] > 0) | ((lines[cj, ci] > 0) & (steps >= edge_from)))[0]
             out[i] = steps[ends[0]] if len(ends) else steps[-1]
         result.append(out)
     return result[0], result[1]
 
 
-def centre_on_surface(track, xz, materials, rounds=3, not_wall=(), exclude=()):
+def centre_on_surface(track, xz, materials, rounds=3, not_wall=(), exclude=(), edge_lines=()):
     """Geser garis ke tengah aspal bersambung (kiri = kanan), halus dan dibatasi 4 m per putaran."""
     from scipy import ndimage as nd
     for _ in range(rounds):
-        left, right = surface_reach(track, xz, materials, not_wall=not_wall, exclude=exclude)
+        left, right = surface_reach(track, xz, materials, not_wall=not_wall, exclude=exclude, edge_lines=edge_lines)
         tangent = np.roll(xz, -1, 0) - np.roll(xz, 1, 0)
         tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
         side = np.column_stack([-tangent[:, 1], tangent[:, 0]])
@@ -470,7 +486,7 @@ def centre_on_surface(track, xz, materials, rounds=3, not_wall=(), exclude=()):
 
 def build_course(track_id, track):
     spec = TRACK_SPECS[track_id]
-    surfaces = Surfaces(track, not_road=spec.get('not_road', ()))
+    surfaces = Surfaces(track, not_road=spec.get('not_road', ()), opaque=spec.get('opaque', ()), extra_road=spec.get('opaque', ()))
     wps = spec['wps']
     exclude = ()
     if spec.get('exclude'):
@@ -560,7 +576,7 @@ def build_course(track_id, track):
         print('   di luar koridor (rentang titik):', [(int(r[0]), int(r[-1])) for r in runs if len(r) > 3])
         print(f'   koridor bergaris tepi dua sisi {np.mean(pen == 0):.0%}, satu sisi {np.mean(pen == 1):.0%}, tanpa {np.mean(pen == 2):.0%}')
     if spec.get('surface_width'):
-        xz = orient(centre_on_surface(track, xz, spec['surface_width'], not_wall=spec.get('not_wall', ()), exclude=exclude), wps[0], wps[1])
+        xz = orient(centre_on_surface(track, xz, spec['surface_width'], not_wall=spec.get('not_wall', ()), exclude=exclude, edge_lines=spec.get('edge_lines', ())), wps[0], wps[1])
         xz, _ = straighten_auto(xz, max_bow=spec.get('straight_bow', 3.0))
     CACHE.mkdir(exist_ok=True)
     draw_map(track_id, grid, masks, path=xz, points=wps, out=CACHE / f'final{track_id}.png')
@@ -591,7 +607,8 @@ def build_course(track_id, track):
         print('   garis tepi ditemukan di', f'{np.isfinite(sl + sr).mean():.0%}', 'titik; lebar median', float(np.median(left + right)))
     if spec.get('surface_width'):
         from scipy import ndimage as nd
-        reach_left, reach_right = surface_reach(track, xz, spec['surface_width'], not_wall=spec.get('not_wall', ()), exclude=exclude)
+        reach_left, reach_right = surface_reach(track, xz, spec['surface_width'], not_wall=spec.get('not_wall', ()), exclude=exclude,
+                                                 edge_lines=spec.get('edge_lines', ()))
         for values, edge in ((left, reach_left), (right, reach_right)):
             # median: celah sempit antar material (kotak grid, sambungan) tidak membuat lintasan menyempit sesaat
             filled = nd.gaussian_filter1d(nd.median_filter(edge, 11, mode='wrap'), 2, mode='wrap')
@@ -681,7 +698,7 @@ def main():
             (TARGET / f'{track_id}.json').write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8')
         info = ''
         if not skip_model:
-            stats = build_model(track, TARGET / f'{track_id}.glb')
+            stats = build_model(track, TARGET / f'{track_id}.glb', overrides=TRACK_SPECS[track_id].get('model_materials'))
             size = (TARGET / f'{track_id}.glb').stat().st_size / 1e6
             info = f'model {source.stat().st_size / 1e6:.0f} -> {size:.0f} MB, {stats["meshes"]} potongan, {stats["triangles"]} segitiga'
         print(f'{track_id:2} {FILES[track_id][:38]:38} lintasan {length:6.0f} m  {info}  ({time.time() - t:.0f} dtk)', flush=True)

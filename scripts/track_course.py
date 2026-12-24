@@ -72,8 +72,12 @@ class Surfaces:
 
     ROAD, KERB, WHITE, OTHER = 1, 2, 3, 0
 
-    def __init__(self, track, extra_road=(), not_road=()):
+    def __init__(self, track, extra_road=(), not_road=(), opaque=()):
         colours, red_frac = material_colours(track)
+        # Material OPAQUE di glTF mengabaikan alpha tekstur (sering dipakai sebagai peta kilap): anggap padat.
+        for index, material in enumerate(track.materials):
+            if material.get('name') in opaque:
+                colours[index] = (colours[index][0], 1.0)
         a, b, c, m = track.triangles()
         normal = np.cross(b - a, c - a)
         area = np.linalg.norm(normal, axis=1) / 2

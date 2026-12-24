@@ -34,6 +34,14 @@ export function prepareTrack(THREE: any, track: any) {
       // Ekspor Sketchfab kadang memakai metalness 1 tanpa peta logam: tampak hitam tanpa pantulan.
       if (material.metalness > 0.5 && !material.metalnessMap) material.metalness = 0.05;
       if (material.alphaTest > 0) material.transparent = false;
+      // Lapisan tipis di atas aspal (karet racing line, bekas ban): selalu di atas aspal, tanpa kedip z-fighting.
+      if (material.userData?.overlay) {
+        material.transparent = true;
+        material.depthWrite = false;
+        material.polygonOffset = true;
+        material.polygonOffsetFactor = -2;
+        material.polygonOffsetUnits = -2;
+      }
       for (const value of Object.values(material)) if ((value as any)?.isTexture) textures.add(value);
       material.side = material.side ?? THREE.FrontSide;
     });

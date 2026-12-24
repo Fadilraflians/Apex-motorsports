@@ -37,7 +37,7 @@ def _uv_slot(info):
     return transform.get('texCoord', info.get('texCoord', 0))
 
 
-def prepare_materials(track, max_size):
+def prepare_materials(track, max_size, overrides=None):
     """Material ringan + tekstur WebP. Mengembalikan (materials, textures, images_bytes, uv_slots per material)."""
     document = track.document
     source_textures = document.get('textures', [])
@@ -75,9 +75,16 @@ def prepare_materials(track, max_size):
             image_cache[key] = (len(textures) - 1, alpha_kind)
         return image_cache[key]
 
+    overrides = overrides or {}
+    names = [m.get('name') for m in track.materials]
     materials, uv_slots = [], []
     for material in track.materials:
         material = json.loads(json.dumps(material))
+        override = overrides.get(material.get('name'), {})
+        if override.get('texture_from') in names:
+            # pakai tekstur material lain (mis. tekstur hitam polos diganti aspal)
+            donor = track.materials[names.index(override['texture_from'])]['pbrMetallicRoughness']['baseColorTexture']
+            material.setdefault('pbrMetallicRoughness', {})['baseColorTexture'] = json.loads(json.dumps(donor))
         for name in list(material.get('extensions', {})):
             if name in HEAVY_EXTENSIONS:
                 del material['extensions'][name]
@@ -95,7 +102,17 @@ def prepare_materials(track, max_size):
             slots.add(_uv_slot(info))
             if key == 'baseColorTexture':
                 alpha_kind = kind
-        if material.get('alphaMode') == 'BLEND':
+        if override.get('overlay'):
+            # lapisan tipis di atas aspal (bekas ban, karet racing line): transparan, digambar di atas aspal
+            material['alphaMode'] = 'BLEND'
+            material.setdefault('extras', {})['overlay'] = True
+            if 'opacity' in override:
+                material.setdefault('pbrMetallicRoughness', {})['baseColorFactor'] = [1, 1, 1, override['opacity']]
+        if 'tint' in override:
+            pbr = material.setdefault('pbrMetallicRoughness', {})
+            alpha = pbr.get('baseColorFactor', [1, 1, 1, 1])[3]
+            pbr['baseColorFactor'] = [override['tint']] * 3 + [alpha]
+        if material.get('alphaMode') == 'BLEND' and not override.get('overlay'):
             factor = material.get('pbrMetallicRoughness', {}).get('baseColorFactor', [1, 1, 1, 1])[3]
             if alpha_kind == 'mask' or (alpha_kind is None and factor >= 0.98):
                 # Pohon, pagar, kawat: alpha test jauh lebih murah dan tidak perlu diurutkan.
@@ -107,8 +124,8 @@ def prepare_materials(track, max_size):
     return materials, textures, images, uv_slots
 
 
-def build_model(track, target, max_texture=1024):
-    materials, textures, images, uv_slots = prepare_materials(track, max_texture)
+def build_model(track, target, max_texture=1024, overrides=None):
+    materials, textures, images, uv_slots = prepare_materials(track, max_texture, overrides)
 
     groups = {}
     for part in track.parts:
