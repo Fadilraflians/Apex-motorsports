@@ -172,6 +172,7 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
   let time = 0;
   return {
     scene,
+    sun,
     rain: look.rain,
     update(camera: any, dt: number) {
       time += dt;

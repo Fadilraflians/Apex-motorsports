@@ -33,6 +33,8 @@ type Selection = {
   weather: string | null;
   /** Tingkat kesulitan lawan. */
   difficulty: Difficulty;
+  /** Kualitas grafis balapan. */
+  graphics: 'STANDAR' | 'ULTRA';
 };
 
 const STORAGE_KEY = 'apex-selection-v1';
@@ -41,7 +43,7 @@ const MAX_UPGRADE_LEVEL = 3;
 const UPGRADE_AMOUNT = 4;
 const STAT_KEYS: UpgradeStat[] = ['speed', 'acceleration', 'handling'];
 const emptyUpgrades = (): UpgradeLevels => ({ speed: 0, acceleration: 0, handling: 0 });
-const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL' };
+const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL', graphics: 'STANDAR' };
 
 function readUpgrades(value: unknown): Record<string, UpgradeLevels> {
   if (!value || typeof value !== 'object') return {};
@@ -100,6 +102,7 @@ function useSelection() {
           laps: (LAP_CHOICES as readonly number[]).includes(saved.laps) ? saved.laps : null,
           weather: WEATHERS.some(item => item.id === saved.weather) ? saved.weather : null,
           difficulty: difficultyById(saved.difficulty).id,
+          graphics: saved.graphics === 'ULTRA' ? 'ULTRA' : 'STANDAR',
         });
       }
     } catch {
@@ -162,6 +165,7 @@ function useSelection() {
       customLaps: selection.laps !== null,
       customWeather: selection.weather !== null,
       difficulty: difficultyById(selection.difficulty),
+      graphics: selection.graphics,
       sound: selection.sound,
       music: selection.music,
       raceLoaded,
