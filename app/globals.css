@@ -776,8 +776,21 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .arena-panel li span { display: grid; line-height: 1.35; font: 600 14px var(--head); letter-spacing: .04em; }
 .arena-panel li small { color: var(--muted); font: 500 11px var(--sans); letter-spacing: 0; }
 .arena-panel time { font: 500 16px var(--head); font-variant-numeric: tabular-nums; color: var(--soft); }
-.arena-panel > div > p:not(.eyebrow) { color: var(--soft); font-size: 13px; margin-bottom: 6px; }
-.results > div { width: min(520px, 100%); }
+.arena-panel > div > p:not(.eyebrow), .results-info > p:not(.eyebrow) { color: var(--soft); font-size: 13px; margin-bottom: 6px; }
+.results > div { width: min(1020px, 100%); grid-template-columns: minmax(0, 1.15fr) minmax(300px, 1fr); align-items: center; gap: 28px; padding: 26px 28px; }
+.results-info { display: grid; gap: 10px; min-width: 0; }
+.results-info .button { width: 100%; }
+/* Podium 3D: juara 1-2-3 berdiri di podium, juara 1 mengangkat piala. */
+.podium-view {
+  position: relative; align-self: stretch; min-height: 380px; border-radius: 18px; overflow: hidden;
+  background: radial-gradient(60% 55% at 50% 45%, rgba(215, 180, 114, .2), transparent 70%), radial-gradient(120% 90% at 50% 0%, #1c1c23, #08080b 75%);
+  border: 1px solid var(--line);
+}
+.podium-view canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
+@media (max-width: 760px) and (orientation: portrait) {
+  .results > div { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 20px 18px; }
+  .podium-view { min-height: 0; height: min(46vh, 340px); }
+}
 .results h2 { background: var(--gold-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .arena-settings { display: grid; gap: 6px; margin: 2px 0 8px; }
 .arena-settings button {
@@ -884,7 +897,24 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .arena-panel > div:not(.results > div) { width: min(660px, 100%); }
   .arena-settings { grid-template-columns: 1fr 1fr; }
   .arena-settings button { padding: 10px 14px; }
-  .arena-loading > div { gap: 10px; padding: 24px max(24px, env(safe-area-inset-left)) 20px; }
+  .arena-loading > div { gap: 8px; padding: 20px max(24px, env(safe-area-inset-left)) 18px; }
+  .results > div { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; padding: 14px 16px; width: min(900px, 100%); }
+  .podium-view { min-height: 0; height: calc(100dvh - 48px); max-height: 360px; }
+  .results-info { gap: 6px; }
+  .results h2 { margin-bottom: 2px; font-size: 24px; }
+  .results ol { margin: 2px 0 4px; gap: 4px; }
+  .results li { grid-template-columns: 26px 1fr auto; gap: 8px; padding: 4px 10px; border-radius: 10px; }
+  .results li b { width: 24px; height: 24px; font-size: 12px; }
+  .results li span { font-size: 11px; }
+  .results li small { font-size: 9.5px; }
+  .results time { font-size: 12px; }
+  .results-info > p:not(.eyebrow) { font-size: 11px; margin-bottom: 2px; }
+  .results-info .button { min-height: 34px; }
+  .arena-loading h2 { font-size: clamp(18px, 3.2vw, 26px); line-height: 1.1; }
+  .arena-loading .eyebrow { font-size: 8px; letter-spacing: .2em; }
+  .arena-progress { width: min(380px, 100%); }
+  .arena-loading [role="status"] { font-size: 8.5px; letter-spacing: .2em; }
+  .arena-loading .button { min-height: 32px; padding: 6px 16px; font-size: 9px; }
   .loading-keys { display: none; }
 }
 @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
@@ -1446,4 +1476,13 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .launch, .race-panel .launch { min-height: 34px; }
   .circuit-card-art { height: 24px; }
   .circuit-card-art > span { display: none; }
+}
+
+/* Layar muat balapan di HP tegak: judul sirkuit tidak memenuhi layar. */
+@media (max-width: 640px) and (orientation: portrait) {
+  .arena-loading > div { gap: 10px; padding: 24px 22px calc(28px + env(safe-area-inset-bottom)); }
+  .arena-loading h2 { font-size: clamp(20px, 6.4vw, 26px); line-height: 1.1; }
+  .arena-loading .eyebrow { font-size: 8.5px; letter-spacing: .2em; }
+  .arena-loading [role="status"] { font-size: 9px; letter-spacing: .2em; }
+  .arena-loading .button { min-height: 36px; padding: 6px 18px; font-size: 9.5px; }
 }

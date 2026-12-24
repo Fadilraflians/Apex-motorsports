@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { drivers } from '@/lib/drivers';
+import { driverById, drivers } from '@/lib/drivers';
 import { cars } from '@/lib/game-data';
 import type { Control, Hud, Race } from '@/lib/race/game';
 import { useGame } from './game-state';
+import PodiumViewer from './podium-viewer';
 
 const RIVAL_CARS = [
   '2014_ferrari_laferrari', '2019_mclaren_600lt', '2014_mclaren_p1_gtr_concept', '2012_koenigsegg_agera_r',
@@ -364,6 +365,8 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
       {hud?.results && (
         <div className="arena-panel results" role="dialog" aria-label="Hasil balapan">
           <div>
+            <PodiumViewer drivers={hud.results.slice(0, 3).map(result => driverById(result.driverId))} />
+            <div className="results-info">
             <p className="eyebrow">Finis <span>/</span> {setup.track.name}</p>
             <h2>{hud.position === 1 ? 'Juara 1!' : `Posisi ${hud.position}`}</h2>
             <ol>
@@ -378,6 +381,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
             {hud.bestLap && <p>Lap terbaikmu {clock(hud.bestLap)}</p>}
             <button className="button primary" onClick={press(() => race.current?.restart())}>Balapan lagi</button>
             <button className="button ghost" onClick={onExit}>Kembali ke grid</button>
+            </div>
           </div>
         </div>
       )}

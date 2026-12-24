@@ -45,7 +45,7 @@ export type RaceOptions = {
   onRacingLine?: (on: boolean) => void;
 };
 
-export type Result = { driver: string; car: string; time: number; you: boolean };
+export type Result = { driver: string; driverId?: string; car: string; time: number; you: boolean };
 
 export type Hud = {
   phase: 'countdown' | 'racing' | 'finished';
@@ -853,6 +853,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       results = racers
         .map(racer => ({
           driver: racer.driver,
+          driverId: racer.driverId,
           car: racer.car,
           you: racer.you,
           time: racer.finish ?? raceTime + (goal() - racer.progress) / Math.max(20, racer.progress / raceTime),

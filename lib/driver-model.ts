@@ -210,21 +210,31 @@ export async function createDriverModel(THREE: any, driver: Driver) {
   return { object, seat, setPov, eye };
 }
 
-type StandingKit = { scene: any; floor: number; height: number; seatedToStanding: number[] };
-let standingKit: Promise<StandingKit> | null = null;
-/** Model driver berdiri santai (scripts/build_standing_driver.py), untuk halaman Pilih Driver. */
-function loadStandingKit(): Promise<StandingKit> {
-  standingKit ??= Promise.all([
-    import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-standing.glb?v=1')),
-    fetch('/models/race-driver-standing.json?v=1').then(r => r.json()),
-  ]).then(([gltf, meta]) => ({ scene: gltf.scene, ...meta }));
-  standingKit.catch(() => { standingKit = null; });
-  return standingKit;
+type StandingKit = { scene: any; floor: number; height: number; seatedToStanding: number[]; grip?: number[]; gripUp?: number[] };
+type StandingPose = 'standing' | 'champion';
+const standingKits = new Map<StandingPose, Promise<StandingKit>>();
+/** Model driver berdiri (scripts/build_standing_driver.py): santai, atau juara dengan lengan kanan terangkat. */
+function loadStandingKit(pose: StandingPose = 'standing'): Promise<StandingKit> {
+  let kit = standingKits.get(pose);
+  if (!kit) {
+    const file = pose === 'champion' ? 'race-driver-champion' : 'race-driver-standing';
+    kit = Promise.all([
+      import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync(`/models/${file}.glb?v=1`)),
+      fetch(`/models/${file}.json?v=1`).then(r => r.json()),
+    ]).then(([gltf, meta]) => ({ scene: gltf.scene, ...meta }));
+    kit.catch(() => standingKits.delete(pose));
+    standingKits.set(pose, kit);
+  }
+  return kit;
 }
 
-/** Driver berdiri dengan livery, kuncir, dan postur driver itu: telapak kaki di y=0, tinggi `height` satuan. */
-export async function createStandingDriver(THREE: any, driver: Driver, height = 1.8) {
-  const { scene, floor, height: modelHeight, seatedToStanding } = await loadStandingKit();
+/** Driver berdiri dengan livery, kuncir, dan postur driver itu: telapak kaki di y=0, tinggi `height` satuan.
+ * pose 'champion': lengan kanan terangkat; titik genggamnya ada di object.userData.grip (koordinat grup). */
+export async function createStandingDriver(THREE: any, driver: Driver, height = 1.8, pose: StandingPose = 'standing') {
+  // Ukuran badan selalu dari model santai, agar lengan yang terangkat tidak membuat juara tampak lebih kecil.
+  const [kit, body] = await Promise.all([loadStandingKit(pose), loadStandingKit('standing')]);
+  const { scene, floor, seatedToStanding } = kit;
+  const modelHeight = body.height;
   const swap = driver.textures ? await liveryMaterials(THREE, scene, driver) : null;
   const model = scene.clone(true);
   if (swap) model.traverse((part: any) => { if (part.isMesh && swap.has(part.material)) part.material = swap.get(part.material); });
@@ -241,5 +251,9 @@ export async function createStandingDriver(THREE: any, driver: Driver, height = 
   const object = new THREE.Group();
   object.name = `driver-standing-${driver.id}`;
   object.add(model);
+  if (kit.grip) {
+    model.updateMatrix();
+    object.userData.grip = new THREE.Vector3().fromArray(kit.grip).applyMatrix4(model.matrix);
+  }
   return object;
 }

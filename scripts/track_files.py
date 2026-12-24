@@ -4,7 +4,7 @@ FILES = {
     2: 'albert_park_circuit_melbourne_2018_layout.glb',
     3: 'barcelona-catalunya_grand_prix_2023_layout.glb',
     4: 'bugatti_circuit_2017_layout.glb',
-    5: 'circuit_de_spa-francorchamps_2009_layout.glb',
+    5: 'shanghai_international_circuit.glb',
     6: 'circuit_de_spa-francorchamps_2022_layout.glb',
     7: 'hungaroring_2020_layout.glb',
     8: 'marina_bay_street_circuit.glb',

@@ -4,10 +4,14 @@ Model aslinya berpose A (lengan terentang miring ke samping). Untuk halaman Pili
 ke sisi badan dengan siku sedikit menekuk dan tangan di samping paha; kaki, badan, dan kepala tetap tegak.
 Caranya sama dengan scripts/build_seated_driver.py: tiap bagian tubuh diputar sebagai tulang kaku.
 
+Dengan --juara: lengan kanan diangkat tinggi untuk memegang piala (race-driver-champion.glb/.json, podium
+akhir balapan). JSON-nya juga berisi `grip`: titik genggaman tangan kanan, tempat piala dipasang.
+
 Menulis juga public/models/race-driver-standing.json: tinggi, telapak kaki, dan matriks `seatedToStanding`
 untuk memindahkan benda yang dibuat dalam koordinat kepala model duduk (kuncir rambut) ke kepala model berdiri.
 """
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -27,6 +31,17 @@ UPPER_DIR = np.array([0.20, -1.0, -0.02])   # lengan atas turun, sedikit menjauh
 LOWER_DIR = np.array([0.10, -1.0, 0.22])    # siku menekuk sedikit, lengan bawah condong ke depan
 HAND_DIR = np.array([0.04, -1.0, 0.10])     # tangan lurus mengikuti lengan bawah
 
+# Pose juara: lengan kanan (sisi x negatif, model menghadap +z) terangkat tinggi memegang piala.
+RAISE_SIDE = -1.0
+RAISE_UPPER = np.array([0.42, 0.90, 0.08])
+RAISE_LOWER = np.array([0.10, 1.0, 0.06])
+RAISE_HAND = np.array([0.04, 1.0, 0.04])
+CHAMPION = '--juara' in sys.argv
+if CHAMPION:
+    DST = ROOT / 'public/models/race-driver-champion.glb'
+    META = ROOT / 'public/models/race-driver-champion.json'
+GRIP = {}
+
 
 def build_pose():
     pose = {}
@@ -40,11 +55,17 @@ def build_pose():
             p = mirror(REST[joint], side)
             pose[(part, side)] = (ident, p, p)
         sh, el, wr, he = (mirror(REST[k], side) for k in ('shoulder', 'elbow', 'wrist', 'hand_end'))
-        r_upper = rot_between(el - sh, mirror(UPPER_DIR, side))
+        raised = CHAMPION and side == RAISE_SIDE
+        upper, lower, hand = (RAISE_UPPER, RAISE_LOWER, RAISE_HAND) if raised else (UPPER_DIR, LOWER_DIR, HAND_DIR)
+        r_upper = rot_between(el - sh, mirror(upper, side))
         el_new = sh + r_upper @ (el - sh)
-        r_lower = rot_between(wr - el, mirror(LOWER_DIR, side))
+        r_lower = rot_between(wr - el, mirror(lower, side))
         wr_new = el_new + r_lower @ (wr - el)
-        r_hand = rot_between(he - wr, mirror(HAND_DIR, side))
+        r_hand = rot_between(he - wr, mirror(hand, side))
+        if raised:
+            he_new = wr_new + r_hand @ (he - wr)
+            GRIP['point'] = (wr_new + 0.65 * (he_new - wr_new)).tolist()
+            GRIP['up'] = ((he_new - wr_new) / np.linalg.norm(he_new - wr_new)).tolist()
         pose[('upperarm', side)] = (r_upper, sh, sh)
         pose[('forearm', side)] = (r_lower, el, el_new)
         pose[('hand', side)] = (r_hand, wr, wr_new)
@@ -117,6 +138,9 @@ def main():
         # kolom-mayor, langsung untuk THREE.Matrix4.fromArray
         'seatedToStanding': seated_to_standing().T.flatten().round(6).tolist(),
     }
+    if CHAMPION:
+        meta['grip'] = [round(v, 4) for v in GRIP['point']]
+        meta['gripUp'] = [round(v, 4) for v in GRIP['up']]
     META.write_text(json.dumps(meta, indent=1))
     print(meta)
 

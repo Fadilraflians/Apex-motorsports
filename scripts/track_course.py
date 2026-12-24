@@ -651,10 +651,10 @@ def road_profile(surfaces, xz, road, grid, lateral):
     return heights, centre_height, left, right, normal
 
 
-def wall_distances(track, xz, centre_height, normal, reach=30.0):
-    """Jarak ke penghalang tegak (dinding, pagar pembatas, ban) di kiri/kanan."""
+def wall_distances(track, xz, centre_height, normal, reach=30.0, not_wall=()):
+    """Jarak ke penghalang tegak (dinding, pagar pembatas, ban) di kiri/kanan. not_wall: nama material hiasan yang diabaikan."""
     a, b, c, m = track.triangles()
-    blend = np.array([mat.get('alphaMode') == 'BLEND' for mat in track.materials] + [False])
+    blend = np.array([mat.get('alphaMode') == 'BLEND' or mat.get('name') in not_wall for mat in track.materials] + [False])
     nrm = np.cross(b - a, c - a)
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
     vertical = (np.abs(nrm[:, 1]) < 0.45) & ~blend[m]

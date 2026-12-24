@@ -5,7 +5,7 @@ import type { EngineSound } from './engine-sounds';
 export type Voice = {
   /** rpm dan gas 0..1; level = kekerasan karena jarak 0..1; pan -1 (kiri)..1 (kanan). */
   set(rpm: number, throttle: number, level?: number, pan?: number): void;
-  /** Pindah gigi: naik = tenaga terputus sesaat, turun = hentakan gas (blip). */
+  /** Pindah gigi: naik = tenaga terputus sesaat; turun gigi dibiarkan halus. */
   shift(up?: boolean): void;
 };
 
@@ -135,30 +135,6 @@ export function createAudio(rain: boolean) {
     source.connect(high).connect(gain).connect(master);
     source.start();
   }
-
-  /** Satu letupan knalpot: dentum rendah yang bulat + sedikit derau teredam (bukan "tek" yang tajam). */
-  const pop = (target: AudioNode, at: number, strength: number) => {
-    const source = noiseSource(false);
-    const band = filter('bandpass', 380 + Math.random() * 900, 0, 0.6 + Math.random() * 0.4);
-    const soften = filter('lowpass', 2200, 0, 0.5);
-    const envelope = gainNode(0);
-    const decay = 0.04 + Math.random() * 0.05;
-    envelope.gain.setValueAtTime(0, at);
-    envelope.gain.linearRampToValueAtTime(strength * 0.75, at + 0.004);
-    envelope.gain.exponentialRampToValueAtTime(0.0008, at + decay);
-    source.connect(band).connect(soften).connect(envelope).connect(target);
-    source.start(at, Math.random() * 1.8, decay + 0.03);
-    const thump = audio.createOscillator();
-    thump.frequency.setValueAtTime(75 + Math.random() * 45, at);
-    thump.frequency.exponentialRampToValueAtTime(42, at + 0.08);
-    const body = gainNode(0);
-    body.gain.setValueAtTime(0, at);
-    body.gain.linearRampToValueAtTime(strength, at + 0.005);
-    body.gain.exponentialRampToValueAtTime(0.0008, at + 0.1);
-    thump.connect(body).connect(target);
-    thump.start(at);
-    thump.stop(at + 0.12);
-  };
 
   /** Desis katup buang turbo ("pssh") yang lembut; flutter = beberapa hembusan pendek khas turbo besar. */
   const blowOff = (target: AudioNode, at: number, strength: number, flutter: boolean) => {
@@ -374,10 +350,7 @@ export function createAudio(rain: boolean) {
       let lastRpm = 0;
       let loudness = 1;
       let boost = 0;
-      let crackleUntil = 0;
-      let crackle = 0;
       let shiftUntil = 0;
-      let blipUntil = 0;
       let limitedSince = 0;
       // Nilai terakhir tiap parameter: perubahan yang tidak terdengar tidak dikirim ke mesin audio.
       const sent = new Map<AudioParam, number>();
@@ -399,8 +372,7 @@ export function createAudio(rain: boolean) {
           const gas = unit(throttle);
           loudness = level;
           const presence = unit((r - 0.06) / 0.24);
-          const blip = now < blipUntil ? 1 : 0;
-          const load = Math.max(gas, blip * 0.8);
+          const load = gas;
           const pitch = sound.low + (sound.high - sound.low) * r;
           if (main) glide(main.playbackRate, pitch, now, 0.05, 0.0015);
           if (idle) glide(idle.playbackRate, sound.idlePitch * (0.9 + r * 1.3), now, 0.07, 0.002);
@@ -440,20 +412,14 @@ export function createAudio(rain: boolean) {
             glide(turbo.whistle.frequency, 1100 + boost * 1900 + r * 500, now, 0.08, 8);
             glide(turbo.band.frequency, 1600 + boost * 1800, now, 0.08, 12);
             glide(turbo.whistleGain.gain, sound.turbo * 0.0075 * boost * boost, now, 0.08, 0.0003);
-            glide(turbo.hiss.gain, sound.turbo * 0.03 * boost, now, 0.08, 0.0008);
+            glide(turbo.hiss.gain, sound.turbo * 0.006 * boost, now, 0.08, 0.0003);
           }
 
           // Gas dilepas di putaran tinggi: katup buang turbo, lalu letupan knalpot.
-          if (lastGas > 0.7 && gas < 0.3 && lastRpm > 0.5) {
-            if (turbo && boost > 0.35) blowOff(extras, now + 0.01, sound.turbo * 0.14 * boost, sound.turbo >= 0.85);
-            if (sound.pops > 0 && detail) {
-              crackleUntil = now + 0.35 + lastRpm * 0.5;
-              crackle = sound.pops * lastRpm;
-            }
-          }
-          if (now < crackleUntil && gas < 0.3) {
-            const left = (crackleUntil - now) / 0.85;
-            if (Math.random() < dt * 9 * left) pop(extras, now + Math.random() * 0.02, crackle * (0.06 + Math.random() * 0.1));
+          // Gas dilepas: satu desis turbo pendek yang lembut saja. Letupan knalpot beruntun dan desis bergetar
+          // (flutter) dihapus karena terdengar sebagai suara ganda yang berulang di akhir gas.
+          if (lastGas > 0.7 && gas < 0.3 && lastRpm > 0.5 && turbo && boost > 0.5) {
+            blowOff(extras, now + 0.01, sound.turbo * 0.05 * boost, false);
           }
           lastGas = gas;
           lastRpm = r;
@@ -463,16 +429,12 @@ export function createAudio(rain: boolean) {
           cut.gain.cancelScheduledValues(now);
           sent.delete(cut.gain);
           const near = detail || loudness > 0.18;
-          if (up) {
-            // Tenaga terputus sesaat, lalu satu letupan kecil dari knalpot.
+          // Naik gigi: tenaga terputus sesaat. Turun gigi (saat mobil melambat) dibiarkan halus: hentakan gas
+          // dan letupan di setiap gigi turun terdengar sebagai bunyi ganda yang berulang saat gas dilepas.
+          if (up && near) {
             shiftUntil = now + 0.11;
-            cut.gain.setTargetAtTime(0.35, now, 0.015);
+            cut.gain.setTargetAtTime(0.55, now, 0.015);
             cut.gain.setTargetAtTime(1, now + 0.07, 0.03);
-            if (sound.pops > 0.3 && lastRpm > 0.75 && near) pop(extras, now + 0.04, sound.pops * 0.16);
-          } else {
-            // Turun gigi: hentakan gas singkat (rev-match) dan satu letupan.
-            blipUntil = now + 0.14;
-            if (sound.pops > 0 && near) pop(extras, now + 0.12, sound.pops * 0.12);
           }
         },
       };
@@ -483,8 +445,8 @@ export function createAudio(rain: boolean) {
       roadNodes ??= makeRoad();
       const now = audio.currentTime;
       const speed = unit(state.speed);
-      roadNodes.wind.gain.setTargetAtTime(0.1 * Math.pow(speed, 2.2), now, 0.1);
-      roadNodes.windBand.frequency.setTargetAtTime(450 + speed * 1100, now, 0.1);
+      // Lapisan angin sengaja dimatikan: terdengar seperti desis yang mengganggu di atas suara mesin.
+      roadNodes.wind.gain.setTargetAtTime(0, now, 0.1);
       roadNodes.rumble.gain.setTargetAtTime((state.offroad ? 0.22 : 0.07) * Math.pow(speed, 0.7), now, 0.08);
       roadNodes.gravel.gain.setTargetAtTime(state.offroad ? 0.2 * unit(speed * 4) : 0, now, 0.05);
       const slip = unit(state.slip) * (state.offroad ? 0.2 : 1);

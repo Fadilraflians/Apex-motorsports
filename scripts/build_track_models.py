@@ -120,24 +120,39 @@ TRACK_SPECS = {
                 (108, 220), (66, 330), (53, 372), (16, 384), (-12, 372), (-24, 345), (-14, 220)],
     },
     5: {
-        # Aspal asph.010 juga menutupi runoff yang luas (La Source, Bus Stop, Raidillon), jadi garis tengah
-        # diambil dari bentuk sirkuit asli di OpenStreetMap (osm/5.json, La Source -> ... -> Chicane),
-        # diselaraskan ke model, lalu ditengahkan di koridor aspal antara kerb (kerb_new/CURB_B).
-        'method': 'osm',
-        'materials': ('asph.010',),
-        'osm': {
-            'start_way': 175178443,  # La Source
-            'transform': (-2.2755, 1.00057, 13.75, 314.1),
-            'kerbs': ('kerb_new.005', 'CURB_B.005'),
-        },
+        # Shanghai International Circuit (menggantikan Spa-Francorchamps 2009). Model: Track/shanghai_international_circuit.glb
+        # (dari Track/source/shanghai_compressed.glb). Aspal 'tarmac' juga menutupi runoff dan jalan penghubung di infield,
+        # jadi rute ditentukan waypoint yang mengikuti garis balap bercat di model (material 'raceline'):
+        # lurusan start -> T1-T3 (siput kanan) -> T4-T5 -> hairpin T6 -> T7-T8 -> T9-T10 -> T11 -> T12-T13 (siput atas)
+        # -> lurusan belakang 1,2 km -> hairpin T14 -> T15-T16 -> lurusan start. Searah jarum jam; pit lane tidak dipakai.
+        'method': 'route',
+        'materials': ('tarmac', 'raceline', 'skid', 'Line_asf'),
+        # pit lane juga beraspal 'tarmac' dan sejajar lurusan start: dikeluarkan agar rute tetap di lintasan
+        'exclude': 'track_exclude_5.json',
+        'paint': ('sha_gridlines_a',),
+        # gerbang spanduk di atas lintasan: bukan permukaan jalan (tinggi jalan tidak boleh diambil dari sini)
+        'not_road': ('sha_banner_greyframe_a', 'sha_banner_startfinish_a', 'sha_banner_pitentrance_a'),
+        # hiasan, bukan dinding: papan iklan Pirelli rebah di lereng dekat T5, tiang kecil nomor grid di aspal
+        'not_wall': ('Pirelli_NEW', 'wall8'),
+        # lebar lintasan = aspal bersambung dari garis tengah (runoff memakai material 'Out', tidak terhitung)
+        'surface_width': ('tarmac', 'raceline', 'skid', 'Line_asf', 'sha_gridlines_a'),
         'straighten': 'auto',
-        'straight_bow': 1.0,
+        'straight_bow': 1.5,
         'map_rotation': 'auto',
-        # garis start di lurusan pit, arah menuju La Source
+        'start_lights': 'core_start_lights_a',
+        # garis start di bawah gantry lampu start / spanduk start-finish, menuju T1
         'wps': [
-            (-364, -812), (-505, -1010), (-320, -875), (105, -585), (235, -330),
-            (455, 195), (585, 835), (260, 1070), (145, 315), (-105, 745),
-            (-380, 955), (-520, 995), (-645, 810), (-100, 100), (-215, -565), (-285, -695),
+            (-108.0, 380.0), (-250.0, 420.0), (-345.0, 442.5), (-405.0, 447.0), (-472.5, 420.0), (-499.5, 352.5),
+            (-480.0, 300.0), (-427.5, 282.0), (-402.0, 315.0), (-409.5, 360.0), (-387.0, 396.0), (-352.5, 387.0),
+            (-336.0, 337.5), (-360.0, 240.0), (-435.0, 180.0), (-510.0, 97.5), (-555.0, 15.0), (-592.5, -90.0),
+            (-607.5, -157.5), (-577.5, -177.0), (-532.5, -142.5), (-495.0, -82.5), (-442.5, 15.0), (-397.5, 82.5),
+            (-337.5, 120.0), (-270.0, 120.0), (-202.5, 75.0), (-165.0, -7.5), (-127.5, -52.5), (-75.0, -64.5),
+            (-30.0, -45.0), (0.0, 7.5), (25.5, 52.5), (60.0, 60.0), (97.5, 22.5), (112.5, -15.0),
+            (60.0, -105.0), (-15.0, -225.0), (-75.0, -322.5), (-112.5, -405.0), (-165.0, -397.5), (-202.5, -382.5),
+            (-232.5, -412.5), (-240.0, -472.5), (-210.0, -517.5), (-150.0, -540.0), (-90.0, -532.5), (-45.0, -495.0),
+            (60.0, -322.5), (210.0, -105.0), (360.0, 150.0), (510.0, 390.0), (600.0, 510.0), (609.0, 529.5),
+            (570.0, 537.0), (525.0, 502.5), (450.0, 420.0), (397.5, 330.0), (367.5, 277.5), (315.0, 277.5),
+            (240.0, 292.5), (170.0, 313.0), (100.0, 329.0), (30.0, 345.0),
         ],
     },
     6: {
@@ -378,6 +393,81 @@ def start_light_panels(track, xz, centre, material, reach=15.0):
     return merged
 
 
+BARRIER_WORDS = ('barrier', 'wall', 'muro', 'rail', 'recinto', 'armco', 'fence')
+
+
+def surface_reach(track, xz, materials, cell=0.5, far=14.0, not_wall=(), exclude=()):
+    """Jarak dari garis tengah ke ujung aspal bersambung (material `materials`) di kiri dan kanan tiap titik.
+    Pembatas (tembok pit, pagar, armco) selalu menghentikan pencarian walau aspal berlanjut di baliknya."""
+    import cv2
+    from scipy import ndimage as nd
+    names = [m.get('name') for m in track.materials]
+    lo = xz.min(0) - 40
+    size = np.ceil((xz.max(0) + 40 - lo) / cell).astype(int)
+    surface = np.zeros((size[1], size[0]), np.uint8)
+    for part in track.parts:
+        if part['material'] is None or names[part['material']] not in materials:
+            continue
+        tri = (part['POSITION'][part['indices']][:, :, [0, 2]] - lo) / cell
+        cv2.fillPoly(surface, list(np.round(tri * 4).astype(np.int32)), 1, shift=2)
+    surface = nd.binary_closing(surface, np.ones((3, 3)), iterations=2)
+    # Pembatas = sisi tegak bermaterial tembok/pagar yang berdiri di permukaan aspal (bukan atap/layar di atas lintasan).
+    from scipy.spatial import cKDTree
+    road_points = np.concatenate([part['POSITION'][:, [0, 1, 2]] for part in track.parts
+                                  if part['material'] is not None and names[part['material']] in materials])
+    road_tree = cKDTree(road_points[:, [0, 2]])
+    blocked = np.zeros_like(surface, np.uint8)
+    for part in track.parts:
+        name = (names[part['material']] or '').lower() if part['material'] is not None else ''
+        if not any(word in name for word in BARRIER_WORDS) or names[part['material']] in not_wall:
+            continue
+        tri3 = part['POSITION'][part['indices']]
+        normal = np.cross(tri3[:, 1] - tri3[:, 0], tri3[:, 2] - tri3[:, 0])
+        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
+        foot = tri3[:, :, 1].min(1)
+        _, nearest = road_tree.query(tri3.mean(1)[:, [0, 2]])
+        standing = (np.abs(normal[:, 1]) < 0.45) & (foot < road_points[nearest, 1] + 1.0)
+        if not standing.any():
+            continue
+        tri = np.round((tri3[standing][:, :, [0, 2]] - lo) / cell * 4).astype(np.int32)
+        cv2.polylines(blocked, list(tri), True, 1, shift=2)
+    # Area yang dikecualikan (mis. jalur pit) juga dianggap tembok.
+    for polygon in exclude:
+        cv2.fillPoly(blocked, [np.round((np.asarray(polygon, float) - lo) / cell * 4).astype(np.int32)], 1, shift=2)
+    surface &= blocked == 0
+    tangent = np.roll(xz, -1, 0) - np.roll(xz, 1, 0)
+    tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
+    side = np.column_stack([-tangent[:, 1], tangent[:, 0]])
+    steps = np.arange(0.5, far + 0.01, 0.25)
+    result = []
+    for direction in (-1.0, 1.0):
+        out = np.zeros(len(xz))
+        for i in range(len(xz)):
+            p = (xz[i] + direction * side[i] * steps[:, None] - lo) / cell
+            ci = np.clip(p[:, 0].astype(int), 0, size[0] - 1)
+            cj = np.clip(p[:, 1].astype(int), 0, size[1] - 1)
+            # aspal berakhir bila 3 m berturut-turut bukan aspal (logo/kotak grid yang dicat bukan ujung jalan)
+            on = surface[cj, ci].astype(np.int32)
+            run = np.convolve(1 - on, np.ones(12, np.int32), 'full')[11:]
+            ends = np.nonzero(((run >= 12) & (on == 0)) | (blocked[cj, ci] > 0))[0]
+            out[i] = steps[ends[0]] if len(ends) else steps[-1]
+        result.append(out)
+    return result[0], result[1]
+
+
+def centre_on_surface(track, xz, materials, rounds=3, not_wall=(), exclude=()):
+    """Geser garis ke tengah aspal bersambung (kiri = kanan), halus dan dibatasi 4 m per putaran."""
+    from scipy import ndimage as nd
+    for _ in range(rounds):
+        left, right = surface_reach(track, xz, materials, not_wall=not_wall, exclude=exclude)
+        tangent = np.roll(xz, -1, 0) - np.roll(xz, 1, 0)
+        tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
+        side = np.column_stack([-tangent[:, 1], tangent[:, 0]])
+        shift = nd.gaussian_filter1d(np.clip((right - left) / 2, -4, 4), 6, mode='wrap')
+        xz = resample(xz + side * shift[:, None], SPACING)
+    return xz
+
+
 def build_course(track_id, track):
     spec = TRACK_SPECS[track_id]
     surfaces = Surfaces(track, not_road=spec.get('not_road', ()))
@@ -469,10 +559,13 @@ def build_course(track_id, track):
         runs = np.split(outside, np.where(np.diff(outside) > 1)[0] + 1) if len(outside) else []
         print('   di luar koridor (rentang titik):', [(int(r[0]), int(r[-1])) for r in runs if len(r) > 3])
         print(f'   koridor bergaris tepi dua sisi {np.mean(pen == 0):.0%}, satu sisi {np.mean(pen == 1):.0%}, tanpa {np.mean(pen == 2):.0%}')
+    if spec.get('surface_width'):
+        xz = orient(centre_on_surface(track, xz, spec['surface_width'], not_wall=spec.get('not_wall', ()), exclude=exclude), wps[0], wps[1])
+        xz, _ = straighten_auto(xz, max_bow=spec.get('straight_bow', 3.0))
     CACHE.mkdir(exist_ok=True)
     draw_map(track_id, grid, masks, path=xz, points=wps, out=CACHE / f'final{track_id}.png')
     heights, centre, left, right, normal = road_profile(surfaces, xz, width_mask, grid, LATERAL)
-    wall_left, wall_right = wall_distances(track, xz, centre, normal)
+    wall_left, wall_right = wall_distances(track, xz, centre, normal, not_wall=spec.get('not_wall', ()))
     left = np.clip(smooth_loop(left[:, None], 3)[:, 0], 4.5, 22)
     right = np.clip(smooth_loop(right[:, None], 3)[:, 0], 4.5, 22)
     if band_materials:
@@ -496,6 +589,15 @@ def build_course(track_id, track):
             filled = nd.gaussian_filter1d(nd.minimum_filter1d(filled, 5, mode='wrap'), 2, mode='wrap')
             values[:] = np.clip(filled, 3.5, 12)
         print('   garis tepi ditemukan di', f'{np.isfinite(sl + sr).mean():.0%}', 'titik; lebar median', float(np.median(left + right)))
+    if spec.get('surface_width'):
+        from scipy import ndimage as nd
+        reach_left, reach_right = surface_reach(track, xz, spec['surface_width'], not_wall=spec.get('not_wall', ()), exclude=exclude)
+        for values, edge in ((left, reach_left), (right, reach_right)):
+            # median: celah sempit antar material (kotak grid, sambungan) tidak membuat lintasan menyempit sesaat
+            filled = nd.gaussian_filter1d(nd.median_filter(edge, 11, mode='wrap'), 2, mode='wrap')
+            values[:] = np.clip(filled, 3.5, 11.5)
+        print(f'   lebar aspal: median {np.median(left + right):.1f} m, min {(left + right).min():.1f} m, '
+              f'selisih kiri-kanan median {np.median(np.abs(left - right)):.1f} m')
     if osm_stripes is not None:
         from track_osm import corridor_widths
         left, right, found = corridor_widths(track, xz, spec, osm_stripes, exclude)
