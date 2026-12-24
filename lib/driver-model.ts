@@ -7,8 +7,14 @@ import type { Driver } from './drivers';
 export type Wheel = { c: number[]; grip: number[][]; tilt: number };
 /** Kursi per mobil dalam ruang mobil yang dipusatkan: roda di y=0, sisi terpanjang 4, depan +z. */
 export type Seat = { x: number; y: number; z: number; s: number; wheel?: Wheel };
-type Joints = { shoulder: number[]; elbow: number[]; grip: number[] };
+type Joints = { shoulder: number[]; elbow: number[]; wrist?: number[]; grip: number[] };
 type Kit = { scene: any; hip: number[]; arms: Record<'left' | 'right', Joints>; seats: Record<string, Seat> };
+
+/** Sumbu putar setir (ruang kursi, menunjuk ke depan menjauhi driver); tilt = puncak setir condong ke depan (derajat). */
+export function steeringAxis(THREE: any, tilt: number) {
+  const t = (tilt * Math.PI) / 180;
+  return new THREE.Vector3(0, -Math.sin(t), Math.cos(t));
+}
 
 // Mobil tanpa data kursi: perkiraan umum kabin mobil sport (kursi kiri, sedikit di belakang tengah).
 const FALLBACK_SEAT: Seat = { x: 0.32, y: 0.225, z: 0.1, s: 0.32 };
@@ -114,11 +120,17 @@ const ARM_PARTS = {
   left: { upper: 'Object_24', lower: ['Object_22', 'Object_20'] },
 } as const;
 
+// Posisi telapak di antara pergelangan (0) dan ujung genggaman (1).
+const PALM = 0.7;
+
 /** Lengan yang bisa diarahkan: pivot di bahu (lengan atas) dan siku (lengan bawah + tangan). */
 function rigArm(THREE: any, object: any, joints: Joints, parts: { upper: string; lower: readonly string[] }, side: number) {
   const S = new THREE.Vector3(...joints.shoulder);
   const E = new THREE.Vector3(...joints.elbow);
+  // Titik yang diarahkan ke setir = telapak tangan (bukan ujung jari): jari melingkari setir, sarung tangan
+  // tidak lagi menggantung di depan setir.
   const G = new THREE.Vector3(...joints.grip);
+  if (joints.wrist) G.lerp(new THREE.Vector3(...joints.wrist), 1 - PALM);
   const shoulder = new THREE.Group();
   const elbow = new THREE.Group();
   shoulder.position.copy(S);
@@ -181,6 +193,11 @@ export async function createDriverModel(THREE: any, driver: Driver) {
     left: rigArm(THREE, object, arms.left, ARM_PARTS.left, -1),
   } : null;
 
+  // Setir mobil tempat driver duduk (ruang kursi), untuk memutar tangan bersama setir.
+  let wheel: { c: any; grips: any[]; axis: any; toModel: (p: number[]) => any } | null = null;
+  let turned = 0;
+  const spun = new THREE.Vector3();
+
   /** Taruh di kursi mobil `file`; unit = satuan induk per satuan kursi (sisi terpanjang mobil = 4). */
   const seat = (file: string, unit: number) => {
     const place = seats[file] ?? FALLBACK_SEAT;
@@ -197,7 +214,24 @@ export async function createDriverModel(THREE: any, driver: Driver) {
     const grip = place.wheel?.grip;
     reach?.left?.(grip ? toModel(grip[0]) : null);
     reach?.right?.(grip ? toModel(grip[1]) : null);
+    wheel = place.wheel ? {
+      c: new THREE.Vector3(...place.wheel.c),
+      grips: place.wheel.grip.map(g => new THREE.Vector3(...g)),
+      axis: steeringAxis(THREE, place.wheel.tilt),
+      toModel,
+    } : null;
+    turned = 0;
     return place;
+  };
+  /** Putar setir `angle` radian (positif = searah jarum jam dilihat driver): kedua tangan ikut berputar. */
+  const steer = (angle: number) => {
+    if (!wheel || !reach || Math.abs(angle - turned) < 0.004) return;
+    turned = angle;
+    const sides = [reach.left, reach.right];
+    wheel.grips.forEach((g: any, i: number) => {
+      spun.copy(g).sub(wheel!.c).applyAxisAngle(wheel!.axis, angle).add(wheel!.c);
+      sides[i]?.(wheel!.toModel(spun.toArray()));
+    });
   };
   const head = [...HEAD_PARTS.map(name => object.getObjectByName(name)), object.getObjectByName('ponytail')].filter(Boolean);
   /** Kamera POV: kepala tidak digambar, badan dan tangan di setir tetap terlihat. */
@@ -207,7 +241,7 @@ export async function createDriverModel(THREE: any, driver: Driver) {
     object.updateMatrix();
     return target.set(EYE[0], EYE[1], EYE[2]).applyMatrix4(object.matrix);
   };
-  return { object, seat, setPov, eye };
+  return { object, seat, setPov, eye, steer };
 }
 
 type StandingKit = { scene: any; floor: number; height: number; seatedToStanding: number[]; grip?: number[]; gripUp?: number[] };

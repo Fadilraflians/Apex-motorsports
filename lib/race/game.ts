@@ -1,6 +1,7 @@
 /* Jalannya balapan: fisika mobil pemain, lawan, hitung mundur, kamera, dan peta kecil. */
 import { carUrl, createCar } from '@/lib/car-loader';
 import { createDriverModel, loadDriverKit } from '@/lib/driver-model';
+import { detachSteeringWheel } from './steering-wheel';
 import { driverById } from '@/lib/drivers';
 import { layouts } from '@/lib/track-layouts';
 import { loadTrackScene } from '@/lib/load-track';
@@ -80,9 +81,11 @@ export type Hud = {
 
 export type Control = 'gas' | 'brake' | 'left' | 'right';
 
-export const CAMERAS = ['Belakang dekat', 'Belakang jauh', 'Kap mesin', 'Helikopter', 'Kokpit', 'POV driver'];
+export const CAMERAS = ['Belakang dekat', 'Belakang jauh', 'Kap mesin', 'Helikopter', 'POV driver'];
 /** Kamera dari mata driver di dalam kabin mobil asli. */
-const POV = 5;
+const POV = 4;
+/** Putaran setir maksimum (radian) saat kemudi penuh. */
+const STEER_LOCK = 1.25;
 const KEYS: Record<string, Control> = {
   ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake',
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
@@ -147,7 +150,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const rainy = lookFor(options.weather).rain;
 
   const touchDevice = window.matchMedia('(pointer: coarse)').matches;
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
+  // MSAA hanya di layar berkepadatan rendah (1x). Di HP dan laptop ber-DPR 1.5+ pikselnya sudah rapat, sedangkan
+  // MSAA pada resolusi itu memakan GPU paling banyak: tanpa MSAA bingkai lambat (>50 ms) tinggal sekitar separuh.
+  const antialias = Math.min(window.devicePixelRatio || 1, touchDevice ? 2 : 1.5) < 1.25;
+  const renderer = new THREE.WebGLRenderer({ antialias, powerPreference: 'high-performance', stencil: false });
   // HP: layarnya 2-3x lebih padat dari piksel CSS. Dulu dirender 1x lalu diperbesar (buram); sekarang sampai
   // 2x (lebih dari itu tidak terlihat bedanya di layar HP). Skala resolusi dinamis di bawah menurunkannya
   // bila GPU tidak sanggup, tapi tidak pernah di bawah 1x piksel CSS.
@@ -162,46 +168,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   room.dispose?.();
   // Jarak pandang sedikit di balik kabut: bagian sirkuit yang lebih jauh tidak digambar sama sekali.
   const camera = new THREE.PerspectiveCamera(62, 1, 0.4, 2200);
-  const cockpit = new THREE.Group();
-  cockpit.visible = false;
-  const cockpitBlack = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.72, metalness: 0.22 });
-  const cockpitRed = new THREE.MeshStandardMaterial({ color: 0xd51525, roughness: 0.55, metalness: 0.2 });
-  // Lengan dan sarung tangan di kamera kokpit mengikuti livery driver pemain.
-  const playerDriver = driverById(options.player.driverId);
-  const skin = new THREE.MeshStandardMaterial({ color: playerDriver.glove, roughness: 0.82 });
-  const sleeve = new THREE.MeshStandardMaterial({ color: playerDriver.suit, roughness: 0.78 });
-  const cockpitPart = (geometry: any, material: any, position: [number, number, number]) => {
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(...position);
-    mesh.frustumCulled = false;
-    cockpit.add(mesh);
-    return mesh;
-  };
-  cockpitPart(new THREE.BoxGeometry(1.35, 0.16, 0.38), cockpitBlack, [0, -0.49, -0.92]);
-  cockpitPart(new THREE.BoxGeometry(0.78, 0.035, 0.08), cockpitRed, [0, -0.405, -0.82]);
-  const steeringWheel = cockpitPart(new THREE.TorusGeometry(0.235, 0.027, 12, 48), cockpitBlack, [0, -0.275, -0.72]);
-  cockpitPart(new THREE.BoxGeometry(0.035, 0.27, 0.04), cockpitBlack, [0, -0.265, -0.72]);
-  cockpitPart(new THREE.BoxGeometry(0.3, 0.035, 0.04), cockpitBlack, [0, -0.39, -0.72]);
-  cockpitPart(new THREE.CylinderGeometry(0.057, 0.057, 0.055, 24), cockpitRed, [0, -0.275, -0.75]).rotation.x = Math.PI / 2;
-  const segment = (material: any, from: [number, number, number], to: [number, number, number], radius: number) => {
-    const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
-    const mesh = cockpitPart(new THREE.CapsuleGeometry(radius, a.distanceTo(b), 5, 10), material, [0, 0, 0]);
-    mesh.position.copy(a).add(b).multiplyScalar(0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize());
-    return mesh;
-  };
-  for (const side of [-1, 1]) {
-    const wrist: [number, number, number] = [side * 0.16, -0.105, -0.725];
-    segment(sleeve, [side * 0.49, -0.53, -0.83], [side * 0.28, -0.35, -0.76], 0.075);
-    segment(sleeve, [side * 0.28, -0.35, -0.76], wrist, 0.052);
-    cockpitPart(new THREE.SphereGeometry(0.075, 16, 12), skin, wrist);
-    for (let finger = 0; finger < 4; finger++) {
-      const x = side * (0.115 + finger * 0.026);
-      segment(skin, [x, -0.105, -0.77], [x - side * 0.012, -0.18, -0.75], 0.018);
-    }
-    segment(skin, [side * 0.11, -0.09, -0.72], [side * 0.07, -0.17, -0.72], 0.02);
-  }
-  camera.add(cockpit);
   const arena = createArena(THREE, renderer, track, options.weather);
   // Panel lampu start di gantry model (panel kecil seperti kotak marshal diabaikan).
   const startLights = createStartLights(THREE, arena.scene, (courseData.startLights ?? []).filter(panel => panel.width >= 2.5));
@@ -234,7 +200,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     raceWheels.forEach(wheels => wheels.dispose());
     raceModels.forEach(model => model.dispose());
     shadowTexture?.dispose();
-    disposeTree(cockpit);
     world.dispose();
     environment.dispose();
     pmrem.dispose();
@@ -315,6 +280,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     bodies[index].group.add(item.object);
   });
   const playerDriverModel = made[entrants.length - 1] ?? null;
+  // Setir mobil pemain ikut berputar (terlihat jelas di kamera POV); tangan driver mengikutinya.
+  const playerWheel = (await loadDriverKit().catch(() => null))?.seats[entrants[entrants.length - 1].file]?.wheel;
+  const playerSteering = playerWheel
+    ? detachSteeringWheel(THREE, bodies[bodies.length - 1].group, models[models.length - 1].object, playerWheel, CAR_LENGTH / 4)
+    : null;
   const playerSeated = playerDriverModel?.object ?? null;
   const showDrivers = options.showDrivers === true;
 
@@ -903,16 +873,18 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const touring = phase === 'countdown' && tour > 0;
     const intro = phase === 'countdown' && (touring || countdown < 3.2);
     const povNow = cameraMode === POV && !intro && playerDriverModel !== null;
-    cockpit.visible = (cameraMode === 4 || (cameraMode === POV && !playerDriverModel)) && !intro;
-    // Kamera kokpit dan kap berada di kepala driver: sembunyikan driver pemain agar tidak menghalangi.
+    // Kamera kap berada di kepala driver: sembunyikan driver pemain agar tidak menghalangi.
     // Kamera POV ada di dalam helm: hanya kepalanya yang disembunyikan, badan dan tangan di setir tetap tampak.
     if (playerSeated) {
-      playerSeated.visible = povNow || (showDrivers && (intro || !(cameraMode === 2 || cameraMode === 4)));
+      playerSeated.visible = povNow || (showDrivers && (intro || cameraMode !== 2));
       if (povNow !== pov) playerDriverModel!.setPov(povNow);
     }
     pov = povNow;
-    audio.setView(cockpit.visible || povNow);
-    steeringWheel.rotation.z = -steer * 0.48;
+    // Setir dan tangan: kemudi ke kiri (steer positif) = setir berputar berlawanan jarum jam dilihat driver.
+    const wheelAngle = intro ? 0 : -steer * STEER_LOCK;
+    playerSteering?.set(wheelAngle);
+    playerDriverModel?.steer(wheelAngle);
+    audio.setView(cameraMode === POV && !intro);
     let fov = 60 + speed * 18;
     if (touring) {
       // Tur pembuka: terbang satu putaran penuh di atas lintasan, menatap jalan di depan, lalu berakhir
@@ -972,7 +944,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       group.localToWorld(look);
       up.set(0, 1, 0).applyQuaternion(group.quaternion);
       fov = 72 + speed * 8;
-    } else if (cameraMode === 4 || cameraMode === POV) {
+    } else if (cameraMode === POV) {
       const h = player.body.height;
       eye.set(car.x + sin * 0.22, car.y + h * 0.76, car.z + cos * 0.22);
       look.set(eye.x + sin * 120, eye.y - 1.2 + slope * 120, eye.z + cos * 120);
@@ -986,7 +958,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     // Guncangan kamera setelah benturan: getaran halus (gabungan beberapa gelombang, bukan acak kasar)
     // yang cepat mereda. Di kabin kepala yang terhentak, jadi arah pandang ikut bergoyang.
     if (shake > 0.004 && !intro && cameraMode !== 3) {
-      const inside = povNow || cameraMode === 2 || cameraMode === 4;
+      const inside = povNow || cameraMode === 2 || cameraMode === POV;
       const amount = Math.pow(shake, 1.5) * (inside ? 0.06 : 0.28);
       const t = time;
       const ox = (Math.sin(t * 53) + 0.6 * Math.sin(t * 89 + 1.3)) * amount;
