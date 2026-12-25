@@ -172,10 +172,10 @@ export function createAudio(_rain: boolean) {
           // Mobil jauh terdengar lebih redam, seperti aslinya.
           const distance = detail ? 1 : 0.35 + 0.65 * Math.sqrt(unit(level * 2));
           const open = Math.min(9000, sound.bright);
-          glide(muffler.frequency, (900 + (open - 900) * (0.18 + r * 0.42 + gas * 0.4)) * distance, now, 0.06, 12);
+          glide(muffler.frequency, (900 + (open - 900) * (0.3 + r * 0.35 + gas * 0.35)) * distance, now, 0.06, 12);
           if (detail) glide(rasp.gain, gas * (1.5 + r * 4), now, 0.08, 0.05);
           // Gas penuh lebih keras dan penuh; gas lepas lebih pelan tapi tetap terdengar (tanpa letupan).
-          glide(output.gain, 0.75 * spec.volume * sound.volume * level * (0.42 + gas * 0.38 + r * 0.2), now, 0.06, 0.002);
+          glide(output.gain, 0.75 * spec.volume * sound.volume * level * (0.52 + gas * 0.3 + r * 0.18), now, 0.06, 0.002);
           glide(panner.pan, Math.max(-1, Math.min(1, pan)), now, 0.1, 0.01);
         },
         // Pindah gigi terdengar dari turunnya rpm saja: tidak ada potongan suara atau letupan tambahan.

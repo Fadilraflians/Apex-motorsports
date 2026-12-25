@@ -1193,7 +1193,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   /* ---------- Putaran roda dan suara mesin ---------- */
   const animateCars = (dt: number) => {
     if (dt <= 0) return;
-    for (const racer of racers) {
+    racers.forEach((racer, slot) => {
       // Lawan yang jauh dari kamera (beberapa piksel saja) tidak digambar: grid besar tetap ringan.
       if (!racer.you) {
         const distance = Math.hypot(racer.x - camera.position.x, racer.z - camera.position.z);
@@ -1251,9 +1251,18 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         : Math.max(0.08, speed / (gear * gearSize));
       // Kopling selip: mesin sudah meraung sebelum mobilnya melaju.
       if (gear === 1) rpm = Math.max(rpm, 0.08 + racer.throttle * (phase === 'countdown' ? 0.67 : 0.42));
+      // Di grid (sejak lampu start mulai, setelah tur pembuka) semua mesin hidup: langsam tinggi dan sesekali
+      // digeber seperti grid sungguhan. Langsam biasa (~1000 rpm) bernada terlalu rendah untuk speaker laptop/HP,
+      // jadi dulu mesin baru terdengar setelah digas.
+      let voiceGas = racer.throttle;
+      if (phase === 'countdown' && tour <= 0) {
+        const blip = racer.you ? 0 : Math.max(0, Math.sin(time * (1.7 + (slot % 5) * 0.31) + slot * 2.3)) ** 8 * 0.32;
+        rpm = Math.max(rpm, 0.2 + blip + 0.015 * Math.sin(time * 9 + slot));
+        voiceGas = Math.max(voiceGas, 0.32 + blip * 1.5);
+      }
 
       if (racer.you) {
-        racer.voice.set(rpm, racer.throttle);
+        racer.voice.set(rpm, voiceGas);
         const racing = phase === 'racing';
         audio.road({
           speed: speed / top,
@@ -1268,9 +1277,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         const distance = Math.hypot(dx, dz);
         const near = clamp(1 - distance / HEARING, 0, 1);
         const right = -dx * Math.cos(cameraHeading) + dz * Math.sin(cameraHeading);
-        racer.voice.set(rpm, racer.throttle, 0.5 * near * near, (0.8 * right) / Math.max(distance, 8));
+        racer.voice.set(rpm, voiceGas, 0.5 * near * near, (0.8 * right) / Math.max(distance, 8));
       }
-    }
+    });
   };
 
   /* ---------- Peta kecil ---------- */
