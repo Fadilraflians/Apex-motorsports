@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import AppSplash from '@/components/app-splash';
 import ForceLandscape from '@/components/force-landscape';
 import { GameProvider } from '@/components/game-state';
+import LanguageSync from '@/components/language-sync';
 import MenuMusic from '@/components/menu-music';
 import { PwaProvider } from '@/components/pwa';
 import TopBar from '@/components/top-bar';
@@ -48,6 +49,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <AppSplash />
         <PwaProvider>
           <GameProvider>
+            <LanguageSync />
             <MenuMusic />
             <TopBar />
             {children}

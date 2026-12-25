@@ -45,6 +45,8 @@ export function createAudio(_rain: boolean) {
     };
   }
   const audio = context;
+  // Langsung coba berjalan: pemain sudah menekan tombol mulai balapan, jadi browser biasanya mengizinkan.
+  audio.resume().catch(() => {});
 
   const gainNode = (value = 0) => {
     const node = audio.createGain();

@@ -1,5 +1,6 @@
 'use client';
 
+import type { Language } from '@/lib/i18n';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { driverById, drivers } from '@/lib/drivers';
 import { cars, difficultyById, LAP_CHOICES, RACER_CHOICES, paintColors, tracks, WEATHERS, type Difficulty } from '@/lib/game-data';
@@ -41,8 +42,10 @@ type Selection = {
   steerMode: SteerMode;
   /** Panel klasemen saat balapan terbuka. */
   standingsOpen: boolean;
-  /** Komentator balapan (suara dan teks) menyala. */
+  /** Komentator balapan (suara) menyala. */
   commentator: boolean;
+  /** Bahasa menu, teks, dan komentator. */
+  language: Language;
 };
 
 export type SteerMode = 'tombol' | 'setir' | 'gyro';
@@ -54,7 +57,7 @@ const MAX_UPGRADE_LEVEL = 3;
 const UPGRADE_AMOUNT = 4;
 const STAT_KEYS: UpgradeStat[] = ['speed', 'acceleration', 'handling'];
 const emptyUpgrades = (): UpgradeLevels => ({ speed: 0, acceleration: 0, handling: 0 });
-const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL', graphics: 'STANDAR', racers: 4, steerMode: 'tombol', standingsOpen: true, commentator: true };
+const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL', graphics: 'STANDAR', racers: 4, steerMode: 'tombol', standingsOpen: true, commentator: true, language: 'id' };
 
 function readUpgrades(value: unknown): Record<string, UpgradeLevels> {
   if (!value || typeof value !== 'object') return {};
@@ -118,6 +121,7 @@ function useSelection() {
           steerMode: STEER_MODES.includes(saved.steerMode) ? saved.steerMode : defaults.steerMode,
           standingsOpen: saved.standingsOpen !== false,
           commentator: saved.commentator !== false,
+          language: saved.language === 'en' ? 'en' : 'id',
         });
       }
     } catch {
@@ -199,6 +203,7 @@ function useSelection() {
       steerMode: selection.steerMode,
       standingsOpen: selection.standingsOpen,
       commentator: selection.commentator,
+      language: selection.language,
       sound: selection.sound,
       music: selection.music,
       raceLoaded,

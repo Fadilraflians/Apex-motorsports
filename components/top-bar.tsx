@@ -1,5 +1,6 @@
 'use client';
 
+import { LANGUAGES } from '@/lib/i18n';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -18,7 +19,7 @@ const pages = [
 
 export default function TopBar() {
   const path = usePathname();
-  const { sound, music, update, updateMusic, driver, autoGas, autoSteer, steerMode, commentator } = useGame();
+  const { sound, music, update, updateMusic, driver, autoGas, autoSteer, steerMode, commentator, language } = useGame();
   const { canInstall, ios, android, inApp, installed, install } = useInstall();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
@@ -105,6 +106,14 @@ export default function TopBar() {
         </button>
         <div className="settings-popover" id="audio-settings" role="dialog" aria-label="Pengaturan suara" hidden={!settingsOpen}>
           <b className="settings-title">Pengaturan</b>
+        <b className="settings-title">Bahasa</b>
+        <div className="language-picker" role="radiogroup" aria-label="Bahasa">
+          {LANGUAGES.map(item => (
+            <button key={item.id} role="radio" aria-checked={language === item.id} className={language === item.id ? 'on' : ''} onClick={() => update({ language: item.id })} data-no-translate>
+              <b>{item.id.toUpperCase()}</b> {item.label}
+            </button>
+          ))}
+        </div>
         <button className="settings-row" onClick={() => updateMusic(!music)} aria-pressed={music} aria-label={`Musik ${music ? 'on' : 'off'}`}>
           <span aria-hidden="true">♪</span> Musik {music ? 'on' : 'off'}
         </button>

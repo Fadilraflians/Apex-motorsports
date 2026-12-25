@@ -912,6 +912,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const goal = () => options.laps * course.length;
 
   const step = (dt: number) => {
+    // Mesin hidup sejak di grid: konteks audio yang masih tertahan aturan autoplay dinyalakan tanpa menunggu gas
+    // (murah: hanya memanggil resume() bila konteksnya belum berjalan).
+    if (tour <= 0 && !paused) audio.resume();
     if (phase === 'countdown') {
       if (tour > 0) {
         tour = Math.max(0, tour - dt);
@@ -1544,6 +1547,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   window.addEventListener('pointermove', lookMove);
   window.addEventListener('pointerup', lookUp);
   window.addEventListener('pointercancel', lookUp);
+  // Klik/sentuh apa pun di layar juga menyalakan suara (bukan hanya tombol gas).
+  const wake = () => audio.resume();
+  window.addEventListener('pointerdown', wake, true);
   window.addEventListener('keydown', keydown);
   window.addEventListener('keyup', keyup);
   window.addEventListener('blur', release);
@@ -1800,6 +1806,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     window.removeEventListener('pointermove', lookMove);
     window.removeEventListener('pointerup', lookUp);
     window.removeEventListener('pointercancel', lookUp);
+    window.removeEventListener('pointerdown', wake, true);
     window.removeEventListener('keydown', keydown);
     window.removeEventListener('keyup', keyup);
     window.removeEventListener('blur', release);

@@ -9,7 +9,7 @@ import { useGame } from './game-state';
 import PodiumViewer from './podium-viewer';
 import { GyroSteer, ScreenWheel } from './race-steer';
 import SteerPicker from './steer-picker';
-import { CommentaryCaption, useCommentator } from './race-commentator';
+import { useCommentator } from './race-commentator';
 
 // Lawan diutamakan dari mobil berkas ringan (cepat dimuat); grid besar memakai mobil lain lalu mengulang.
 const RIVAL_CARS = [
@@ -55,7 +55,7 @@ const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(3).padStart(6, '0')}`;
 
 export default function RaceArena({ onExit }: { onExit: () => void }) {
-  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera, steerMode, standingsOpen, commentator } = useGame();
+  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera, steerMode, standingsOpen, commentator, language } = useGame();
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
@@ -180,7 +180,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     const on = race.current?.toggleAutopilot();
     if (on !== undefined) update({ autoGas: on, autoSteer: on });
   };
-  const commentary = useCommentator(hud, commentator, { track: setup.track.name, laps: setup.laps });
+  useCommentator(hud, commentator, { trackId: setup.track.id, laps: setup.laps, language });
   const fullscreen = () => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else frame.current?.requestFullscreen().catch(() => {});
@@ -261,7 +261,6 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
       <div className="arena-view" ref={host} onPointerDown={() => hud?.touring && race.current?.skipIntro()} />
 
       <div className={`hud ${playing ? '' : 'hud-hidden'}`}>
-        <CommentaryCaption line={commentary} />
         <div className={`hud-card hud-place ${hud?.position === 1 ? 'leader' : ''}`}>
           <div className="hud-pos">
             <span>Posisi</span>
@@ -466,6 +465,11 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
                       onClick={press(() => { const muted = race.current?.toggleMuted(); if (muted !== undefined) update({ sound: !muted }); })} />
                     <Toggle on={commentator} icon="M9 3h6v11a3 3 0 0 1-6 0zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" title="Komentator" hint="Komentar langsung saat balapan"
                       onClick={press(() => update({ commentator: !commentator }))} />
+                    <button className="arena-toggle plain" onClick={press(() => update({ language: language === 'id' ? 'en' : 'id' }))}>
+                      <Icon d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3.5 9h17M3.5 15h17M12 3c2.5 2.6 3.6 5.6 3.6 9s-1.1 6.4-3.6 9c-2.5-2.6-3.6-5.6-3.6-9s1.1-6.4 3.6-9z" />
+                      <span><b>Bahasa</b><small data-no-translate>{language === 'id' ? 'Bahasa Indonesia' : 'English'}</small></span>
+                      <em className="arena-lang" data-no-translate>{language.toUpperCase()}</em>
+                    </button>
                     <button className="arena-toggle plain" onClick={press(fullscreen)}>
                       <Icon d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
                       <span><b>Layar penuh</b><small>Masuk atau keluar</small></span>

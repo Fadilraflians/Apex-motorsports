@@ -1,106 +1,129 @@
 'use client';
 
-/* Komentator balapan: membaca keadaan HUD dan mengomentari momen penting (start, menyalip, disalip, memimpin,
-   lap baru, lap terakhir, lap tercepat, finis). Suara memakai Web Speech API (bahasa Indonesia bila tersedia),
-   teksnya juga tampil sebagai teks berjalan di layar, jadi tetap terbaca bila perangkat tidak punya suara. */
-import { useEffect, useRef, useState } from 'react';
+/* Komentator balapan (hanya suara, tanpa teks di layar): membaca keadaan HUD dan mengomentari momen penting
+   (start, menyalip, disalip, memimpin, lap baru, lap terakhir, lap tercepat, finis) dalam bahasa pilihan.
+
+   Suara: rekaman komentator pria (public/audio/commentary/{bahasa}/{kunci}.mp3, dibuat dengan
+   scripts/generate_commentary.mjs) bila tersedia; jika tidak, suara pria dari browser (Web Speech API). */
+import { useEffect, useRef } from 'react';
 import type { Hud } from '@/lib/race/game';
+import type { Language } from '@/lib/i18n';
+import LINES from '@/lib/commentary-lines.json';
 
-type Line = { id: number; text: string; tone: 'info' | 'good' | 'bad' | 'hot' };
-
+type Key = keyof typeof LINES.id;
 const pick = <T,>(items: T[]) => items[Math.floor(Math.random() * items.length)];
-const ordinal = (n: number) => `P${n}`;
-const lapTime = (t: number) => {
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
-  return m ? `${m} menit ${s.toFixed(1).replace('.', ',')} detik` : `${s.toFixed(1).replace('.', ',')} detik`;
+
+/** Klip rekaman yang tersedia per bahasa (manifest.json), dimuat sekali. */
+const manifests = new Map<Language, Promise<Set<string>>>();
+const manifest = (language: Language) => {
+  let found = manifests.get(language);
+  if (!found) {
+    found = fetch(`/audio/commentary/${language}/manifest.json`)
+      .then(response => (response.ok ? response.json() : { keys: [] }))
+      .then((data: { keys?: string[] }) => new Set(data.keys ?? []))
+      .catch(() => new Set<string>());
+    manifests.set(language, found);
+  }
+  return found;
 };
 
-function voiceFor(synth: SpeechSynthesis) {
-  const voices = synth.getVoices();
-  return voices.find(v => /^id(-|_|$)/i.test(v.lang)) ?? voices.find(v => /indonesia/i.test(v.name)) ?? null;
+/** Suara pria dari browser untuk bahasa itu (cadangan bila rekaman belum ada). */
+function maleVoice(synth: SpeechSynthesis, language: Language) {
+  const voices = synth.getVoices().filter(v => v.lang.toLowerCase().startsWith(language));
+  const male = /ardi|andika|guy|ryan|thomas|george|daniel|david|mark|james|brian|christopher|eric|roger|male|pria/i;
+  const voice = voices.find(v => male.test(v.name) && /natural|online|neural/i.test(v.name))
+    ?? voices.find(v => male.test(v.name))
+    ?? (language === 'en' ? synth.getVoices().find(v => /en-GB/i.test(v.lang) && male.test(v.name)) : undefined);
+  return voice ? { voice, male: true } : { voice: voices[0] ?? null, male: false };
 }
 
-export function useCommentator(hud: Hud | null, enabled: boolean, info: { track: string; laps: number }) {
-  const [line, setLine] = useState<Line | null>(null);
+export function useCommentator(hud: Hud | null, enabled: boolean, info: { trackId: number; laps: number; language: Language }) {
   const memory = useRef({
     welcomed: false, lights: false, started: false, position: 0, stable: 0, said: 0, lap: 0, best: null as number | null,
-    finished: false, wrong: 0, pressure: 0, chase: 0, lead: false, candidate: 0, since: 0, count: 0,
+    finished: false, wrong: 0, pressure: 0, chase: 0, candidate: 0, since: 0,
   });
-  const queue = useRef<{ text: string; tone: Line['tone']; urgent: boolean }[]>([]);
+  const queue = useRef<{ key: Key; urgent: boolean }[]>([]);
   const speaking = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
+  const current = useRef<HTMLAudioElement | null>(null);
+  const live = useRef({ enabled, language: info.language });
+  live.current = { enabled, language: info.language };
+  const clips = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let dead = false;
+    manifest(info.language).then(keys => { if (!dead) clips.current = keys; });
+    return () => { dead = true; };
+  }, [info.language]);
 
   const synth = typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null;
 
+  const stop = () => {
+    queue.current = [];
+    synth?.cancel();
+    current.current?.pause();
+    current.current = null;
+    speaking.current = false;
+  };
+
   const next = () => {
-    if (speaking.current || !enabledRef.current) return;
+    if (speaking.current || !live.current.enabled) return;
     const item = queue.current.shift();
     if (!item) return;
     speaking.current = true;
-    const id = ++memory.current.count;
-    setLine({ id, text: item.text, tone: item.tone });
+    const language = live.current.language;
     let done = false;
     const finish = () => {
       if (done) return;
       done = true;
+      clearTimeout(fallback);
       speaking.current = false;
-      if (timer.current) clearTimeout(timer.current);
-      // Teks tetap tampil sebentar setelah selesai diucapkan.
-      timer.current = setTimeout(() => {
-        setLine(current => (current?.id === id ? null : current));
-        next();
-      }, 900);
+      current.current = null;
+      setTimeout(next, 350);
     };
-    // Cadangan bila suara tidak tersedia/tidak berbunyi: teks tampil sesuai panjangnya.
-    const fallback = setTimeout(finish, 1400 + item.text.length * 60);
-    if (synth) {
-      try {
-        const utter = new SpeechSynthesisUtterance(item.text);
-        const voice = voiceFor(synth);
-        if (voice) utter.voice = voice;
-        utter.lang = voice?.lang ?? 'id-ID';
-        utter.rate = item.urgent ? 1.18 : 1.08;
-        utter.pitch = 1.05;
-        utter.volume = 1;
-        utter.onend = () => { clearTimeout(fallback); finish(); };
-        utter.onerror = () => { clearTimeout(fallback); finish(); };
-        synth.speak(utter);
-      } catch {
-        /* teks saja */
-      }
+    const text = (LINES[language] as Record<string, string>)[item.key] ?? '';
+    const fallback = setTimeout(finish, 2500 + text.length * 90);
+    if (clips.current.has(item.key)) {
+      const audio = new Audio(`/audio/commentary/${language}/${item.key}.mp3`);
+      audio.volume = 1;
+      audio.onended = finish;
+      audio.onerror = finish;
+      current.current = audio;
+      audio.play().catch(finish);
+      return;
+    }
+    if (!synth) return finish();
+    try {
+      const utter = new SpeechSynthesisUtterance(text);
+      const { voice, male } = maleVoice(synth, language);
+      if (voice) utter.voice = voice;
+      utter.lang = voice?.lang ?? (language === 'en' ? 'en-GB' : 'id-ID');
+      // Gaya komentator balap: cepat dan bersemangat; suara wanita diturunkan nadanya bila tak ada suara pria.
+      utter.rate = item.urgent ? 1.2 : 1.1;
+      utter.pitch = male ? 0.9 : 0.6;
+      utter.volume = 1;
+      utter.onend = finish;
+      utter.onerror = finish;
+      synth.speak(utter);
+    } catch {
+      finish();
     }
   };
 
-  const say = (text: string, tone: Line['tone'] = 'info', urgent = false) => {
-    if (!enabledRef.current) return;
-    if (urgent) {
-      // Momen penting menggantikan antrean komentar biasa yang belum terucap.
-      queue.current = queue.current.filter(item => item.urgent).slice(-1);
-    } else if (queue.current.length >= 2) return;
-    queue.current.push({ text, tone, urgent });
+  const say = (key: Key, urgent = false) => {
+    if (!live.current.enabled) return;
+    if (urgent) queue.current = queue.current.filter(item => item.urgent).slice(-1);
+    else if (queue.current.length >= 2) return;
+    queue.current.push({ key, urgent });
     next();
   };
 
-  // Matikan suara saat komentator dimatikan, saat jeda, dan saat keluar dari arena.
+  // Diam saat komentator dimatikan, saat jeda, dan saat keluar dari arena.
   const paused = hud?.paused ?? false;
   useEffect(() => {
-    if (enabled && !paused) {
-      synth?.resume();
-      return;
-    }
-    queue.current = [];
-    synth?.cancel();
-    speaking.current = false;
-    setLine(null);
-  }, [enabled, paused, synth]);
-  useEffect(() => () => {
-    synth?.cancel();
-    if (timer.current) clearTimeout(timer.current);
-  }, [synth]);
-  // Daftar suara di Chrome dimuat belakangan.
+    if (!enabled || paused) stop();
+  }, [enabled, paused]);
+  useEffect(() => stop, []);
+  // Daftar suara browser dimuat belakangan.
   useEffect(() => {
     if (!synth) return;
     synth.getVoices();
@@ -113,18 +136,14 @@ export function useCommentator(hud: Hud | null, enabled: boolean, info: { track:
     if (!hud || !enabled || hud.paused) return;
     const m = memory.current;
     const now = performance.now() / 1000;
-    const total = hud.total;
 
     if (!m.welcomed && hud.phase === 'countdown') {
       m.welcomed = true;
-      say(pick([
-        `Selamat datang di ${info.track}! ${total} pembalap siap bertarung dalam ${info.laps} lap.`,
-        `Halo pemirsa, kita berada di ${info.track}. ${total} mobil sudah di grid, ${info.laps} lap menanti!`,
-      ]), 'info');
+      say(`welcome-${info.trackId}` as Key);
     }
     if (!m.lights && hud.phase === 'countdown' && !hud.touring && hud.lights >= 1) {
       m.lights = true;
-      say(pick(['Lampu mulai menyala... bersiap!', 'Semua mata tertuju ke lampu start...']), 'info', true);
+      say(pick(['lights-1', 'lights-2'] as Key[]), true);
     }
     if (!m.started && hud.phase === 'racing' && hud.lightColor === 'green') {
       m.started = true;
@@ -132,7 +151,7 @@ export function useCommentator(hud: Hud | null, enabled: boolean, info: { track:
       m.candidate = hud.position;
       m.lap = hud.lap;
       m.since = now;
-      say(pick(['Dan balapan dimulai!', 'Lampu padam, ayo pergi!', 'Start! Semua mobil melesat!']), 'hot', true);
+      say(pick(['start-1', 'start-2', 'start-3'] as Key[]), true);
       return;
     }
     if (hud.phase === 'racing') {
@@ -146,78 +165,45 @@ export function useCommentator(hud: Hud | null, enabled: boolean, info: { track:
         const from = m.position;
         m.position = m.candidate;
         m.said = now;
-        if (gained && m.position === 1) {
-          m.lead = true;
-          say(pick(['Luar biasa! Kamu sekarang memimpin balapan!', 'Menyalip untuk memimpin! Kamu di posisi pertama!']), 'hot', true);
-        } else if (gained) {
-          say(pick([
-            `Menyalip! Naik ke ${ordinal(m.position)}.`,
-            `Manuver bersih, sekarang ${ordinal(m.position)}!`,
-            `${from - m.position > 1 ? `Melewati ${from - m.position} mobil sekaligus` : 'Satu lawan terlewati'}, kamu ${ordinal(m.position)}.`,
-          ]), 'good');
-        } else {
-          if (from === 1) m.lead = false;
-          say(pick([
-            from === 1 ? 'Kehilangan pimpinan! Kamu turun ke posisi dua.' : `Disalip! Turun ke ${ordinal(m.position)}.`,
-            `Lawan lewat, kamu sekarang ${ordinal(m.position)}. Balas!`,
-          ]), 'bad');
-        }
+        if (gained && m.position === 1) say(pick(['lead-1', 'lead-2'] as Key[]), true);
+        else if (gained) say(Math.random() < 0.25 ? pick(['gain-a', 'gain-b'] as Key[]) : (`gain-${m.position}` as Key));
+        else if (from === 1) say('lostlead', true);
+        else say(`lose-${Math.min(20, m.position)}` as Key);
       }
-      if (hud.lap !== m.lap && hud.lap > m.lap) {
+      if (hud.lap > m.lap) {
         m.lap = hud.lap;
-        if (hud.lap === info.laps && info.laps > 1) {
-          say(pick([`Lap terakhir! Kamu di ${ordinal(hud.position)}, habiskan semuanya!`, 'Bendera putih, ini lap terakhir!']), 'hot', true);
-        } else if (hud.lap > 1) {
-          say(`Lap ${hud.lap} dari ${info.laps}. Posisi ${ordinal(hud.position)}.`, 'info');
-        }
+        if (hud.lap === info.laps && info.laps > 1) say(pick(['final-1', 'final-2'] as Key[]), true);
+        else if (hud.lap > 1 && hud.lap <= 10) say(`lap-${hud.lap}` as Key);
       }
       if (hud.bestLap !== null && (m.best === null || hud.bestLap < m.best - 0.01)) {
         const first = m.best === null;
         m.best = hud.bestLap;
-        if (!first) say(`Lap tercepat pribadi! ${lapTime(hud.bestLap)}.`, 'good');
+        if (!first) say('best');
       }
       if (hud.wrongWay && now - m.wrong > 6) {
         m.wrong = now;
-        say('Arah salah! Putar balik!', 'bad', true);
+        say('wrong', true);
       }
       if (hud.gapBehind !== null && hud.gapBehind < 0.45 && now - m.pressure > 25 && now - m.since > 8) {
         m.pressure = now;
-        say(pick(['Lawan menempel ketat di belakang!', 'Awas, ada yang mengintai di spionmu!']), 'info');
+        say(pick(['pressure-1', 'pressure-2'] as Key[]));
       }
       if (hud.gapAhead !== null && hud.gapAhead < 0.5 && now - m.chase > 25 && now - m.since > 8) {
         m.chase = now;
-        say(pick(['Sudah dekat sekali, cari celah untuk menyalip!', 'Tinggal sedikit lagi, tekan terus!']), 'info');
+        say(pick(['chase-1', 'chase-2'] as Key[]));
       }
     }
     if (!m.finished && hud.phase === 'finished') {
       m.finished = true;
       const p = hud.position;
-      say(p === 1
-        ? pick(['Bendera kotak-kotak! Juara! Kemenangan yang luar biasa!', 'Dan pemenangnya adalah kamu! Juara di ' + info.track + '!'])
-        : p <= 3
-          ? `Garis finis! Podium, posisi ${p}! Balapan yang hebat.`
-          : `Garis finis! Kamu finis di posisi ${p} dari ${total}.`, p <= 3 ? 'hot' : 'info', true);
+      say(p === 1 ? pick(['win-1', 'win-2'] as Key[]) : p <= 3 ? (`podium-${p}` as Key) : (`finish-${Math.min(20, p)}` as Key), true);
     }
   });
 
-  // Balapan diulang: mulai lagi dari awal.
+  // Balapan diulang: komentar start dan finis berlaku lagi.
   useEffect(() => {
     if (hud?.phase === 'countdown' && memory.current.finished) {
-      memory.current = { ...memory.current, welcomed: true, lights: false, started: false, finished: false, lap: 0, best: null, lead: false };
+      memory.current = { ...memory.current, lights: false, started: false, finished: false, lap: 0, best: null };
     }
   }, [hud?.phase]);
-
-  return line;
-}
-
-export function CommentaryCaption({ line }: { line: Line | null }) {
-  if (!line) return null;
-  return (
-    <div className={`hud-commentary ${line.tone}`} key={line.id} role="status" aria-live="polite">
-      <i aria-hidden="true">
-        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" /></svg>
-      </i>
-      <span><small>Komentator</small>{line.text}</span>
-    </div>
-  );
 }
