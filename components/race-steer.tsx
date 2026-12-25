@@ -148,7 +148,9 @@ export function ScreenWheel({ onSteer }: { onSteer: (value: number | null) => vo
 
 /** Kemiringan perangkat untuk kemudi: memperhitungkan arah layar (potret, landscape kiri/kanan). */
 function tiltOf(event: DeviceOrientationEvent) {
-  const angle = typeof screen !== 'undefined' && screen.orientation ? screen.orientation.angle : ((window as any).orientation ?? 0);
+  // Halaman diputar CSS saat HP tegak (force-landscape): HP dipegang mendatar seperti orientasi 90°.
+  const rotated = typeof document !== 'undefined' && document.documentElement.classList.contains('force-landscape');
+  const angle = rotated ? 90 : typeof screen !== 'undefined' && screen.orientation ? screen.orientation.angle : ((window as any).orientation ?? 0);
   const beta = event.beta ?? 0;
   const gamma = event.gamma ?? 0;
   if (angle === 90) return -beta;

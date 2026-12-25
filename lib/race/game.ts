@@ -107,6 +107,8 @@ const WHEELBASE = 2.75;
 const HEARING = 90;
 /** Mobil lawan lebih jauh dari ini (meter dari kamera) tidak digambar. */
 const FAR_CAR = 280;
+/** Lebih jauh dari ini (meter), bagian kecil mobil lawan dan driver-nya tidak digambar. */
+const DETAIL_FAR = 50;
 
 const disposeTree = (root: any) => root?.traverse((object: any) => {
   object.geometry?.dispose();
@@ -157,6 +159,31 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   }
   const course = buildCourse(courseData);
   const track = gltf.scene;
+  // COTA: model sirkuitnya membawa kotak-kotak rumput kecil (1,4 m) di tiap kotak grid start, tepat menutupi mobil.
+  if (options.trackId === 1) {
+    dropSmallParts(THREE, track, mesh => mesh.name === 'mesh_86', 2);
+    // Spanduk Pirelli di gerbang start berimpit dengan panel logam di belakangnya (selisih ~2 mm): z-fighting
+    // membuatnya berkedip. Spanduk selalu digambar di depan panel.
+    const banner = track.getObjectByName('mesh_217');
+    if (banner?.material) {
+      banner.material = banner.material.clone();
+      banner.material.polygonOffset = true;
+      banner.material.polygonOffsetFactor = -2;
+      banner.material.polygonOffsetUnits = -8;
+    }
+  }
+  // Shanghai: kubus "Allianz" berdiri di atas aspal di kotak grid (menutupi mobil). Kubus di luar aspal tetap ada.
+  if (options.trackId === 5) {
+    const onRoad = (p: any) => {
+      let index = -1;
+      let best = Infinity;
+      course.near(p.x, p.z, 30, (i, distance) => { if (distance < best) { best = distance; index = i; } });
+      if (index < 0) return false;
+      const { i, lateral } = course.locate(p.x, p.z, index);
+      return lateral > -course.roadLeft[i] - 0.5 && lateral < course.roadRight[i] + 0.5;
+    };
+    dropSmallParts(THREE, track, mesh => [mesh.material].flat().some((m: any) => m?.name === 'wall8'), 2, onRoad);
+  }
   const trackTextures = prepareTrack(THREE, track);
   const rainy = lookFor(options.weather).rain;
 
@@ -282,6 +309,19 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const size = bounds.getSize(new THREE.Vector3());
     const center = bounds.getCenter(new THREE.Vector3());
     const scale = CAR_LENGTH / Math.max(size.x, size.z);
+    // Bagian kecil (emblem, kisi, sabuk...) dan isi kabin/mesin yang tertutup kaca gelap atau bodi: disembunyikan
+    // saat mobil jauh. Hanya beberapa piksel, tapi tiap bagian satu draw call dan interior+mesin ~20% segitiga mobil.
+    // Diambil sebelum roda dipisah agar roda tidak ikut.
+    const details: any[] = [];
+    const partBox = new THREE.Box3();
+    const partSize = new THREE.Vector3();
+    object.traverse((part: any) => {
+      if (!part.isMesh || !part.visible) return;
+      partBox.setFromObject(part).getSize(partSize);
+      const name = `${part.name} ${[part.material].flat().map((m: any) => m?.name ?? '').join(' ')}`;
+      const inner = /interior|engine|seat|dash|cockpit|pedal|belt/i.test(name) && !/glass|window|paint|body/i.test(name);
+      if (inner || Math.max(partSize.x, partSize.y, partSize.z) < Math.max(size.x, size.z) * 0.1) details.push(part);
+    });
     const wheels = createWheels(THREE, object, wheelSpecs[entrants[index].file]);
     raceWheels.push(wheels);
     const holder = new THREE.Group();
@@ -302,7 +342,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     world.scene.add(group);
     raceGroups.push(group);
     raceShadows.push(shadow);
-    return { group, height: size.y * scale, wheels, scale };
+    return { group, height: size.y * scale, wheels, scale, details, detailed: true };
   });
 
   // Driver duduk di tiap mobil: model dibagi bersama, hanya livery dan postur yang berbeda.
@@ -320,6 +360,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     if (!item) return;
     item.seat(entrants[index].file, CAR_LENGTH / 4);
     bodies[index].group.add(item.object);
+    // Driver lawan ikut disembunyikan saat mobilnya jauh (driver pemain diatur kamera).
+    if (index !== entrants.length - 1) bodies[index].details.push(item.object);
   });
   const playerDriverModel = made[entrants.length - 1] ?? null;
   // Setir mobil pemain ikut berputar (terlihat jelas di kamera POV); tangan driver mengikutinya.
@@ -700,6 +742,40 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
 
   /** Tabrakan pemain dengan lawan: dipisahkan, lalu tukar momentum seperti dua mobil bermassa sama
    *  (memantul sedikit, gesekan bodi saat bersenggolan), ditambah putaran dan guncangan bodi. */
+  /** Lawan dengan lawan tidak boleh saling tembus (dulu hanya pemain yang bertabrakan): yang bersebelahan
+   *  didorong ke lajurnya masing-masing, yang menempel di belakang mundur dan menyamakan kecepatan. */
+  const separateRivals = () => {
+    const WIDTH = 2.1;
+    for (let a = 0; a < racers.length; a++) {
+      const one = racers[a];
+      if (one.you) continue;
+      for (let b = a + 1; b < racers.length; b++) {
+        const two = racers[b];
+        if (two.you) continue;
+        let gap = two.progress - one.progress;
+        gap -= Math.round(gap / course.length) * course.length;
+        const side = two.lane - one.lane;
+        const overlapLong = CAR_LENGTH - Math.abs(gap);
+        const overlapSide = WIDTH - Math.abs(side);
+        if (overlapLong <= 0 || overlapSide <= 0) continue;
+        if (overlapSide < overlapLong * 0.7) {
+          const push = (overlapSide / 2) * (Math.sign(side) || 1);
+          one.lane = clamp(one.lane - push, -(roomLeft(one.index) - 1), roomRight(one.index) - 1);
+          two.lane = clamp(two.lane + push, -(roomLeft(two.index) - 1), roomRight(two.index) - 1);
+          // Tidak terus menyerong ke arah mobil di sebelahnya.
+          if (Math.sign(one.laneRate) === Math.sign(side)) one.laneRate *= 0.5;
+          if (Math.sign(two.laneRate) === -Math.sign(side)) two.laneRate *= 0.5;
+        } else {
+          const front = gap > 0 ? two : one;
+          const rear = gap > 0 ? one : two;
+          rear.progress -= overlapLong;
+          rear.s = ((rear.progress % course.length) + course.length) % course.length;
+          rear.v = Math.min(rear.v, front.v);
+        }
+      }
+    }
+  };
+
   const collide = (dt: number) => {
     const sin = Math.sin(player.heading);
     const cos = Math.cos(player.heading);
@@ -752,7 +828,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       const ground = course.at(player.s, player.lane).y;
       if (closing > 0.05) {
         const j = (1.25 * closing) / 2; // massa sama, koefisien pantul 0,25
-        const friction = sliding > 0.01 ? Math.min(0.35 * j, sliding / 2) / sliding : 0;
+        // Senggolan depan-belakang hampir tanpa gesekan menyamping: mobil tidak terdorong miring keluar jalur.
+        const friction = sliding > 0.01 ? Math.min((lateral ? 0.35 : 0.1) * j, sliding / 2) / sliding : 0;
         // Perubahan kecepatan pemain: -n·j - t·gesekan; lawan kebalikannya.
         const ix = nx * j + tx * friction;
         const iz = nz * j + tz * friction;
@@ -764,7 +841,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         other.laneRate = clamp(other.laneRate + ix * -otz + iz * otx, -7, 7);
         // Putaran akibat benturan di luar titik tengah (lengan = setengah jarak antar pusat).
         const torque = (dz * 0.5 * -ix - dx * 0.5 * -iz) / 2.2;
-        player.spin = clamp(player.spin + torque * 0.25, -1.6, 1.6);
+        // Putaran dibuat kecil: disenggol di ekor (lawan dari belakang) hampir tidak memutar mobil pemain,
+        // senggolan samping hanya menggeser sedikit arah, tidak membuat mobil oleng/belok sendiri.
+        const turn = forward < 0 ? 0.03 : lateral ? 0.08 : 0.05;
+        player.spin = clamp(player.spin + torque * turn, -0.6, 0.6);
         const strength = closing / 16;
         jolt(player, torque * 0.12, (lateral ? -Math.sign(sideways) : 0) * Math.min(1.2, closing * 0.08), lateral ? 0 : -Math.sign(forward) * Math.min(1, closing * 0.05));
         jolt(other, -torque * 0.2, (lateral ? Math.sign(sideways) : 0) * Math.min(1.2, closing * 0.08), lateral ? 0 : Math.sign(forward) * Math.min(1, closing * 0.05));
@@ -870,7 +950,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         drive(racer, dt, racer.finish === null ? 1 + gap : 0.55);
       }
     }
-    if (phase === 'racing') collide(dt);
+    if (phase === 'racing') {
+      separateRivals();
+      collide(dt);
+    }
     markTimes();
 
     for (const racer of racers) {
@@ -1064,8 +1147,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     for (const racer of racers) {
       // Lawan yang jauh dari kamera (beberapa piksel saja) tidak digambar: grid besar tetap ringan.
       if (!racer.you) {
-        const far = Math.hypot(racer.x - camera.position.x, racer.z - camera.position.z) > FAR_CAR;
+        const distance = Math.hypot(racer.x - camera.position.x, racer.z - camera.position.z);
+        const far = distance > FAR_CAR;
         racer.body.group.visible = !far;
+        const detailed = distance < DETAIL_FAR;
+        if (detailed !== racer.body.detailed) {
+          racer.body.detailed = detailed;
+          for (const part of racer.body.details) part.visible = detailed;
+        }
         if (far) {
           racer.lastV = racer.v;
           racer.lastHeading = racer.heading;
@@ -1676,3 +1765,47 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
 }
 
 export type Race = NonNullable<Awaited<ReturnType<typeof createRace>>>;
+
+/**
+ * Buang bagian kecil yang terpisah (sisi terpanjang < `size` meter) dari satu mesh sirkuit, misalnya kotak penanda
+ * bawaan model. Bagian besar di mesh yang sama (hamparan rumput) tetap utuh.
+ */
+function dropSmallParts(THREE: any, track: any, match: (mesh: any) => boolean, size: number, where?: (centre: any) => boolean) {
+  track.updateMatrixWorld(true);
+  const meshes: any[] = [];
+  track.traverse((object: any) => { if (object.isMesh && object.geometry?.index && match(object)) meshes.push(object); });
+  meshes.forEach(mesh => dropParts(THREE, mesh, size, where));
+}
+
+function dropParts(THREE: any, mesh: any, size: number, where?: (centre: any) => boolean) {
+  const geometry = mesh.geometry;
+  const position = geometry.attributes.position;
+  const index = geometry.index.array as ArrayLike<number>;
+  const parent = Array.from({ length: position.count }, (_, i) => i);
+  const root = (v: number): number => {
+    while (parent[v] !== v) v = parent[v] = parent[parent[v]];
+    return v;
+  };
+  for (let i = 0; i < index.length; i += 3) {
+    parent[root(index[i + 1])] = root(index[i]);
+    parent[root(index[i + 2])] = root(index[i]);
+  }
+  const boxes = new Map<number, any>();
+  const point = new THREE.Vector3();
+  for (let v = 0; v < position.count; v++) {
+    const key = root(v);
+    if (!boxes.has(key)) boxes.set(key, new THREE.Box3());
+    boxes.get(key).expandByPoint(point.fromBufferAttribute(position, v).applyMatrix4(mesh.matrixWorld));
+  }
+  const small = new Set<number>();
+  const extent = new THREE.Vector3();
+  const centre = new THREE.Vector3();
+  boxes.forEach((box, key) => {
+    box.getSize(extent);
+    if (Math.max(extent.x, extent.y, extent.z) < size && (!where || where(box.getCenter(centre)))) small.add(key);
+  });
+  if (!small.size) return;
+  const kept: number[] = [];
+  for (let i = 0; i < index.length; i += 3) if (!small.has(root(index[i]))) kept.push(index[i], index[i + 1], index[i + 2]);
+  geometry.setIndex(kept);
+}

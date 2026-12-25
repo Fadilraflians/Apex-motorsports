@@ -19,8 +19,32 @@ const pages = [
 export default function TopBar() {
   const path = usePathname();
   const { sound, music, update, updateMusic, driver, autoGas, autoSteer, steerMode } = useGame();
-  const { canInstall, ios, android, inApp, install } = useInstall();
+  const { canInstall, ios, android, inApp, installed, install } = useInstall();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [installHelp, setInstallHelp] = useState(false);
+  // Tombol mode landscape: hanya HP di browser yang punya layar penuh (Android). iPhone sudah diputar otomatis.
+  const [canLandscape, setCanLandscape] = useState(false);
+  const [landscapeOn, setLandscapeOn] = useState(false);
+  useEffect(() => {
+    setCanLandscape(window.matchMedia('(pointer: coarse)').matches && typeof document.documentElement.requestFullscreen === 'function');
+    const sync = () => setLandscapeOn(Boolean(document.fullscreenElement));
+    sync();
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+  const toggleLandscape = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      await orientation?.lock?.('landscape');
+    } catch {
+      // Browser menolak: halaman tetap diputar lewat CSS saat HP tegak.
+    }
+  };
   const settings = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -97,14 +121,51 @@ export default function TopBar() {
           <span aria-hidden="true">⟲</span> Kemudi otomatis {autoSteer ? 'on' : 'off'}
         </button>
         <p className="settings-note">Tombol gas, rem, dan belok tetap bisa mengambil alih kapan saja.</p>
-        {canInstall && (
-          <button className="settings-row install" onClick={() => { setSettingsOpen(false); install(); }}>
-            <span aria-hidden="true">⤓</span> Pasang aplikasi
-          </button>
+        {canLandscape && !installed && (
+          <>
+            <b className="settings-title">Layar</b>
+            <button className={`landscape-card${landscapeOn ? ' on' : ''}`} onClick={toggleLandscape} aria-pressed={landscapeOn}>
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <rect className="landscape-phone" x="17" y="8" width="14" height="26" rx="3" />
+                <path className="landscape-arrow" d="M36 30a14 14 0 0 1-10 9m0 0 3.5-3.5M26 39l4.5 1.5" />
+              </svg>
+              <span>
+                <b>{landscapeOn ? 'Mode landscape aktif' : 'Aktifkan landscape'}</b>
+                <small>{landscapeOn ? 'Ketuk untuk keluar layar penuh' : 'Layar penuh, terkunci mendatar'}</small>
+              </span>
+              <i aria-hidden="true" />
+            </button>
+          </>
         )}
-        {ios && <p className="settings-note">Pasang di iPhone: ketuk Bagikan lalu “Tambah ke Layar Utama”.</p>}
-        {android && <p className="settings-note">Pasang di Android: buka menu browser (⋮) lalu pilih “Instal aplikasi” atau “Tambahkan ke layar utama”.</p>}
-        {inApp && <p className="settings-note">Buka halaman ini di Chrome atau Safari untuk memasang aplikasinya (browser bawaan aplikasi chat tidak bisa memasang).</p>}
+        {/* Di browser selalu ada tombol pasang; di aplikasi terpasang tidak ditampilkan. */}
+        {!installed && (
+          <>
+            <b className="settings-title">Aplikasi</b>
+            <button
+              className="settings-row install"
+              aria-expanded={canInstall ? undefined : installHelp}
+              onClick={() => {
+                if (canInstall) {
+                  setSettingsOpen(false);
+                  install();
+                } else setInstallHelp(open => !open);
+              }}
+            >
+              <span aria-hidden="true">⤓</span> Pasang aplikasi
+            </button>
+            {!canInstall && installHelp && (
+              <p className="settings-note">
+                {inApp
+                  ? 'Buka halaman ini di Chrome atau Safari untuk memasang aplikasinya (browser bawaan aplikasi chat tidak bisa memasang).'
+                  : ios
+                    ? 'Di iPhone/iPad: buka di Safari, ketuk Bagikan lalu “Tambah ke Layar Utama”.'
+                    : android
+                      ? 'Di Android: buka menu browser (⋮) lalu pilih “Instal aplikasi” atau “Tambahkan ke layar utama”.'
+                      : 'Di Chrome atau Edge: klik ikon pasang di ujung kanan bilah alamat, atau menu (⋮) → “Instal APEX”.'}
+              </p>
+            )}
+          </>
+        )}
         </div>
         <Link className="profile" href="/driver" title="Ganti driver">
           <span className="profile-text">Pembalap<b>{driver.name}</b></span>

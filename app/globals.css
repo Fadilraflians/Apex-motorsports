@@ -130,6 +130,29 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .settings-note { padding: 4px 10px 6px; font-size: 11px; line-height: 1.5; color: var(--muted); }
 .settings-row.install { margin-top: 6px; border: 1px solid var(--gold-line); color: var(--gold-hi); }
 .settings-row.install span { border-color: var(--gold-line); color: var(--gold); }
+.settings-row + .settings-title, .settings-note + .settings-title, .landscape-card + .settings-title, .steer-picker + .settings-title { margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+/* Kartu mode landscape: ikon HP yang berputar, judul, dan sakelar. */
+.landscape-card {
+  display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 12px; width: 100%;
+  padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 14px; text-align: left; color: var(--text);
+  background: linear-gradient(135deg, rgba(215, 180, 114, .1), rgba(255, 255, 255, .02) 60%);
+  transition: border-color .2s, box-shadow .2s, background .2s;
+}
+.landscape-card:hover { border-color: var(--gold-line); }
+.landscape-card svg { width: 44px; height: 44px; overflow: visible; }
+.landscape-phone { fill: rgba(215, 180, 114, .08); stroke: var(--gold); stroke-width: 2; transform-origin: 24px 21px; animation: landscape-turn 2.8s var(--ease) infinite; }
+.landscape-arrow { fill: none; stroke: var(--gold-hi); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.landscape-card span { display: grid; gap: 3px; }
+.landscape-card b { font: 700 12px var(--display); letter-spacing: .12em; text-transform: uppercase; }
+.landscape-card small { font: 500 9px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.landscape-card i { position: relative; width: 34px; height: 20px; border-radius: 999px; background: rgba(255, 255, 255, .1); border: 1px solid var(--line-2); transition: background .2s; }
+.landscape-card i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .25s var(--ease), background .2s; }
+.landscape-card.on { border-color: var(--gold-line); box-shadow: 0 0 22px var(--gold-glow); }
+.landscape-card.on i { background: rgba(215, 180, 114, .3); border-color: var(--gold-line); }
+.landscape-card.on i::after { transform: translateX(14px); background: var(--gold-hi); }
+.landscape-card.on .landscape-phone { animation: none; transform: rotate(-90deg); }
+@keyframes landscape-turn { 0%, 20% { transform: rotate(0); } 50%, 80% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
+@media (prefers-reduced-motion: reduce) { .landscape-phone { animation: none; } }
 .profile { display: flex; align-items: center; gap: 12px; }
 .profile-text { font: 500 9px/1.6 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); text-align: right; }
 .profile-text b { display: block; font: 600 12px var(--head); letter-spacing: .18em; color: var(--text); }
@@ -1142,9 +1165,9 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .driver-roster { grid-template-columns: repeat(5, 200px); }
 }
 
-/* ===== Layar pembuka aplikasi terpasang (PWA) ===== */
+/* ===== Layar pembuka (browser dan aplikasi terpasang) ===== */
 .app-splash, .app-rotate { display: none; }
-@media (display-mode: standalone), (display-mode: fullscreen) {
+@media all {
   .app-splash {
     position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; overflow: hidden;
     background: radial-gradient(120% 90% at 50% 45%, #15120c 0%, #07070a 58%, #030304 100%);
@@ -1162,8 +1185,53 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
     background: linear-gradient(180deg, transparent, rgba(246, 229, 189, .75), transparent);
     animation: splash-streak calc(1.1s + var(--i) * .13s) linear infinite; animation-delay: calc(var(--i) * -.37s);
   }
-  .app-splash-core { position: relative; display: flex; align-items: center; gap: clamp(16px, 3vw, 30px); animation: splash-rise 1.1s var(--ease) both; }
-  .app-splash-mark { width: clamp(70px, 14vmin, 120px); height: auto; overflow: visible; filter: drop-shadow(0 10px 40px rgba(215, 180, 114, .35)); }
+  .app-splash-carbon {
+    position: absolute; inset: 0; opacity: .5;
+    background:
+      radial-gradient(ellipse at 50% 46%, transparent 30%, rgba(0, 0, 0, .85) 78%),
+      repeating-linear-gradient(45deg, rgba(255, 255, 255, .025) 0 2px, transparent 2px 6px),
+      repeating-linear-gradient(-45deg, rgba(0, 0, 0, .35) 0 2px, transparent 2px 6px);
+  }
+  .app-splash-speed { position: absolute; inset: 0; overflow: hidden; }
+  .app-splash-speed i {
+    position: absolute; left: -30%; top: calc(8% + var(--i) * 6.4%); width: calc(14% + var(--w) * 1.6%); height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(246, 229, 189, .4), transparent);
+    animation: splash-rush calc(1.4s + var(--d) * .12s) linear infinite; animation-delay: calc(var(--i) * -.29s);
+  }
+  .app-splash-core { position: relative; display: flex; align-items: center; gap: clamp(18px, 4vw, 44px); animation: splash-rise 1.1s var(--ease) both; }
+  .app-splash-gauge { position: relative; width: clamp(150px, 34vmin, 250px); aspect-ratio: 1; flex: none; }
+  .app-splash-gauge > svg:first-child { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .app-splash-gauge .ticks line { stroke: rgba(255, 255, 255, .16); stroke-width: 1.4; stroke-linecap: round; transition: stroke .3s; }
+  .app-splash-gauge .ticks line.major { stroke-width: 2.4; }
+  .app-splash-gauge .ticks line.lit { stroke: var(--gold-hi); }
+  .app-splash-gauge .ticks line.red { stroke: rgba(225, 13, 28, .45); }
+  .app-splash-gauge .ticks line.red.lit { stroke: #ff3b3b; filter: drop-shadow(0 0 4px #ff2a2a); }
+  .app-splash-gauge .track, .app-splash-gauge .arc { fill: none; stroke-width: 3; transform: rotate(150deg); transform-origin: 110px 110px; }
+  .app-splash-gauge .track { stroke: rgba(255, 255, 255, .07); stroke-dasharray: 66.7 100; }
+  .app-splash-gauge .arc { stroke: url(#splash-gold); stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(215, 180, 114, .7)); }
+  .app-splash-gauge .needle {
+    stroke: #ff3b3b; stroke-width: 2.4; stroke-linecap: round; filter: drop-shadow(0 0 5px rgba(255, 40, 40, .8));
+    transform-origin: 110px 110px; transform: rotate(calc(-120deg + var(--p) * 2.4deg)); transition: transform .25s var(--ease);
+  }
+  .app-splash-gauge .hub { fill: #111; stroke: var(--gold); stroke-width: 1.5; }
+  .app-splash-mark {
+    position: absolute; left: 50%; top: 50%; width: 42%; height: auto; translate: -50% -50%; overflow: visible;
+    filter: drop-shadow(0 10px 40px rgba(215, 180, 114, .35));
+  }
+  .app-splash-name small { display: block; margin-bottom: 14px; font: 500 clamp(8px, 1.4vmin, 11px) var(--mono); letter-spacing: .4em; text-transform: uppercase; color: var(--muted); }
+  .app-splash-lights { display: flex; gap: clamp(6px, 1.2vmin, 10px); margin-top: clamp(14px, 3vmin, 24px); }
+  .app-splash-lights i {
+    width: clamp(12px, 2.6vmin, 18px); aspect-ratio: 1; border-radius: 50%; background: #1d0c0c; border: 1px solid rgba(255, 255, 255, .08);
+    box-shadow: inset 0 2px 3px rgba(0, 0, 0, .7); transition: background .25s, box-shadow .25s;
+  }
+  .app-splash-lights i.on { background: radial-gradient(circle at 40% 35%, #ff8a8a, #e10d1c 55%, #7a0008); box-shadow: 0 0 14px rgba(255, 30, 30, .8); }
+  .app-splash[data-go] .app-splash-lights i { background: radial-gradient(circle at 40% 35%, #b8ffcf, #1fd16b 55%, #0a6a33); box-shadow: 0 0 16px rgba(40, 230, 120, .8); }
+  .app-splash-readout { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+  .app-splash-readout span { font: 500 10px var(--mono); letter-spacing: .26em; text-transform: uppercase; color: var(--muted); }
+  .app-splash-readout b { font: 700 clamp(22px, 4.4vmin, 34px)/1 var(--display); letter-spacing: .04em; color: var(--text); font-variant-numeric: tabular-nums; }
+  .app-splash-readout b small { margin-left: 2px; font-size: .5em; color: var(--gold); }
+  .app-splash-tip { margin: 12px 0 0; font: 500 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); text-align: center; animation: splash-fade-in .6s ease both; }
+  .app-splash-tip em { margin-right: 10px; padding: 2px 7px; border: 1px solid var(--gold-line); border-radius: 999px; font-style: normal; color: var(--gold); }
   .app-splash-mark .ring { fill: none; stroke: url(#splash-gold); stroke-width: 1.4; stroke-dasharray: 100; stroke-dashoffset: 100; animation: splash-draw 1.4s .15s var(--ease) forwards; }
   .app-splash-mark .core { fill: #0d0d10; stroke: url(#splash-gold); stroke-width: .9; opacity: 0; animation: splash-fade .7s .55s ease forwards; }
   .app-splash-mark .letter { fill: url(#splash-gold); opacity: 0; animation: splash-fade .7s .8s ease forwards; }
@@ -1176,9 +1244,10 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .app-splash-name span { display: block; margin-top: 10px; font: 500 clamp(9px, 1.6vmin, 12px) var(--mono); letter-spacing: .62em; color: var(--gold); }
   .app-splash-foot {
     position: absolute; left: 50%; bottom: max(28px, calc(env(safe-area-inset-bottom) + 18px)); translate: -50% 0;
-    width: min(440px, 62vw); animation: splash-rise 1s .4s var(--ease) both;
+    width: min(520px, 70vw); animation: splash-rise 1s .4s var(--ease) both;
   }
-  .app-splash-bar { position: relative; height: 2px; background: rgba(255, 255, 255, .08); border-radius: 2px; overflow: hidden; }
+  .app-splash-bar { position: relative; height: 4px; background: rgba(255, 255, 255, .07); border-radius: 4px; overflow: hidden; }
+  .app-splash-bar::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 18px, rgba(5, 5, 7, .9) 18px 20px); }
   .app-splash-bar i { position: absolute; inset: 0 auto 0 0; background: var(--gold-grad); box-shadow: 0 0 14px var(--gold); border-radius: inherit; }
   .app-splash-foot p { display: flex; justify-content: space-between; margin: 12px 0 0; font: 500 10px var(--mono); letter-spacing: .26em; text-transform: uppercase; color: var(--muted); }
   .app-splash-foot p b { color: var(--gold-hi); font-weight: 500; }
@@ -1199,6 +1268,8 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 }
 @keyframes splash-breathe { 0%, 100% { opacity: .7; scale: .94; } 50% { opacity: 1; scale: 1.04; } }
 @keyframes splash-streak { from { transform: translateY(0); } to { transform: translateY(320%); } }
+@keyframes splash-rush { from { transform: translateX(0); } to { transform: translateX(900%); } }
+@keyframes splash-fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes splash-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 @keyframes splash-draw { to { stroke-dashoffset: 0; } }
 @keyframes splash-fade { to { opacity: 1; } }
@@ -1645,4 +1716,19 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .hud-standings { top: calc(156px + env(safe-area-inset-top)); }
   .hud-standings-panel { max-height: calc(100vh - 360px); max-height: calc(100dvh - 360px); }
   .hud-autopilot { top: auto; bottom: calc(150px + env(safe-area-inset-bottom)); }
+}
+
+/* ===== HP dipegang tegak: halaman diputar 90° agar tetap mendatar (lihat components/force-landscape.tsx) ===== */
+html.force-landscape, html.force-landscape body { overflow: hidden; overscroll-behavior: none; }
+html.force-landscape body {
+  position: fixed; top: 0; left: 0; margin: 0;
+  width: var(--landscape-w, 100vh); height: var(--landscape-h, 100vw);
+  transform-origin: 0 0; transform: translateY(var(--landscape-w, 100vh)) rotate(-90deg);
+}
+html.force-landscape .app-rotate { display: none !important; }
+@media (max-height: 500px) {
+  .app-splash-core { margin-top: -40px; }
+  .app-splash-gauge { width: clamp(130px, 40vmin, 180px); }
+  .app-splash-foot { bottom: max(14px, calc(env(safe-area-inset-bottom) + 10px)); }
+  .app-splash-tip { margin-top: 8px; }
 }
