@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useGame } from './game-state';
 import { useInstall } from './pwa';
+import SteerPicker from './steer-picker';
 
 // Ikon hanya tampil di HP, saat navigasi pindah ke bilah tab bawah.
 const pages = [
@@ -17,7 +18,7 @@ const pages = [
 
 export default function TopBar() {
   const path = usePathname();
-  const { sound, music, update, updateMusic, driver, autoGas, autoSteer } = useGame();
+  const { sound, music, update, updateMusic, driver, autoGas, autoSteer, steerMode } = useGame();
   const { canInstall, ios, android, inApp, install } = useInstall();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settings = useRef<HTMLDivElement>(null);
@@ -86,6 +87,8 @@ export default function TopBar() {
         <button className="settings-row" onClick={() => update({ sound: !sound })} aria-pressed={sound}>
           <span aria-hidden="true">{sound ? '♪' : '✕'}</span> Audio {sound ? 'on' : 'off'}
         </button>
+        <b className="settings-title">Kemudi</b>
+        <SteerPicker value={steerMode} onChange={mode => update({ steerMode: mode })} compact />
         <b className="settings-title">Autopilot</b>
         <button className="settings-row" onClick={() => update({ autoGas: !autoGas })} aria-pressed={autoGas}>
           <span aria-hidden="true">⇡</span> Gas otomatis {autoGas ? 'on' : 'off'}

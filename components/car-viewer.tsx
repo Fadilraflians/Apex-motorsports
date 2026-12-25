@@ -35,7 +35,10 @@ export default function CarViewer({ file, color, zoom = true, onPaintable, showD
   useEffect(() => {
     let dead = false;
     let created: CarStage | undefined;
-    createCarStage(host.current!, { zoom })
+    // Ditunda satu microtask: pemasangan yang langsung dibatalkan (StrictMode) tidak sempat mengambil
+    // renderer bersama dari panggung yang benar-benar tampil.
+    Promise.resolve()
+      .then(() => (dead ? Promise.reject(new Error('cancelled')) : createCarStage(host.current!, { zoom })))
       .then(next => {
         if (dead) return next.dispose();
         created = next;

@@ -1,6 +1,6 @@
 /* Panggung 3D untuk menampilkan satu mobil. `three` tidak punya tipe, jadi objeknya bertipe any. */
 import { createAero, type Aero, type AeroMode } from './car-aero';
-import { createCar } from './car-loader';
+import { carUrl, createCar } from './car-loader';
 import { createDriverModel, type Seat } from './driver-model';
 import { defaultDriver, type Driver } from './drivers';
 
@@ -22,6 +22,95 @@ export type CarStage = {
   dispose: () => void;
 };
 
+/*
+ * Satu renderer dipakai bersama oleh panggung mobil di semua menu (Menu, Mobil, Balapan). Program shader
+ * dan tekstur mobil tetap tersimpan di GPU saat pindah halaman, jadi mobil muncul seketika tanpa
+ * kompilasi ulang (dulu setiap halaman membuat renderer baru: ~0,5–1 dtk sebelum mobil tampil).
+ */
+type Shared = { renderer: any; pmrem: any; room: any; environment: any; busy: boolean; holds: (() => void)[] };
+let shared: Shared | null = null;
+let holdTimer = 0;
+
+function makeBase(THREE: any, RoomEnvironment: any) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.35));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const environment = pmrem.fromScene(room, 0.04);
+  return { renderer, pmrem, room, environment, busy: false, holds: [] as (() => void)[] };
+}
+
+function sharedBase(THREE: any, RoomEnvironment: any) {
+  shared ??= makeBase(THREE, RoomEnvironment);
+  return shared;
+}
+
+/** Lepas sisa mobil lama yang ditahan agar shader-nya bisa dipakai ulang panggung berikutnya. */
+function releaseHolds(after = 0) {
+  window.clearTimeout(holdTimer);
+  const run = () => shared?.holds.splice(0).forEach(release => release());
+  if (after > 0) holdTimer = window.setTimeout(run, after);
+  else run();
+}
+
+function addLights(THREE: any, scene: any) {
+  const key = new THREE.DirectionalLight(0xfff1de, 2.2);
+  key.position.set(4, 7, 5);
+  const rim = new THREE.DirectionalLight(0x6ea4ff, 2);
+  rim.position.set(-6, 3, -4);
+  const accent = new THREE.DirectionalLight(0xffc98a, 0.9);
+  accent.position.set(5, 1.5, -5);
+  scene.add(key, rim, accent);
+  scene.environmentIntensity = 0.8;
+}
+
+/**
+ * Siapkan mobil pilihan di renderer bersama selagi aplikasi menganggur (shader dikompilasi, tekstur
+ * diunggah), agar menu Mobil dan Balapan menampilkannya seketika sejak kunjungan pertama.
+ */
+export async function warmCarStage(file: string) {
+  const [THREE, { RoomEnvironment }] = await Promise.all([import('three'), import('three/addons/environments/RoomEnvironment.js')]);
+  if (shared?.busy) return;
+  const base = sharedBase(THREE, RoomEnvironment);
+  const car = await createCar(carUrl(file));
+  if (base !== shared || base.busy) return car.dispose();
+  const scene = new THREE.Scene();
+  scene.environment = base.environment.texture;
+  addLights(THREE, scene);
+  scene.add(car.object);
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
+  try {
+    await base.renderer.compileAsync(car.object, camera, scene);
+    car.object.traverse((mesh: any) => {
+      if (!mesh.isMesh) return;
+      [mesh.material].flat().forEach((material: any) =>
+        Object.values(material).forEach((value: any) => value?.isTexture && base.renderer.initTexture(value)),
+      );
+    });
+  } catch {
+    // Gagal menyiapkan: panggung tetap mengompilasi sendiri saat dibuka.
+  }
+  if (base !== shared) return car.dispose();
+  releaseHolds();
+  base.holds.push(() => car.dispose());
+}
+
+/** Bebaskan renderer bersama (mis. saat balapan dimulai, agar memori GPU dipakai arena balap). */
+export function releaseCarStage() {
+  if (!shared || shared.busy) return;
+  const base = shared;
+  shared = null;
+  window.clearTimeout(holdTimer);
+  base.holds.splice(0).forEach(release => release());
+  base.environment.dispose();
+  base.pmrem.dispose();
+  base.renderer.dispose();
+  base.renderer.forceContextLoss();
+}
+
 export async function createCarStage(
   host: HTMLElement,
   { zoom = true, thumbnail = false }: { zoom?: boolean; thumbnail?: boolean } = {},
@@ -32,27 +121,17 @@ export async function createCarStage(
     import('three/addons/environments/RoomEnvironment.js'),
   ]);
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(thumbnail ? 1 : Math.min(window.devicePixelRatio, 1.35));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  // Renderer bersama dipakai bila sedang bebas; panggung kedua yang tampil bersamaan membuat renderer sendiri.
+  const owned = thumbnail || Boolean(shared?.busy);
+  const base = owned ? makeBase(THREE, RoomEnvironment) : sharedBase(THREE, RoomEnvironment);
+  base.busy = !owned;
+  const { renderer, pmrem, room, environment } = base;
+  if (thumbnail) renderer.setPixelRatio(1);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(thumbnail ? 28 : 32, 1, 0.1, 100);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const room = new RoomEnvironment();
-  const environment = pmrem.fromScene(room, 0.04);
   scene.environment = environment.texture;
-  scene.environmentIntensity = 0.8;
-
-  const key = new THREE.DirectionalLight(0xfff1de, 2.2);
-  key.position.set(4, 7, 5);
-  const rim = new THREE.DirectionalLight(0x6ea4ff, 2);
-  rim.position.set(-6, 3, -4);
-  const accent = new THREE.DirectionalLight(0xffc98a, 0.9);
-  accent.position.set(5, 1.5, -5);
-  scene.add(key, rim, accent);
+  addLights(THREE, scene);
 
   const radialTexture = (stops: [number, string][]) => {
     const canvas = document.createElement('canvas');
@@ -338,6 +417,7 @@ export async function createCarStage(
       // Render satu kali sebelum viewer melepas status loading agar tekstur dan shader siap ditampilkan.
       if (aeroMode) aero = createAero(THREE, renderer, scene, group, aeroMode);
       renderer.render(scene, camera);
+      if (!owned) releaseHolds(4000);
       // Mobil langsung tampil; driver menyusul duduk begitu modelnya siap (tidak menahan kemunculan mobil).
       if (driverVisible) void refreshDriver();
       return { paintable: car.paintable };
@@ -388,6 +468,16 @@ export async function createCarStage(
       observer.disconnect();
       controls.dispose();
       renderer.domElement.remove();
+      if (!owned) {
+        // Renderer bersama tetap hidup. Isi panggung ditahan sebentar: shader dan teksturnya dipakai ulang
+        // oleh panggung di halaman berikutnya, lalu dilepas setelah mobil di sana tampil.
+        base.busy = false;
+        base.holds.push(() => {
+          clearCar();
+          disposeObject(scene);
+        });
+        return;
+      }
       const release = () => {
         disposeWhenIdle = null;
         clearCar();

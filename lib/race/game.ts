@@ -49,6 +49,8 @@ export type RaceOptions = {
 };
 
 export type Result = { driver: string; driverId?: string; car: string; time: number; you: boolean };
+/** Satu baris klasemen langsung: selisih waktu ke pemimpin (detik; null = pemimpin atau belum terukur). */
+export type Standing = { driver: string; car: string; you: boolean; gap: number | null; laps: number; finished: boolean };
 
 export type Hud = {
   phase: 'countdown' | 'racing' | 'finished';
@@ -79,6 +81,11 @@ export type Hud = {
   autoGas: boolean;
   autoSteer: boolean;
   results: Result[] | null;
+  /** Selisih waktu ke mobil di depan dan di belakang pemain (detik); null = tidak ada / belum terukur. */
+  gapAhead: number | null;
+  gapBehind: number | null;
+  /** Klasemen langsung semua peserta, urut posisi. */
+  standings: Standing[];
 };
 
 export type Control = 'gas' | 'brake' | 'left' | 'right';
@@ -98,6 +105,8 @@ const GEARS = 7;
 const WHEELBASE = 2.75;
 /** Lawan lebih jauh dari ini (meter) tidak terdengar. */
 const HEARING = 90;
+/** Mobil lawan lebih jauh dari ini (meter dari kamera) tidak digambar. */
+const FAR_CAR = 280;
 
 const disposeTree = (root: any) => root?.traverse((object: any) => {
   object.geometry?.dispose();
@@ -354,6 +363,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       laps: 0, lapStart: 0, best: null as number | null, finish: null as number | null, delay: 0,
       // AI: lajur grid saat start, sisi menyalip yang sedang dipakai, dan lama jalan sudah lega
       gridLane: 0, passSide: 0, clearTime: 0,
+      // Pencatat waktu: saat mobil melewati tiap titik ukur (SECTORS per putaran), untuk selisih waktu seperti F1.
+      marks: [] as number[],
       // Suara dan roda: gigi, gas, kecepatan & arah bingkai sebelumnya, dan sudut belok roda depan
       gear: 1, throttle: 0, lastV: 0, lastHeading: 0, wheelAngle: 0,
       voice: audio.voice(engineSoundFor(entrant.file), you),
@@ -365,9 +376,26 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     };
   });
   type Racer = (typeof racers)[number];
+  const SECTORS = 60;
+  const sectorLength = () => course.length / SECTORS;
+  const markTimes = () => {
+    for (const racer of racers) {
+      if (racer.finish !== null && racer.marks.length > options.laps * SECTORS) continue;
+      const reached = Math.floor(racer.progress / sectorLength());
+      while (racer.marks.length <= reached && racer.marks.length <= options.laps * SECTORS) racer.marks.push(raceTime);
+    }
+  };
+  /** Selisih waktu `behind` terhadap `ahead` di titik ukur terakhir yang dilewati `behind`. */
+  const timeGap = (ahead: Racer, behind: Racer) => {
+    const at = behind.marks.length - 1;
+    if (at < 0 || at >= ahead.marks.length) return null;
+    return Math.max(0, behind.marks[at] - ahead.marks[at]);
+  };
   const player = racers[racers.length - 1];
 
   const input: Record<Control, boolean> = { gas: false, brake: false, left: false, right: false };
+  /** Kemudi analog dari setir layar atau gyro: -1 (kanan) .. 1 (kiri); null = tidak dipakai. */
+  let analog: number | null = null;
   let muted = options.muted;
   let paused = false;
   let assist = true;
@@ -540,7 +568,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const rate = Math.min(Math.abs(p.v) / 8, traction / Math.max(Math.abs(p.v), 1));
 
     // Kemudi: tombol pemain selalu menang; tanpa tombol, autopilot mengejar titik di garis balap (pure pursuit).
-    const turning = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+    const buttons = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+    const analogTurn = !buttons && analog !== null && Math.abs(analog) > 0.03 ? analog : 0;
+    const turning = buttons || analogTurn;
     let wantSteer = turning;
     const steering = autoSteer && !turning && p.v > 0.5;
     if (steering) {
@@ -552,7 +582,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       // laju belok yang dibutuhkan = kelengkungan busur ke titik itu x kecepatan
       wantSteer = clamp(((2 * Math.sin(error)) / ahead) * p.v / Math.max(rate, 0.05), -1, 1);
     }
-    steer += (wantSteer - steer) * Math.min(1, dt * (turning ? 5.5 : 10));
+    // Setir layar / gyro mengikuti tangan lebih cepat (sudah halus dari gerak tangan sendiri).
+    steer += (wantSteer - steer) * Math.min(1, dt * (analogTurn ? 12 : turning ? 5.5 : 10));
 
     // Gas/rem: tombol pemain selalu menang; tanpa tombol, autopilot menjaga kecepatan garis balap.
     // Gas autopilot bertahap (seperti kaki sungguhan), bukan hidup-mati, supaya mesin tidak tersendat-sendat.
@@ -763,6 +794,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       racer.s = course.length + racer.progress;
       racer.lane = box ? box.lane : last ? (extra % 2 ? -last.lane : last.lane) : slot % 2 ? -3 : 3;
       racer.gridLane = racer.lane;
+      racer.marks = [];
       racer.passSide = 0;
       racer.clearTime = 0;
       const p = course.at(racer.s, racer.lane);
@@ -839,6 +871,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       }
     }
     if (phase === 'racing') collide(dt);
+    markTimes();
 
     for (const racer of racers) {
       if (racer.finish !== null || racer.progress < (racer.laps + 1) * course.length) continue;
@@ -1029,6 +1062,15 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const animateCars = (dt: number) => {
     if (dt <= 0) return;
     for (const racer of racers) {
+      // Lawan yang jauh dari kamera (beberapa piksel saja) tidak digambar: grid besar tetap ringan.
+      if (!racer.you) {
+        const far = Math.hypot(racer.x - camera.position.x, racer.z - camera.position.z) > FAR_CAR;
+        racer.body.group.visible = !far;
+        if (far) {
+          racer.lastV = racer.v;
+          racer.lastHeading = racer.heading;
+        }
+      }
       const speed = Math.abs(racer.v);
       const driving = racer.you && phase !== 'finished';
 
@@ -1036,7 +1078,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       const turned = wrapAngle(racer.heading - racer.lastHeading);
       const angle = driving ? steer * (0.36 - 0.2 * Math.min(1, speed / top)) : Math.atan((WHEELBASE * turned) / (Math.max(speed, 5) * dt));
       racer.wheelAngle += (clamp(angle, -0.36, 0.36) - racer.wheelAngle) * Math.min(1, dt * 9);
-      racer.body.wheels.update(racer.v, racer.wheelAngle, racer.body.scale, dt);
+      if (racer.body.group.visible) racer.body.wheels.update(racer.v, racer.wheelAngle, racer.body.scale, dt);
 
       // Guncangan bodi setelah benturan: pegas teredam (w0 = 14 rad/s, redaman 0,3) yang kembali ke semula.
       racer.joltYawV += (-196 * racer.joltYaw - 8.4 * racer.joltYawV) * dt;
@@ -1181,6 +1223,33 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   };
 
   /* ---------- Data untuk layar ---------- */
+  // Belum ada titik ukur bersama (awal lap / baru start): perkiraan dari jarak dan kecepatan.
+  const gapOf = (ahead: Racer, behind: Racer) =>
+    timeGap(ahead, behind) ?? Math.max(0, (ahead.progress - behind.progress) / Math.max(behind.v, 15));
+  let gapCache: ReturnType<typeof computeGaps> | null = null;
+  let gapAge = 0;
+  // Klasemen cukup dihitung ulang ~4 kali per detik (mata tidak melihat bedanya, layar lebih ringan).
+  const gaps = () => {
+    if (!gapCache || ++gapAge >= 4) {
+      gapAge = 0;
+      gapCache = computeGaps();
+    }
+    return gapCache;
+  };
+  const computeGaps = () => {
+    const order = ordered();
+    const leader = order[0];
+    const at = order.indexOf(player);
+    const standings: Standing[] = order.map((racer, index) => ({
+      driver: racer.driver, car: racer.car, you: racer.you, laps: racer.laps, finished: racer.finish !== null,
+      gap: index === 0 ? null : racer.finish !== null && leader.finish !== null ? racer.finish - leader.finish : gapOf(leader, racer),
+    }));
+    return {
+      gapAhead: at > 0 ? gapOf(order[at - 1], player) : null,
+      gapBehind: at < order.length - 1 ? gapOf(player, order[at + 1]) : null,
+      standings,
+    };
+  };
   const publish = () => {
     const speed = Math.abs(player.v);
     const gearSize = top / GEARS;
@@ -1213,11 +1282,12 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       autoGas,
       autoSteer,
       results,
+      ...gaps(),
     });
   };
 
   /* ---------- Masukan ---------- */
-  const release = () => (Object.keys(input) as Control[]).forEach(key => (input[key] = false));
+  const release = () => { (Object.keys(input) as Control[]).forEach(key => (input[key] = false)); analog = null; };
   const setPaused = (value: boolean) => {
     if (phase === 'finished') return;
     paused = value;
@@ -1580,6 +1650,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       audio.resume();
       if (pressed && tour > 0) skipTour();
       input[control] = pressed && !paused;
+    },
+    /** Kemudi analog (setir layar/gyro): -1 kanan .. 1 kiri, null = lepas. */
+    setSteer(value: number | null) {
+      analog = value === null || paused ? null : clamp(value, -1, 1);
     },
     setPaused,
     skipIntro: skipTour,

@@ -37,7 +37,14 @@ type Selection = {
   graphics: 'STANDAR' | 'ULTRA';
   /** Jumlah peserta balapan termasuk pemain (2-20). */
   racers: number;
+  /** Cara mengemudi di layar sentuh: tombol kiri/kanan, setir di layar, atau memiringkan HP (gyro). */
+  steerMode: SteerMode;
+  /** Panel klasemen saat balapan terbuka. */
+  standingsOpen: boolean;
 };
+
+export type SteerMode = 'tombol' | 'setir' | 'gyro';
+const STEER_MODES: SteerMode[] = ['tombol', 'setir', 'gyro'];
 
 const STORAGE_KEY = 'apex-selection-v1';
 const MAX_UPGRADE_POINTS = 6;
@@ -45,7 +52,7 @@ const MAX_UPGRADE_LEVEL = 3;
 const UPGRADE_AMOUNT = 4;
 const STAT_KEYS: UpgradeStat[] = ['speed', 'acceleration', 'handling'];
 const emptyUpgrades = (): UpgradeLevels => ({ speed: 0, acceleration: 0, handling: 0 });
-const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL', graphics: 'STANDAR', racers: 4 };
+const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL', graphics: 'STANDAR', racers: 4, steerMode: 'tombol', standingsOpen: true };
 
 function readUpgrades(value: unknown): Record<string, UpgradeLevels> {
   if (!value || typeof value !== 'object') return {};
@@ -106,6 +113,8 @@ function useSelection() {
           difficulty: difficultyById(saved.difficulty).id,
           graphics: saved.graphics === 'ULTRA' ? 'ULTRA' : 'STANDAR',
           racers: (RACER_CHOICES as readonly number[]).includes(saved.racers) ? saved.racers : defaults.racers,
+          steerMode: STEER_MODES.includes(saved.steerMode) ? saved.steerMode : defaults.steerMode,
+          standingsOpen: saved.standingsOpen !== false,
         });
       }
     } catch {
@@ -131,8 +140,7 @@ function useSelection() {
     const idle = (window as any).requestIdleCallback ?? ((run: () => void) => window.setTimeout(run, 300));
     const cancelIdle = (window as any).cancelIdleCallback ?? window.clearTimeout;
     const handle = idle(() => {
-      import('@/lib/car-loader').then(({ warmCar }) => warmCar(warmFile)).catch(() => {});
-      import('@/lib/car-stage').catch(() => {});
+      import('@/lib/car-stage').then(({ warmCarStage }) => warmCarStage(warmFile)).catch(() => {});
       if (selection.showDriver) import('@/lib/driver-model').then(({ loadDriverKit }) => loadDriverKit()).catch(() => {});
     }, { timeout: 1500 });
     return () => cancelIdle(handle);
@@ -185,6 +193,8 @@ function useSelection() {
       difficulty: difficultyById(selection.difficulty),
       graphics: selection.graphics,
       racers: selection.racers,
+      steerMode: selection.steerMode,
+      standingsOpen: selection.standingsOpen,
       sound: selection.sound,
       music: selection.music,
       raceLoaded,

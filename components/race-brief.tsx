@@ -19,6 +19,8 @@ export default function RaceBrief() {
       document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
     }
     setRace(true);
+    // Renderer panggung mobil tidak dipakai selama balapan: memori GPU-nya diberikan ke arena.
+    window.setTimeout(() => import('@/lib/car-stage').then(({ releaseCarStage }) => releaseCarStage()), 400);
   };
 
   return (

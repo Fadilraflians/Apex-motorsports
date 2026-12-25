@@ -1,6 +1,7 @@
 /* Podium akhir balapan: juara 1, 2, dan 3 berdiri di atas podium bertingkat (2 - 1 - 3).
  * Hanya juara 1 yang mengangkat piala; konfeti emas berjatuhan pelan di belakang mereka. */
 import { createStandingDriver } from './driver-model';
+import { createMotion, motionStyleFor, releaseRig, rigStanding, type Action } from './driver-motion';
 import type { Driver } from './drivers';
 
 export type PodiumStage = { dispose: () => void };
@@ -162,6 +163,7 @@ export async function createPodiumStage(host: HTMLElement, podium: Driver[]): Pr
 
   /* ---------- Driver ---------- */
   const people: { object: any; at: number; base: number }[] = [];
+  const motions: ((time: number, dt: number) => void)[] = [];
   let dead = false;
   const started = performance.now();
   STEPS.forEach(async ([place, x, height]) => {
@@ -172,10 +174,23 @@ export async function createPodiumStage(host: HTMLElement, podium: Driver[]): Pr
     object.position.set(x, height, 0.04);
     // Juara 2 dan 3 sedikit menghadap ke tengah.
     object.rotation.y = place === 1 ? 0 : -x * 0.18;
+    let cup: any = null;
     if (place === 1 && object.userData.grip) {
-      const cup = trophy();
+      cup = trophy();
       cup.position.copy(object.userData.grip).add(new THREE.Vector3(0, -0.1, 0));
       object.add(cup);
+    }
+    // Merayakan di podium: juara 1 memamerkan piala sambil melompat kecil, juara 2 dan 3 bertepuk tangan dan melambai.
+    const rig = rigStanding(THREE, object.children[0]);
+    if (rig) {
+      const hold = cup ? ((object.userData.grip.x < 0 ? -1 : 1) as 1 | -1) : undefined;
+      if (cup && hold) {
+        object.updateMatrixWorld(true);
+        (hold === 1 ? rig.arms.P : rig.arms.N)?.wrist.attach(cup);
+      }
+      const own = motionStyleFor(driver.id);
+      const actions: Action[] = place === 1 ? ['pump', 'bounce', 'wave'] : place === 2 ? ['clap', 'wave', 'thumbs'] : ['wave', 'clap', 'pump'];
+      motions.push(createMotion(rig, { ...own, actions, rest: 0.5, groove: 0.7, tempo: own.tempo * 1.05 }, { hold }));
     }
     await renderer.compileAsync(object, camera, scene).catch(() => {});
     if (dead) return;
@@ -192,6 +207,7 @@ export async function createPodiumStage(host: HTMLElement, podium: Driver[]): Pr
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     const t = (now - started) / 1000;
+    for (const motion of motions) motion(now / 1000, dt);
 
     for (const person of people) {
       const local = Math.min(1, Math.max(0, (t - person.at) / 0.7));
@@ -226,6 +242,7 @@ export async function createPodiumStage(host: HTMLElement, podium: Driver[]): Pr
       observer.disconnect();
       for (const thing of owned) thing.dispose?.();
       for (const person of people) {
+        releaseRig(person.object);
         person.object.traverse((part: any) => { if (part.isMesh && part.parent?.name === 'ponytail') part.material.dispose(); });
       }
       confetti.dispose();

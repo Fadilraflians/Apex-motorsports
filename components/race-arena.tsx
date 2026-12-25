@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { driverById, drivers } from '@/lib/drivers';
 import { cars } from '@/lib/game-data';
 import type { Control, Hud, Race } from '@/lib/race/game';
 import { useGame } from './game-state';
 import PodiumViewer from './podium-viewer';
+import { GyroSteer, ScreenWheel } from './race-steer';
+import SteerPicker from './steer-picker';
 
 // Lawan diutamakan dari mobil berkas ringan (cepat dimuat); grid besar memakai mobil lain lalu mengulang.
 const RIVAL_CARS = [
@@ -37,11 +39,22 @@ const TICKS = Array.from({ length: 41 }, (_, i) => {
 // Lampu pindah gigi: hijau, kuning, merah; semuanya berkedip di garis merah.
 const SHIFT_LIGHTS = Array.from({ length: 12 }, (_, i) => ({ at: 0.55 + (i / 11) * 0.4, color: i < 4 ? 'g' : i < 8 ? 'y' : 'r' }));
 
+// Selisih waktu seperti siaran F1: +1.234 (di bawah 1 menit) atau +1:02.3.
+const gapText = (seconds: number | null) =>
+  seconds === null ? '—' : seconds < 60 ? `+${seconds.toFixed(3)}` : `+${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(1).padStart(4, '0')}`;
+
+// Warna penanda tiap pembalap di klasemen (tetap per nama).
+const tagColor = (name: string) => {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) % 360;
+  return `hsl(${hash} 72% 58%)`;
+};
+
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(3).padStart(6, '0')}`;
 
 export default function RaceArena({ onExit }: { onExit: () => void }) {
-  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera } = useGame();
+  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera, steerMode, standingsOpen } = useGame();
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
@@ -155,6 +168,13 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     onPointerCancel: () => race.current?.setControl(control, false),
     onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
   });
+  // Setir layar / gyro: nilai analog langsung ke mesin balap (fungsi tetap agar sensor tidak dipasang ulang).
+  const steerTo = useCallback((value: number | null) => race.current?.setSteer(value), []);
+  // Baris pemain di klasemen selalu terlihat (digulir otomatis saat posisinya berubah).
+  const standingsList = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    standingsList.current?.querySelector('.you')?.scrollIntoView({ block: 'nearest' });
+  }, [hud?.position, standingsOpen]);
   const toggleAutopilot = () => {
     const on = race.current?.toggleAutopilot();
     if (on !== undefined) update({ autoGas: on, autoSteer: on });
@@ -194,6 +214,39 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     return () => window.removeEventListener('keydown', keydown);
   }, []);
 
+  // Klasemen digambar ulang hanya saat datanya berubah (~4x per detik), bukan tiap pembaruan HUD.
+  const standings = hud?.standings;
+  const standingsLap = hud?.lap;
+  const standingsPosition = hud?.position;
+  const standingsView = useMemo(() => {
+    if (!hud) return null;
+    return (
+          <aside className={`hud-standings ${standingsOpen ? 'open' : ''}`} aria-label="Klasemen">
+            <div className="hud-standings-panel" aria-hidden={!standingsOpen}>
+              <header>
+                <span className="live"><i aria-hidden="true" />Klasemen</span>
+                <span>Lap {hud.lap}<small>/{setup.laps}</small></span>
+              </header>
+              <ol ref={standingsList}>
+                {hud.standings.map((row, i) => (
+                  <li key={`${row.driver}-${row.car}`} className={`${row.you ? 'you' : ''} ${i < 3 ? `p${i + 1}` : ''}`} style={{ '--tag': tagColor(row.driver) } as React.CSSProperties}>
+                    <b>{i + 1}</b>
+                    <i aria-hidden="true" />
+                    <span>{row.driver}{row.you && <em>Kamu</em>}<small>{row.car}</small></span>
+                    <time>{i === 0 ? (row.finished ? 'Finis' : 'Leader') : gapText(row.gap)}</time>
+                  </li>
+                ))}
+              </ol>
+            </div>
+            <button className="hud-standings-tab" aria-expanded={standingsOpen} aria-label={standingsOpen ? 'Tutup klasemen' : 'Buka klasemen'}
+              onClick={press(() => update({ standingsOpen: !standingsOpen }))}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d={standingsOpen ? 'M10 3 L5 8 L10 13' : 'M6 3 L11 8 L6 13'} /></svg>
+              <em>{standingsOpen ? 'Tutup' : `P${hud.position} · Klasemen`}</em>
+            </button>
+          </aside>);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [standings, standingsLap, standingsPosition, standingsOpen, Boolean(hud)]);
+
   const playing = hud && !failed;
   const rpm = hud?.rpm ?? 0;
   const redline = rpm > 0.95 && hud?.gear !== 'N';
@@ -223,6 +276,26 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
             </div>
           </div>
         </div>
+
+        {/* Selisih waktu ke mobil di depan dan di belakang. */}
+        {hud && hud.phase !== 'countdown' && (
+          <div className="hud-gaps" aria-label="Selisih waktu">
+            <div className={`hud-gap ahead ${hud.position === 1 ? 'lead' : ''}`}>
+              <em>{hud.position === 1 ? 'Memimpin' : `Depan · P${hud.position - 1}`}</em>
+              <span>{hud.position === 1 ? 'Kamu di depan' : hud.standings[hud.position - 2]?.driver}</span>
+              <b>{hud.position === 1 ? 'P1' : gapText(hud.gapAhead)}</b>
+            </div>
+            {hud.position < hud.total && (
+              <div className="hud-gap behind">
+                <em>Belakang · P{hud.position + 1}</em>
+                <span>{hud.standings[hud.position]?.driver}</span>
+                <b>{gapText(hud.gapBehind).replace('+', '−')}</b>
+              </div>
+            )}
+          </div>
+        )}
+
+        {standingsView}
 
         <div className="hud-right">
           <dl className="hud-card hud-times">
@@ -307,7 +380,13 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
         {cameraName && <p className="hud-camera" key={cameraName}>{cameraName}</p>}
 
         <div className="hud-touch">
-          <div><button aria-label="Belok kiri" {...hold('left')}>◀</button><button aria-label="Belok kanan" {...hold('right')}>▶</button></div>
+          {steerMode === 'setir' ? (
+            <div className="steer-slot"><ScreenWheel onSteer={steerTo} /></div>
+          ) : steerMode === 'gyro' ? (
+            <div className="steer-slot"><GyroSteer onSteer={steerTo} active={Boolean(playing && !hud?.paused)} /></div>
+          ) : (
+            <div><button aria-label="Belok kiri" {...hold('left')}>◀</button><button aria-label="Belok kanan" {...hold('right')}>▶</button></div>
+          )}
           <div><button className="brake" {...hold('brake')}>Rem</button><button className="gas" {...hold('gas')}>Gas</button></div>
         </div>
       </div>
@@ -345,6 +424,10 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
             <div>
               <p className="eyebrow">{setup.track.name}</p>
               <h2>Pengaturan</h2>
+              <div className="arena-steer">
+                <span>Cara mengemudi (layar sentuh)</span>
+                <SteerPicker value={steerMode} onChange={mode => update({ steerMode: mode })} compact />
+              </div>
               <div className="arena-settings">
                 <button onClick={press(() => race.current?.cycleCamera())}>Kamera <b>{hud.camera}</b><kbd>C</kbd></button>
                 <button aria-pressed={hud.autoGas} onClick={press(() => { const on = race.current?.toggleAutoGas(); if (on !== undefined) update({ autoGas: on }); })}>
