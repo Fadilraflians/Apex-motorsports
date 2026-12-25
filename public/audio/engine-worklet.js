@@ -76,7 +76,9 @@ class EngineProcessor extends AudioWorkletProcessor {
       if (this.phase >= 1) this.phase -= 1;
       // Lebar denyut relatif terhadap jarak antar-ledakan: gas penuh = ledakan tajam dan terang,
       // gas lepas = denyut lebih tumpul dan lemah (mesin "bergumam").
-      const sharp = (0.075 + (1 - gas) * 0.09) / this.edge;
+      // Batas bawah lebar denyut ~2,5 sampel: di rpm tinggi denyut tidak pernah lebih tajam dari yang bisa
+      // diwakili laju sampel (tanpa aliasing yang terdengar kasar/pecah saat gas ditahan di garis merah).
+      const sharp = Math.max((0.075 + (1 - gas) * 0.09) / this.edge, (2.5 * cycleHz * n) / rate);
       const strength = 0.32 + gas * 0.68;
       let sum = 0;
       let envelope = 0;
@@ -105,7 +107,9 @@ class EngineProcessor extends AudioWorkletProcessor {
       this.lastIn = x;
       this.dc = y;
       // Saturasi lembut di sumber: puncak membulat, tidak pernah pecah.
-      out[i] = Math.tanh(y * this.drive) * (0.8 / Math.tanh(this.drive));
+      const v = Math.tanh(y * this.drive) * (0.8 / Math.tanh(this.drive));
+      // Penjaga: nilai tak valid tidak pernah sampai ke speaker (sekali NaN, filter di belakangnya bisu/rusak).
+      if (v === v) out[i] = v; else { out[i] = 0; this.smooth = 0; this.dc = 0; this.lastIn = 0; }
     }
     for (let ch = 1; ch < outputs[0].length; ch++) outputs[0][ch].set(out);
     return true;

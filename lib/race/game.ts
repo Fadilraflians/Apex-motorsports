@@ -408,7 +408,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       // Pencatat waktu: saat mobil melewati tiap titik ukur (SECTORS per putaran), untuk selisih waktu seperti F1.
       marks: [] as number[],
       // Suara dan roda: gigi, gas, kecepatan & arah bingkai sebelumnya, dan sudut belok roda depan
-      gear: 1, throttle: 0, lastV: 0, lastHeading: 0, wheelAngle: 0,
+      gear: 1, throttle: 0, lastV: 0, accel: 0, lastHeading: 0, wheelAngle: 0,
       voice: audio.voice(engineSoundFor(entrant.file), you),
       // Tabrakan: dorongan menyamping (m/s) yang mereda, putaran badan (rad/s), dan guncangan bodi
       // (pegas teredam: belok, guling, angguk) yang terlihat sesaat setelah benturan.
@@ -868,11 +868,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       const boxes = courseData.grid ?? [];
       const box = boxes[slot];
       // Grid lebih panjang dari kotak bercat: lanjut di belakang kotak terakhir dengan jarak yang sama.
-      const last = boxes[boxes.length - 1];
-      const extra = slot - boxes.length + 1;
-      racer.progress = box ? box.s : last ? last.s - extra * 9 : -5 - slot * 8 - 2.4;
+      // Lajur selang-seling: slot ke-k di belakang mengikuti kotak dua slot sebelumnya (lajur sama), mundur 2 jarak.
+      const n = boxes.length;
+      const extra = slot - n + 1;
+      const pitch = n > 1 ? (boxes[0].s - boxes[n - 1].s) / (n - 1) : 8;
+      const ref = n > 1 ? boxes[n - 2 + ((extra - 1) % 2)] : boxes[0];
+      racer.progress = box ? box.s : ref ? ref.s - (n > 1 ? 2 * pitch * Math.ceil(extra / 2) : extra * 9) : -5 - slot * 8 - 2.4;
       racer.s = course.length + racer.progress;
-      racer.lane = box ? box.lane : last ? (extra % 2 ? -last.lane : last.lane) : slot % 2 ? -3 : 3;
+      racer.lane = box ? box.lane : ref ? (n > 1 ? ref.lane : extra % 2 ? -ref.lane : ref.lane) : slot % 2 ? -3 : 3;
       racer.gridLane = racer.lane;
       racer.marks = [];
       racer.passSide = 0;
@@ -880,7 +883,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       const p = course.at(racer.s, racer.lane);
       Object.assign(racer, {
         x: p.x, z: p.z, heading: p.heading, index: p.i, v: 0, laneRate: 0, laps: 0, lapStart: 0, best: null, finish: null,
-        gear: 1, throttle: 0, lastV: 0, lastHeading: p.heading, wheelAngle: 0,
+        gear: 1, throttle: 0, lastV: 0, accel: 0, lastHeading: p.heading, wheelAngle: 0,
         kickX: 0, kickZ: 0, spin: 0, joltYaw: 0, joltYawV: 0, joltRoll: 0, joltRollV: 0, joltPitch: 0, joltPitchV: 0,
       });
       racer.delay = 0.12 + Math.random() * 0.3;
@@ -996,6 +999,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const introEye = new THREE.Vector3();
   const introLook = new THREE.Vector3();
   const chaseEye = new THREE.Vector3();
+  // Lihat sekeliling: klik-tahan lalu geser mouse/jari di layar memutar kamera mengelilingi mobil (atau menoleh di
+  // kabin), sampai ke depan mobil. Dilepas, kamera kembali pelan ke belakang mobil.
+  const look360 = { yaw: 0, pitch: 0, dragging: false, x: 0, y: 0, id: -1, idle: 0 };
   const chaseLook = new THREE.Vector3();
   let tourStarted = false;
   let introReady = false;
@@ -1116,6 +1122,46 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       eye.set(car.x - sin * distance, car.y + height - slope * distance * 0.6, car.z - cos * distance);
       look.set(car.x + sin * 6, car.y + 0.85 + slope * 6, car.z + cos * 6);
     }
+    if (!look360.dragging) {
+      look360.idle += dt;
+      if (look360.idle > 0.5) {
+        const back = 1 - Math.exp(-dt * 3.2);
+        look360.yaw -= wrapAngle(look360.yaw) * back;
+        look360.pitch -= look360.pitch * back;
+      }
+    }
+    if (!intro && (Math.abs(look360.yaw) > 0.002 || Math.abs(look360.pitch) > 0.002)) {
+      const ys = Math.sin(look360.yaw);
+      const yc = Math.cos(look360.yaw);
+      if (cameraMode === 2 || cameraMode === POV) {
+        // Di kabin: kepala menoleh (pandangan berputar di sekitar mata).
+        const dx = look.x - eye.x;
+        const dz = look.z - eye.z;
+        const flat = Math.hypot(dx, dz);
+        look.x = eye.x + dx * yc + dz * ys;
+        look.z = eye.z - dx * ys + dz * yc;
+        look.y += look360.pitch * flat;
+      } else {
+        // Di luar: kamera mengorbit mobil; makin jauh diputar, makin menatap mobil.
+        const cx = car.x;
+        const cy = car.y + 0.8;
+        const cz = car.z;
+        const ex = eye.x - cx;
+        const ez = eye.z - cz;
+        const reach = Math.hypot(ex, ez);
+        eye.x = cx + ex * yc + ez * ys;
+        eye.z = cz - ex * ys + ez * yc;
+        eye.y += look360.pitch * reach;
+        const focus = Math.min(1, Math.abs(wrapAngle(look360.yaw)) / 0.9 + Math.max(0, look360.pitch));
+        const lx = look.x - cx;
+        const lz = look.z - cz;
+        look.x = cx + lx * yc + lz * ys;
+        look.z = cz - lx * ys + lz * yc;
+        look.x += (cx - look.x) * focus;
+        look.y += (cy - look.y) * focus;
+        look.z += (cz - look.z) * focus;
+      }
+    }
     // Guncangan kamera setelah benturan: getaran halus (gabungan beberapa gelombang, bukan acak kasar)
     // yang cepat mereda. Di kabin kepala yang terhentak, jadi arah pandang ikut bergoyang.
     if (shake > 0.004 && !intro && cameraMode !== 3) {
@@ -1177,9 +1223,13 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       racer.joltPitchV += (-196 * racer.joltPitch - 8.4 * racer.joltPitchV) * dt;
       racer.joltPitch = clamp(racer.joltPitch + racer.joltPitchV * dt, -0.15, 0.15);
 
-      const pushing = (racer.v - racer.lastV) / dt > -0.5 && speed > 1 ? 1 : 0;
+      // Gas mobil yang dikemudikan komputer (lawan, dan mobil pemain setelah finis) ditebak dari percepatannya.
+      // Percepatan dihaluskan dan gasnya bertingkat: dulu nilainya 0/1 per bingkai, jadi saat mobil melambat pelan
+      // gas berkedip-kedip tiap bingkai dan suara mesin terdengar putus-putus/rusak (paling jelas setelah finis).
+      racer.accel += ((racer.v - racer.lastV) / Math.max(dt, 1e-3) - racer.accel) * Math.min(1, dt * 3);
+      const pushing = speed > 1 ? clamp((racer.accel + 1.2) / 3.5, 0, 1) : 0;
       const wanted = driving ? (phase === 'racing' ? playerGas : input.gas && !input.brake ? 1 : 0) : pushing;
-      racer.throttle += (wanted - racer.throttle) * Math.min(1, dt * (racer.you ? 12 : 6));
+      racer.throttle += (wanted - racer.throttle) * Math.min(1, dt * (driving ? 12 : 2.5));
       racer.lastV = racer.v;
       racer.lastHeading = racer.heading;
 
@@ -1465,6 +1515,35 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     if (control) input[control] = false;
   };
   const hidden = () => document.hidden && !paused && setPaused(true);
+  const lookDown = (event: PointerEvent) => {
+    if (event.button !== 0 || look360.dragging) return;
+    look360.dragging = true;
+    look360.id = event.pointerId;
+    look360.x = event.clientX;
+    look360.y = event.clientY;
+    renderer.domElement.style.cursor = 'grabbing';
+  };
+  const lookMove = (event: PointerEvent) => {
+    if (!look360.dragging || event.pointerId !== look360.id) return;
+    const scale = 5.5 / Math.max(320, host.clientWidth);
+    look360.yaw = wrapAngle(look360.yaw - (event.clientX - look360.x) * scale);
+    look360.pitch = clamp(look360.pitch + (event.clientY - look360.y) * scale * 0.6, -0.25, 0.9);
+    look360.x = event.clientX;
+    look360.y = event.clientY;
+  };
+  const lookUp = (event: PointerEvent) => {
+    if (event.pointerId !== look360.id) return;
+    look360.dragging = false;
+    look360.id = -1;
+    look360.idle = 0;
+    renderer.domElement.style.cursor = 'grab';
+  };
+  renderer.domElement.style.cursor = 'grab';
+  renderer.domElement.style.touchAction = 'none';
+  renderer.domElement.addEventListener('pointerdown', lookDown);
+  window.addEventListener('pointermove', lookMove);
+  window.addEventListener('pointerup', lookUp);
+  window.addEventListener('pointercancel', lookUp);
   window.addEventListener('keydown', keydown);
   window.addEventListener('keyup', keyup);
   window.addEventListener('blur', release);
@@ -1717,6 +1796,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const dispose = () => {
     cancelAnimationFrame(frame);
     observer.disconnect();
+    renderer.domElement.removeEventListener('pointerdown', lookDown);
+    window.removeEventListener('pointermove', lookMove);
+    window.removeEventListener('pointerup', lookUp);
+    window.removeEventListener('pointercancel', lookUp);
     window.removeEventListener('keydown', keydown);
     window.removeEventListener('keyup', keyup);
     window.removeEventListener('blur', release);

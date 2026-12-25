@@ -37,12 +37,13 @@ export function detachSteeringWheel(THREE: any, group: any, car: any, wheel: Whe
     if (mesh.isMesh && !mesh.isSkinnedMesh && !mesh.isInstancedMesh && mesh.geometry?.attributes?.position) meshes.push(mesh);
   });
 
-  const inside = (point: any) => {
+  const inside = (point: any, grow = 1) => {
     v.copy(point).sub(centre);
     const along = v.dot(axis);
-    if (along < -back || along > front) return false;
-    return v.addScaledVector(axis, -along).length() <= radius;
+    if (along < -back * grow || along > front * grow) return false;
+    return v.addScaledVector(axis, -along).length() <= radius * grow;
   };
+  const p = new THREE.Vector3();
 
   let found = 0;
   for (const mesh of meshes) {
@@ -53,19 +54,46 @@ export function detachSteeringWheel(THREE: any, group: any, car: any, wheel: Whe
     const position = geometry.attributes.position;
     const index = geometry.index;
     const count = index ? index.count : position.count;
-    // Titik mana saja yang berada di cakram setir (diuji sekali per titik).
+    // Titik mana saja yang berada di cakram setir (ketat) dan di cakram yang diperlebar (diuji sekali per titik).
     const within = new Uint8Array(position.count);
+    const near = new Uint8Array(position.count);
     for (let i = 0; i < position.count; i++) {
-      v.fromBufferAttribute(position, i).applyMatrix4(matrix);
-      within[i] = inside(v) ? 1 : 0;
+      p.fromBufferAttribute(position, i).applyMatrix4(matrix);
+      within[i] = inside(p) ? 1 : 0;
+      near[i] = inside(p, 1.45) ? 1 : 0;
     }
+    // Bagian yang terhubung (komponen) diputar utuh bila sebagian besar berada di setir: tepi rim, tombol, dan
+    // paddle tidak terpotong. Dulu hanya segitiga yang seluruhnya di dalam cakram yang ikut, sehingga tepi rim
+    // tertinggal diam dan tampak setir ganda yang berkedip saat berputar.
+    const parent = new Int32Array(position.count).map((_, i) => i);
+    const root = (x: number): number => {
+      while (parent[x] !== x) x = parent[x] = parent[parent[x]];
+      return x;
+    };
+    for (let t = 0; t < count; t += 3) {
+      const a = index ? index.getX(t) : t;
+      const ra = root(a);
+      parent[root(index ? index.getX(t + 1) : t + 1)] = ra;
+      parent[root(index ? index.getX(t + 2) : t + 2)] = ra;
+    }
+    const total = new Map<number, number>();
+    const close = new Map<number, number>();
+    const touches = new Set<number>();
+    for (let i = 0; i < position.count; i++) {
+      const r = root(i);
+      total.set(r, (total.get(r) ?? 0) + 1);
+      if (near[i]) close.set(r, (close.get(r) ?? 0) + 1);
+      if (within[i]) touches.add(r);
+    }
+    const whole = new Set<number>();
+    touches.forEach(r => { if ((close.get(r) ?? 0) >= (total.get(r) ?? 1) * 0.85) whole.add(r); });
     const keep: number[] = [];
     const take: number[] = [];
     for (let t = 0; t < count; t += 3) {
       const a = index ? index.getX(t) : t;
       const b = index ? index.getX(t + 1) : t + 1;
       const c = index ? index.getX(t + 2) : t + 2;
-      (within[a] && within[b] && within[c] ? take : keep).push(a, b, c);
+      (whole.has(root(a)) || (within[a] && within[b] && within[c]) ? take : keep).push(a, b, c);
     }
     if (!take.length) continue;
     found += take.length / 3;

@@ -9,6 +9,7 @@ import { useGame } from './game-state';
 import PodiumViewer from './podium-viewer';
 import { GyroSteer, ScreenWheel } from './race-steer';
 import SteerPicker from './steer-picker';
+import { CommentaryCaption, useCommentator } from './race-commentator';
 
 // Lawan diutamakan dari mobil berkas ringan (cepat dimuat); grid besar memakai mobil lain lalu mengulang.
 const RIVAL_CARS = [
@@ -54,7 +55,7 @@ const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(3).padStart(6, '0')}`;
 
 export default function RaceArena({ onExit }: { onExit: () => void }) {
-  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera, steerMode, standingsOpen } = useGame();
+  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera, steerMode, standingsOpen, commentator } = useGame();
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
@@ -179,6 +180,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     const on = race.current?.toggleAutopilot();
     if (on !== undefined) update({ autoGas: on, autoSteer: on });
   };
+  const commentary = useCommentator(hud, commentator, { track: setup.track.name, laps: setup.laps });
   const fullscreen = () => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else frame.current?.requestFullscreen().catch(() => {});
@@ -259,6 +261,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
       <div className="arena-view" ref={host} onPointerDown={() => hud?.touring && race.current?.skipIntro()} />
 
       <div className={`hud ${playing ? '' : 'hud-hidden'}`}>
+        <CommentaryCaption line={commentary} />
         <div className={`hud-card hud-place ${hud?.position === 1 ? 'leader' : ''}`}>
           <div className="hud-pos">
             <span>Posisi</span>
@@ -421,28 +424,60 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
       {hud?.paused && (
         <div className="arena-panel" role="dialog" aria-label={settingsOpen ? 'Pengaturan' : 'Jeda'}>
           {settingsOpen ? (
-            <div>
-              <p className="eyebrow">{setup.track.name}</p>
-              <h2>Pengaturan</h2>
-              <div className="arena-steer">
-                <span>Cara mengemudi (layar sentuh)</span>
-                <SteerPicker value={steerMode} onChange={mode => update({ steerMode: mode })} compact />
-              </div>
-              <div className="arena-settings">
-                <button onClick={press(() => race.current?.cycleCamera())}>Kamera <b>{hud.camera}</b><kbd>C</kbd></button>
-                <button aria-pressed={hud.autoGas} onClick={press(() => { const on = race.current?.toggleAutoGas(); if (on !== undefined) update({ autoGas: on }); })}>
-                  Autopilot gas <b>{hud.autoGas ? 'On' : 'Off'}</b>
+            <div className="arena-sheet">
+              <header className="arena-sheet-head">
+                <div>
+                  <p className="eyebrow">{setup.track.name} · Jeda</p>
+                  <h2>Pengaturan</h2>
+                </div>
+                <button className="arena-sheet-close" onClick={press(() => setSettingsOpen(false))} aria-label="Tutup pengaturan">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
                 </button>
-                <button aria-pressed={hud.autoSteer} onClick={press(() => { const on = race.current?.toggleAutoSteer(); if (on !== undefined) update({ autoSteer: on }); })}>
-                  Autopilot kemudi <b>{hud.autoSteer ? 'On' : 'Off'}</b>
-                </button>
-                <button aria-pressed={hud.assist} onClick={press(() => race.current?.toggleAssist())}>Bantuan kemudi <b>{hud.assist ? 'On' : 'Off'}</b></button>
-                <button aria-pressed={!hud.muted} onClick={press(() => { const muted = race.current?.toggleMuted(); if (muted !== undefined) update({ sound: !muted }); })}>Suara <b>{hud.muted ? 'Off' : 'On'}</b><kbd>M</kbd></button>
-                <button aria-pressed={hud.racingLine} onClick={press(() => { const on = race.current?.toggleRacingLine(); if (on !== undefined) update({ racingLine: on }); })}>Jalur hijau <b>{hud.racingLine ? 'On' : 'Off'}</b><kbd>G</kbd></button>
-                <button onClick={press(fullscreen)}>Layar penuh <kbd>F</kbd></button>
+              </header>
+              <div className="arena-sheet-body">
+                <section className="arena-sheet-col">
+                  <h3>Kamera</h3>
+                  <button className="arena-camera" onClick={press(() => race.current?.cycleCamera())}>
+                    <Icon d="M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z" />
+                    <span><b>{hud.camera}</b><small>Ganti sudut kamera</small></span>
+                    <em>Ganti</em><kbd>C</kbd>
+                  </button>
+                  <p className="arena-tip">Klik-tahan lalu geser layar untuk melihat sekeliling mobil, sampai ke depan.</p>
+                  <h3>Cara mengemudi <small>(layar sentuh)</small></h3>
+                  <div className="arena-steer">
+                    <SteerPicker value={steerMode} onChange={mode => update({ steerMode: mode })} compact />
+                  </div>
+                </section>
+                <section className="arena-sheet-col">
+                  <h3>Bantuan</h3>
+                  <div className="arena-settings">
+                    <Toggle on={hud.autoGas} icon="M5 18l7-12 7 12M8.5 12h7" title="Autopilot gas" hint="Gas dan rem otomatis"
+                      onClick={press(() => { const on = race.current?.toggleAutoGas(); if (on !== undefined) update({ autoGas: on }); })} />
+                    <Toggle on={hud.autoSteer} icon="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM3.5 11h5.6M14.9 11h5.6M12 15v6" title="Autopilot kemudi" hint="Belok mengikuti jalur"
+                      onClick={press(() => { const on = race.current?.toggleAutoSteer(); if (on !== undefined) update({ autoSteer: on }); })} />
+                    <Toggle on={hud.assist} icon="M12 3l7 3v6c0 4.4-3 7.8-7 9-4-1.2-7-4.6-7-9V6zM9 12l2 2 4-4" title="Bantuan kemudi" hint="Menjaga mobil tetap stabil"
+                      onClick={press(() => race.current?.toggleAssist())} />
+                    <Toggle on={hud.racingLine} icon="M7 21l3-18M17 21l-3-18M12 17v-2M12 11V9M12 5V4" title="Jalur hijau" hint="Panah garis balap" keyName="G"
+                      onClick={press(() => { const on = race.current?.toggleRacingLine(); if (on !== undefined) update({ racingLine: on }); })} />
+                  </div>
+                  <h3>Suara & layar</h3>
+                  <div className="arena-settings">
+                    <Toggle on={!hud.muted} icon="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" title="Suara mesin" hint="Raungan mobil" keyName="M"
+                      onClick={press(() => { const muted = race.current?.toggleMuted(); if (muted !== undefined) update({ sound: !muted }); })} />
+                    <Toggle on={commentator} icon="M9 3h6v11a3 3 0 0 1-6 0zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" title="Komentator" hint="Komentar langsung saat balapan"
+                      onClick={press(() => update({ commentator: !commentator }))} />
+                    <button className="arena-toggle plain" onClick={press(fullscreen)}>
+                      <Icon d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                      <span><b>Layar penuh</b><small>Masuk atau keluar</small></span>
+                      <kbd>F</kbd>
+                    </button>
+                  </div>
+                </section>
               </div>
-              <p className="arena-note">Autopilot tetap bisa diambil alih: tekan Gas/Rem atau belok kapan saja. <kbd>O</kbd> menyalakan atau mematikan keduanya.</p>
-              <button className="button primary" autoFocus onClick={press(() => setSettingsOpen(false))}>Kembali</button>
+              <footer className="arena-sheet-foot">
+                <p className="arena-note">Autopilot tetap bisa diambil alih: tekan Gas/Rem atau belok kapan saja. <kbd>O</kbd> menyalakan atau mematikan keduanya.</p>
+                <button className="button primary" autoFocus onClick={press(() => setSettingsOpen(false))}>Kembali</button>
+              </footer>
             </div>
           ) : (
             <div>
@@ -482,4 +517,22 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
       )}
     </div>
   ), portalTarget);
+}
+
+function Icon({ d }: { d: string }) {
+  return <i className="arena-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d={d} /></svg></i>;
+}
+
+function Toggle({ on, icon, title, hint, keyName, onClick }: {
+  on: boolean; icon: string; title: string; hint: string; keyName?: string;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
+}) {
+  return (
+    <button className="arena-toggle" aria-pressed={on} onClick={onClick}>
+      <Icon d={icon} />
+      <span><b>{title}</b><small>{hint}</small></span>
+      {keyName && <kbd>{keyName}</kbd>}
+      <em className="arena-switch" aria-hidden="true"><i /></em>
+    </button>
+  );
 }

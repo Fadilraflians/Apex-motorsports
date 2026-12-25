@@ -34,7 +34,9 @@ const ENGINES: Record<string, { cylinders: number; idle: number; redline: number
 export function createAudio(_rain: boolean) {
   let context: AudioContext | null = null;
   try {
-    context = new AudioContext({ latencyHint: 'interactive' });
+    // 'balanced': buffer sedikit lebih besar dari 'interactive', jadi suara tidak putus-putus/pecah saat laptop
+    // sedang sibuk menggambar balapan (gas ditahan lama = mesin meraung terus tanpa jeda).
+    context = new AudioContext({ latencyHint: 'balanced' });
   } catch {
     return {
       voice: (_: EngineSound, __?: boolean): Voice => silent,
@@ -60,20 +62,24 @@ export function createAudio(_rain: boolean) {
 
   /* ---------- Bus utama ---------- */
   const master = gainNode(0);
-  // Perekat campuran lalu pembatas puncak: banyak mesin berbunyi bersamaan tanpa pecah.
+  // Ruang kepala: mesin masuk ke kompresor jauh di bawah batasnya. Dulu raungan gas penuh di rpm tinggi
+  // terus-menerus menekan pembatas sampai gelombang bass ikut terpotong (terdengar pecah/rusak bila gas ditahan lama).
+  const trim = gainNode(0.55);
+  // Perekat campuran lalu pembatas puncak yang lambat dan lembut: banyak mesin berbunyi bersamaan tanpa pecah.
   const glue = audio.createDynamicsCompressor();
-  glue.threshold.value = -18;
-  glue.knee.value = 12;
-  glue.ratio.value = 3;
-  glue.attack.value = 0.01;
-  glue.release.value = 0.2;
+  glue.threshold.value = -16;
+  glue.knee.value = 14;
+  glue.ratio.value = 2.5;
+  glue.attack.value = 0.02;
+  glue.release.value = 0.35;
   const limiter = audio.createDynamicsCompressor();
-  limiter.threshold.value = -4;
-  limiter.knee.value = 0;
-  limiter.ratio.value = 20;
-  limiter.attack.value = 0.002;
-  limiter.release.value = 0.12;
-  master.connect(glue).connect(limiter).connect(audio.destination);
+  limiter.threshold.value = -3;
+  limiter.knee.value = 4;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.005;
+  limiter.release.value = 0.3;
+  const makeup = gainNode(1.35);
+  master.connect(trim).connect(glue).connect(limiter).connect(makeup).connect(audio.destination);
 
   // Semua suara mobil lewat filter "sudut pandang": kamera kokpit meredam nada tinggi dan menebalkan bass.
   const view = filter('lowpass', 20000, 0, 0.5);
@@ -184,7 +190,7 @@ export function createAudio(_rain: boolean) {
       inside = cabin;
       const now = audio.currentTime;
       view.frequency.setTargetAtTime(cabin ? 3800 : 20000, now, 0.12);
-      viewBass.gain.setTargetAtTime(cabin ? 5 : 0, now, 0.12);
+      viewBass.gain.setTargetAtTime(cabin ? 3.5 : 0, now, 0.12);
     },
     /** Bunyi lampu start: sengaja tanpa suara. */
     beep(_: number, __?: number) {},

@@ -184,13 +184,20 @@ export async function createPodiumStage(host: HTMLElement, podium: Driver[]): Pr
     const rig = rigStanding(THREE, object.children[0]);
     if (rig) {
       const hold = cup ? ((object.userData.grip.x < 0 ? -1 : 1) as 1 | -1) : undefined;
-      if (cup && hold) {
-        object.updateMatrixWorld(true);
-        (hold === 1 ? rig.arms.P : rig.arms.N)?.wrist.attach(cup);
-      }
       const own = motionStyleFor(driver.id);
-      const actions: Action[] = place === 1 ? ['pump', 'bounce', 'wave'] : place === 2 ? ['clap', 'wave', 'thumbs'] : ['wave', 'clap', 'pump'];
-      motions.push(createMotion(rig, { ...own, actions, rest: 0.5, groove: 0.7, tempo: own.tempo * 1.05 }, { hold }));
+      const actions: Action[] = place === 1 ? ['bounce', 'bounce', 'pump'] : place === 2 ? ['clap', 'wave', 'thumbs'] : ['wave', 'clap', 'pump'];
+      const motion = createMotion(rig, { ...own, actions, rest: 0.5, groove: 0.7, tempo: own.tempo * 1.05 }, { hold });
+      if (cup && rig.arms.P && rig.arms.N) {
+        // Juara mengangkat piala tinggi di atas kepala dengan dua tangan (menggenggam kedua gagangnya).
+        const lift = liftWithBothHands(THREE, object, cup, rig.arms.P, rig.arms.N);
+        motions.push((time, dt) => { motion(time, dt); lift(time); });
+      } else {
+        if (cup && hold) {
+          object.updateMatrixWorld(true);
+          (hold === 1 ? rig.arms.P : rig.arms.N)?.wrist.attach(cup);
+        }
+        motions.push(motion);
+      }
     }
     await renderer.compileAsync(object, camera, scene).catch(() => {});
     if (dead) return;
@@ -252,5 +259,85 @@ export async function createPodiumStage(host: HTMLElement, podium: Driver[]): Pr
       renderer.dispose();
       renderer.domElement.remove();
     },
+  };
+}
+
+type Joint3 = { shoulder: any; elbow: any; wrist: any };
+
+/**
+ * Piala diangkat dua tangan: piala melayang di atas kepala mengikuti bahu (ikut memantul bersama badan),
+ * kedua lengan diarahkan dengan IK dua tulang ke dasar piala (dipegang dari bawah), siku membuka ke samping.
+ * P = lengan di sisi +x model, N = sisi -x.
+ */
+function liftWithBothHands(THREE: any, object: any, cup: any, P: Joint3, N: Joint3) {
+  const V = () => new THREE.Vector3();
+  const s = V(), e = V(), w = V(), t = V(), dir = V(), bend = V(), want = V(), from = V(), to = V();
+  const pole = V(), side = V(), upWorld = V(), fwd = V(), mid = V(), sP = V(), sN = V(), local = V();
+  const q = new THREE.Quaternion(), parentQ = new THREE.Quaternion(), objectQ = new THREE.Quaternion();
+  const length = (arm: Joint3) => [arm.elbow.position.length(), arm.wrist.position.length()] as const;
+  const [p1, p2] = length(P);
+  const [n1, n2] = length(N);
+  const scale = new THREE.Vector3();
+  // Putar tulang (rotasi di ruang dunia) dengan mengubah rotasi lokalnya.
+  const turn = (bone: any, a: any, b: any) => {
+    q.setFromUnitVectors(a, b);
+    bone.parent.getWorldQuaternion(parentQ);
+    const inv = parentQ.clone().invert();
+    bone.quaternion.premultiply(inv.multiply(q).multiply(parentQ));
+    bone.updateMatrixWorld(true);
+  };
+  const reach = (arm: Joint3, target: any, sign: number, l1: number, l2: number) => {
+    arm.shoulder.quaternion.identity();
+    arm.elbow.quaternion.identity();
+    arm.wrist.quaternion.identity();
+    arm.shoulder.updateMatrixWorld(true);
+    arm.shoulder.getWorldPosition(s);
+    arm.shoulder.getWorldScale(scale);
+    const k = scale.x;
+    const a1 = l1 * k, a2 = l2 * k;
+    dir.copy(target).sub(s);
+    const d = Math.min(Math.max(dir.length(), Math.abs(a1 - a2) + 1e-3), (a1 + a2) * 0.999);
+    dir.normalize();
+    // Arah siku: ke samping luar, sedikit ke bawah dan ke depan.
+    pole.copy(side).multiplyScalar(sign).addScaledVector(upWorld, -0.35).addScaledVector(fwd, 0.25);
+    bend.copy(pole).addScaledVector(dir, -pole.dot(dir)).normalize();
+    const along = (a1 * a1 - a2 * a2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, a1 * a1 - along * along));
+    want.copy(s).addScaledVector(dir, along).addScaledVector(bend, h);
+    arm.elbow.getWorldPosition(e);
+    turn(arm.shoulder, from.copy(e).sub(s).normalize(), to.copy(want).sub(s).normalize());
+    arm.elbow.getWorldPosition(e);
+    arm.wrist.getWorldPosition(w);
+    turn(arm.elbow, from.copy(w).sub(e).normalize(), to.copy(target).sub(e).normalize());
+  };
+  const handleP = new THREE.Vector3(0.1, -0.07, 0);
+  const handleN = new THREE.Vector3(-0.1, -0.07, 0);
+  return (time: number) => {
+    object.updateMatrixWorld(true);
+    object.getWorldQuaternion(objectQ);
+    side.set(1, 0, 0).applyQuaternion(objectQ);
+    upWorld.set(0, 1, 0).applyQuaternion(objectQ);
+    fwd.set(0, 0, 1).applyQuaternion(objectQ);
+    // Bahu setelah gerak badan (memantul), sebelum lengan diarahkan.
+    for (const arm of [P, N]) { arm.shoulder.quaternion.identity(); arm.elbow.quaternion.identity(); }
+    P.shoulder.updateMatrixWorld(true);
+    N.shoulder.updateMatrixWorld(true);
+    P.shoulder.getWorldPosition(sP);
+    N.shoulder.getWorldPosition(sN);
+    mid.copy(sP).add(sN).multiplyScalar(0.5);
+    const reachLen = Math.min(p1 + p2, n1 + n2) * scale.x || 0.6;
+    P.shoulder.getWorldScale(scale);
+    const arms = Math.min(p1 + p2, n1 + n2) * scale.x || reachLen;
+    // Diangkat-turunkan pelan dan sedikit bergoyang, seperti memamerkan piala ke penonton.
+    const pump = Math.sin(time * 2.4);
+    const height = arms * (0.9 + 0.05 * pump) + 0.07;
+    const bottom = mid.clone().addScaledVector(upWorld, height).addScaledVector(fwd, 0.06);
+    local.copy(bottom);
+    object.worldToLocal(local);
+    cup.position.copy(local);
+    cup.rotation.set(0, 0, Math.sin(time * 1.3) * 0.06);
+    cup.updateMatrixWorld(true);
+    reach(P, t.copy(handleP).applyMatrix4(cup.matrixWorld), 1, p1, p2);
+    reach(N, t.copy(handleN).applyMatrix4(cup.matrixWorld), -1, n1, n2);
   };
 }
