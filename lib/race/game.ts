@@ -159,9 +159,20 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   }
   const course = buildCourse(courseData);
   const track = gltf.scene;
-  // COTA: model sirkuitnya membawa kotak-kotak rumput kecil (1,4 m) di tiap kotak grid start, tepat menutupi mobil.
+  // Titik ini berada di atas aspal (dengan kelonggaran 0,5 m di tepi)?
+  const onRoad = (p: any) => {
+    let index = -1;
+    let best = Infinity;
+    course.near(p.x, p.z, 30, (i, distance) => { if (distance < best) { best = distance; index = i; } });
+    if (index < 0) return false;
+    const { i, lateral } = course.locate(p.x, p.z, index);
+    return lateral > -course.roadLeft[i] - 0.5 && lateral < course.roadRight[i] + 0.5;
+  };
+  // COTA: model sirkuitnya membawa kubus-kubus rumput kecil (~1 m, material cota_pits_33) di atas aspal sepanjang
+  // grid start, tepat menutupi mobil. Kubus itu tersebar di dua mesh (mesh_86 dan mesh_215), jadi dipilih menurut
+  // materialnya; hanya bagian kecil di atas aspal yang dibuang, hamparan rumput di luar aspal tetap utuh.
   if (options.trackId === 1) {
-    dropSmallParts(THREE, track, mesh => mesh.name === 'mesh_86', 2);
+    dropSmallParts(THREE, track, mesh => [mesh.material].flat().some((m: any) => m?.name === 'cota_pits_33'), 2, onRoad);
     // Spanduk Pirelli di gerbang start berimpit dengan panel logam di belakangnya (selisih ~2 mm): z-fighting
     // membuatnya berkedip. Spanduk selalu digambar di depan panel.
     const banner = track.getObjectByName('mesh_217');
@@ -174,14 +185,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   }
   // Shanghai: kubus "Allianz" berdiri di atas aspal di kotak grid (menutupi mobil). Kubus di luar aspal tetap ada.
   if (options.trackId === 5) {
-    const onRoad = (p: any) => {
-      let index = -1;
-      let best = Infinity;
-      course.near(p.x, p.z, 30, (i, distance) => { if (distance < best) { best = distance; index = i; } });
-      if (index < 0) return false;
-      const { i, lateral } = course.locate(p.x, p.z, index);
-      return lateral > -course.roadLeft[i] - 0.5 && lateral < course.roadRight[i] + 0.5;
-    };
     dropSmallParts(THREE, track, mesh => [mesh.material].flat().some((m: any) => m?.name === 'wall8'), 2, onRoad);
   }
   const trackTextures = prepareTrack(THREE, track);

@@ -16,8 +16,8 @@ const RIVAL_CARS = [
   '2014_ferrari_laferrari', '2019_mclaren_600lt', '2014_mclaren_p1_gtr_concept', '2012_koenigsegg_agera_r',
   '2020_ferrari_sf90_stradale', '2015_mclaren_650s_gt3', '2016_mclaren_mp4-x', '2019_ferrari_488_pista', '2025_bugatti_bolide',
 ];
-// Mobil berkas besar (F1, AMG One, W1, Jesko Attack) tidak dijadikan lawan agar grid 20 mobil tetap ringan.
-const HEAVY = /f1|amg_w14|mercedes-amg_one|mclaren_w1|jesko_attack/;
+// Mobil berkas besar (F1, AMG One, W1, Jesko Attack, prototipe Le Mans) tidak dijadikan lawan agar grid 20 mobil tetap ringan.
+const HEAVY = /f1|amg_w14|mercedes-amg_one|mclaren_w1|jesko_attack|peugeot_9x8|mazda_lm|499p|alpine_a424|bmw_m_hybrid|cadillac|gt_vision/;
 const shuffle = <T,>(list: T[]) => list.map(item => [Math.random(), item] as const).sort((a, b) => a[0] - b[0]).map(([, item]) => item);
 // Grid besar: driver yang sama tampil lagi dengan nama pembalap tamu agar papan posisi tidak kembar.
 const GUESTS = ['L. Moreau', 'K. Tanaka', 'R. Silva', 'J. Becker', 'A. Novak', 'T. Lindqvist', 'F. Rossi', 'H. Park',

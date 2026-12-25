@@ -103,6 +103,27 @@ const sounds: Record<string, EngineSound> = {
   '2022__mercedes-amg_one_livery_thx_1.2k': sound('f1', 0.5, 1.6, 1.25, 2, 1400, 5, 10500, 1.05, 'idle-race', { turbo: 0.65, pops: 0.5, growl: 0.45 }),
   // Mobil konsep: lebih halus dan elektrik
   '2016_mclaren_mp4-x': sound('f1', 0.6, 1.85, 1.45, -2, 2200, 3, 9000, 0.95, 'idle-race', { pops: 0.1, turbo: 0.2, growl: 0.2 }),
+  // Toyota 2JZ-GTE enam silinder segaris twin-turbo: desis turbo besar dan letupan knalpot
+  '1994_toyota_supra_mk_iv_bomex_fast__furious': sound('twin-turbo-v8', 0.38, 1.25, 1.05, 2, 1000, 4, 7200, 1, 'idle-road', { turbo: 0.95, pops: 0.85, growl: 0.4 }),
+  // Devel Sixteen V16 12.3 quad-turbo: gemuruh paling rendah dan berat
+  '2022_devel_sixteen': sound('w16', 0.7, 2.2, 0.76, 6, 380, 3, 5200, 1.15, 'idle-road', { pops: 0.6 }),
+  // Prototipe Le Mans hybrid: V6 twin-turbo (Peugeot, Ferrari), V6 turbo (Alpine)
+  '2024__peugeot_9x8_evo': sound('f1', 0.46, 1.45, 1.2, 2, 1150, 4, 9000, 1.05, 'idle-race', { turbo: 0.6, pops: 0.4, growl: 0.45 }),
+  '499p': sound('f1', 0.48, 1.5, 1.22, 2, 1250, 5, 9500, 1.05, 'idle-race', { turbo: 0.55, pops: 0.5, growl: 0.45 }),
+  'alpine_a424': sound('f1', 0.45, 1.42, 1.18, 3, 1050, 4, 8600, 1.05, 'idle-race', { turbo: 0.7, pops: 0.45, growl: 0.5 }),
+  // BMW P66/3 V8 4.0 twin-turbo hybrid: dentuman V8 rata-silang yang dalam
+  'bmw_m_hybrid_v8': sound('twin-turbo-v8', 0.4, 1.3, 1.1, 4, 850, 4, 8000, 1.05, 'idle-race', { pops: 0.75 }),
+  // Aston Martin V12 6.0 (Lola B09/60): raungan V12 balap yang berat
+  '2009_aston_martin_lmp1': sound('v12', 0.42, 1.45, 1.05, 4, 800, 5, 8000, 1.05, 'idle-race', { pops: 0.85, growl: 0.65 }),
+  // Cadillac V8 5.5 tanpa turbo: dentuman V8 Amerika yang keras
+  '2023_cadillac_v-series_r': sound('flatplane-v8', 0.46, 1.62, 1.15, 3, 1100, 5, 9000, 1.1, 'idle-race', { pops: 0.8, growl: 0.6 }),
+  // Lamborghini V12 6.5 hybrid dan konsep
+  '2022_lamborghini_countach_lpi800': sound('v12', 0.43, 1.5, 1.05, 4, 950, 5, 8800, 1.05, 'idle-road', { pops: 0.95, growl: 0.65 }),
+  'lamborghini_gt_vision': sound('v12', 0.5, 1.75, 1.2, 2, 1600, 6, 11000, 1.1, 'idle-race', { pops: 0.9 }),
+  // Terzo Millennio: konsep listrik, dengung halus
+  '2017_lamborghini_terzo_millennio': sound('f1', 0.62, 1.9, 1.5, -2, 2400, 2, 9000, 0.9, 'idle-race', { pops: 0, turbo: 0.1, growl: 0.15 }),
+  // Mazda konsep balap: jeritan tinggi ala mesin rotari
+  'mazda_lm_vision__www.vecarz.com': sound('f1', 0.55, 1.8, 1.35, 1, 1800, 6, 11500, 1.05, 'idle-race', { pops: 0.6, turbo: 0.1 }),
 };
 
 /* Mesin asli tiap mobil untuk mesin sintetis: [rpm langsam, garis merah, kekasaran, ketajaman, saturasi].
@@ -143,6 +164,18 @@ const real: Record<string, [number, number, number, number, number]> = {
   'scuderia_ferrari_f1_sf23_2023': [4000, 13200, 0.22, 1.4, 2.1],
   '2022__mercedes-amg_one_livery_thx_1.2k': [1300, 11000, 0.2, 1.25, 1.9],
   '2016_mclaren_mp4-x': [1500, 10000, 0.1, 1.2, 1.4],
+  '1994_toyota_supra_mk_iv_bomex_fast__furious': [850, 7000, 0.16, 1.15, 1.9],
+  '2022_devel_sixteen': [800, 6900, 0.3, 0.9, 2.2],
+  '2024__peugeot_9x8_evo': [3000, 9000, 0.22, 1.2, 2],
+  '499p': [3000, 9000, 0.24, 1.25, 2.1],
+  'alpine_a424': [3000, 8500, 0.26, 1.15, 2.1],
+  'mazda_lm_vision__www.vecarz.com': [2500, 10000, 0.12, 1.4, 2.2],
+  'bmw_m_hybrid_v8': [2500, 8500, 0.32, 1.1, 2.2],
+  '2009_aston_martin_lmp1': [1100, 8000, 0.3, 1.15, 2.1],
+  '2023_cadillac_v-series_r': [1500, 9000, 0.32, 1.15, 2.3],
+  '2022_lamborghini_countach_lpi800': [950, 8500, 0.28, 1.15, 2],
+  'lamborghini_gt_vision': [1100, 9500, 0.24, 1.35, 2],
+  '2017_lamborghini_terzo_millennio': [1500, 12000, 0.05, 1.2, 1.2],
 };
 
 export const engineSoundFor = (file: string): EngineSound => {

@@ -14,7 +14,7 @@ Buka `http://localhost:3000`. Tampilan dibagi menjadi empat halaman:
 | Alamat | Isi |
 | --- | --- |
 | `/` | Menu utama beserta pilihan mobil dan sirkuit saat ini |
-| `/mobil` | Garasi: 35 mobil, pencarian, filter merek dan kelas, warna, model 3D |
+| `/mobil` | Garasi: 47 mobil, pencarian, filter merek dan kelas, warna, model 3D |
 | `/sirkuit` | 10 sirkuit dari folder `Track`: foto, peta, dan detail sirkuit |
 | `/balapan` | Ringkasan pilihan dan arena balap 3D |
 

@@ -19,10 +19,11 @@ from scipy.sparse.csgraph import connected_components
 ROOT = os.path.join(os.path.dirname(__file__), '..', 'public')
 TYPES = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 SIZES = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
-TYRE = re.compile(r'wheel(?!_png)|tyre|tire_(sides|tread)', re.I)
-SPINS = re.compile(r'wheel(?!_png)|tyre|tire_(sides|tread)|rim_|rims|_rim', re.I)
+TYRE = re.compile(r'wheel(?!_png)|tyre|tire_(sides|tread)|_tires$', re.I)
+SPINS = re.compile(r'wheel(?!_png)|tyre|tire_(sides|tread)|_tires$|rim_|rims|_rim', re.I)
 # Model yang nama materialnya tidak menyebut ban: cukup sebut materialnya, rodanya dicari dari bentuk bulat.
-UNNAMED = {'458_spider': 'phong15SG', 'bolide': 'misc1', 'aston': 'Body_Baked', 'mcl35m': 'tread_png', 'sf23': 'Body_PBR'}
+# Kunci dicocokkan berurutan dengan nama berkas: yang lebih khusus ditaruh lebih dulu ('aston_martin_lmp1' sebelum 'aston').
+UNNAMED = {'458_spider': 'phong15SG', 'bolide': 'misc1', 'aston_martin_lmp1': 'tire', 'terzo_millennio': 'Tire', 'gt_vision': 'Material', 'aston': 'Body_Baked', 'mcl35m': 'tread_png', 'sf23': 'Body_PBR', 'alpine_a424': 'mat_63.001'}
 
 
 def node_matrix(node):

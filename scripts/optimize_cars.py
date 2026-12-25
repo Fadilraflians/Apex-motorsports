@@ -1,8 +1,8 @@
 """Membuat versi ringan dari model mobil agar cepat tampil.
 
-Sumber : "Mobil Sport/*.glb" (tidak diubah)
+Sumber : "Mobil Sport/*.glb" dan "Mobil Sport/new car/*.glb", "Mobil Sport/new car/source/*.glb" (tidak diubah)
 Hasil  : "public/cars/*.glb"
-Pakai  : python scripts/optimize_cars.py     (butuh numpy)
+Pakai  : python scripts/optimize_cars.py [nama-model ...]     (butuh numpy)
 
 Yang dilakukan:
   * menggabungkan ribuan potongan mesh menjadi satu per material (draw call jauh berkurang)
@@ -27,9 +27,11 @@ WIDTHS = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
 # Bagian yang bukan mobil (alas pajangan, bidang bayangan) dibuang: nama model -> awalan nama material.
 DROP = {
     '2022__mercedes-amg_one_livery_thx_1.2k': ('Metal_-_Car', 'Glass_-_Glass', 'Misc'),
+    # Pelat lampu bawah (neon) yang lebih besar dari mobil: tampak seperti alas hitam.
+    '1994_toyota_supra_mk_iv_bomex_fast__furious': ('Toyota_SupraMKIVF1_1994UnderLightingA',),
 }
 # Model yang depannya menghadap -z diputar 180 derajat agar depan = +z seperti mobil lain (permainan memakai +z).
-TURN = {'2022__mercedes-amg_one_livery_thx_1.2k'}
+TURN = {'2022__mercedes-amg_one_livery_thx_1.2k', '2022_lamborghini_countach_lpi800'}
 
 
 def read_glb(path):
@@ -306,7 +308,7 @@ def main():
     TARGET.mkdir(parents=True, exist_ok=True)
     wanted = sys.argv[1:]
     before = after = 0
-    for source in sorted(SOURCE.glob('*.glb')):
+    for source in sorted([*SOURCE.glob('*.glb'), *(SOURCE / 'new car').glob('*.glb'), *(SOURCE / 'new car' / 'source').glob('*.glb'), *(SOURCE / 'new car' / 'converted').glob('*.glb')]):
         if wanted and source.stem not in wanted:
             continue
         target = TARGET / source.name
