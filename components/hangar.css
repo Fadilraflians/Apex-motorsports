@@ -43,20 +43,21 @@
 .hangar-ghost {
   position: absolute; z-index: -1; right: 4%; top: 6%; pointer-events: none;
   font: 800 min(26vw, 340px)/.78 var(--cond); letter-spacing: -.04em; color: transparent;
-  -webkit-text-stroke: 1px rgba(255, 255, 255, .06);
+  -webkit-text-stroke: 1px rgba(255, 255, 255, .06); animation: hangar-soft .9s var(--ease) both;
 }
 .hangar .car-viewer { inset: 56px 0 64px; }
 
 .hangar-plate { position: absolute; z-index: 2; top: 28px; left: 36px; max-width: min(58%, 640px); pointer-events: none; }
-.hangar-brand { display: flex; align-items: center; gap: 10px; font: 500 10px var(--mono); letter-spacing: .34em; text-transform: uppercase; color: var(--gold); }
+.hangar-brand { display: flex; align-items: center; gap: 10px; font: 500 10px var(--mono); letter-spacing: .34em; text-transform: uppercase; color: var(--gold); animation: hangar-soft .6s .04s var(--ease) both; }
 .hangar-brand i { width: 7px; height: 7px; background: var(--gold); box-shadow: 0 0 12px var(--gold); }
 .hangar-brand span { padding-left: 10px; border-left: 1px solid var(--hair-2); color: var(--muted); letter-spacing: .2em; }
 .hangar-name {
   margin-top: 8px; font: 800 clamp(34px, 4.4vw, 76px)/.88 var(--cond); letter-spacing: -.01em; text-transform: uppercase;
   color: var(--text); text-shadow: 0 18px 50px rgba(0, 0, 0, .7); animation: hangar-name .7s var(--ease) both;
 }
-.hangar-class { margin-top: 10px; font: 500 10px var(--mono); letter-spacing: .22em; text-transform: uppercase; color: var(--muted); }
+.hangar-class { margin-top: 10px; font: 500 10px var(--mono); letter-spacing: .22em; text-transform: uppercase; color: var(--muted); animation: hangar-soft .7s .12s var(--ease) both; }
 .hangar-class span { color: var(--gold-lo); padding: 0 4px; }
+@keyframes hangar-soft { from { opacity: 0; transform: translateX(14px); } }
 @keyframes hangar-name { from { opacity: 0; transform: translateY(10px); clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 -20% 0); } }
 
 /* Mode tampilan: tab teks bernomor dengan garis bawah, bukan pil. */
@@ -411,5 +412,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hangar-name, .hangar-legend, .hangar-wind i::after { animation: none; }
+  .hangar-name, .hangar-brand, .hangar-class, .hangar-ghost, .hangar-legend, .hangar-wind i::after { animation: none; }
 }

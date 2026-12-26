@@ -76,7 +76,7 @@ export default function CarViewer({ file, color, zoom = true, onPaintable, showD
     stage?.setAero(aero);
   }, [stage, aero]);
 
-  // Tidak ada foto pengganti: mobil lama langsung meluncur keluar dan mobil 3D pilihan masuk begitu siap.
+  // Tidak ada foto pengganti: mobil lama tetap tampil sampai mobil 3D pilihan siap, lalu keduanya bertukar tempat.
   useEffect(() => {
     if (!stage) return;
     let stale = false;

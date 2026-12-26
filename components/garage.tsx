@@ -35,6 +35,8 @@ export default function Garage() {
   const [panels, setPanels] = useState({ list: true, sheet: true });
   const list = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLElement>(null);
+  // Gulir pertama (saat halaman dibuka) langsung ke tempatnya; berikutnya bergulir halus.
+  const placed = useRef(false);
 
   useEffect(() => {
     const syncFullscreen = () => setFullscreen(document.fullscreenElement === stage.current);
@@ -121,7 +123,8 @@ export default function Garage() {
     const outer = box.getBoundingClientRect();
     const inner = active.getBoundingClientRect();
     if (inner.left < outer.left || inner.right > outer.right) box.scrollBy({ left: inner.left - outer.left - (outer.width - inner.width) / 2, behavior: 'smooth' });
-    if (inner.top < outer.top || inner.bottom > outer.bottom) box.scrollTop += inner.top - outer.top - (outer.height - inner.height) / 2;
+    if (inner.top < outer.top || inner.bottom > outer.bottom) box.scrollBy({ top: inner.top - outer.top - (outer.height - inner.height) / 2, behavior: placed.current ? 'smooth' : 'auto' });
+    placed.current = true;
   }, [car.slug, ready]);
 
   const overall = Math.round((car.stats.speed + car.stats.acceleration + car.stats.handling) / 3);
@@ -139,9 +142,9 @@ export default function Garage() {
     <main className="page hangar" data-mode={mode} data-list={panels.list ? 'open' : 'closed'} data-sheet={panels.sheet ? 'open' : 'closed'}>
       <section className="hangar-stage" aria-label="Tampilan 3D mobil" ref={stage}>
         <div className="hangar-tunnel" aria-hidden="true" />
-        <span className="hangar-ghost" aria-hidden="true">{number}</span>
+        <span className="hangar-ghost" aria-hidden="true" key={number}>{number}</span>
 
-        <header className="hangar-plate">
+        <header className="hangar-plate" key={car.slug}>
           <p className="hangar-brand"><i aria-hidden="true" />{car.brand}<span>{car.year}</span></p>
           <h1 className="hangar-name">{car.name}</h1>
           <p className="hangar-class">{car.category} <span>·</span> Mobil {number} dari {cars.length}</p>
