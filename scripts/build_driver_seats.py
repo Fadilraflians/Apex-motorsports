@@ -283,6 +283,8 @@ def main():
     seats = json.loads(OUT.read_text()) if OUT.exists() else {}
     for name in files:
         known = seats.get(name, {})
+        if known.get('legs') is False and not redo:
+            continue        # F1: letak driver disetel tangan terhadap halo
         seats[name] = seat_for(CARS / name)
         if 'eye' in known:
             seats[name]['eye'] = known['eye']

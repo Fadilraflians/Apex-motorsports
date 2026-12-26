@@ -13,7 +13,7 @@ export type Wheel = { c: number[]; grip: number[][]; tilt: number;
   /** Setir bawaan model yang disembunyikan karena diganti setir buatan. */ own?: { c: number[]; tilt: number; half: number; top: number; bottom: number; front?: number };
   /** Kabin tanpa dasbor: dibuatkan juga, supaya setir tidak melayang. Ruang kursi: tepi depan-atas (y, z), setengah lebar. */ dash?: { y: number; z: number; half: number } };
 /** Kursi per mobil dalam ruang mobil yang dipusatkan: roda di y=0, sisi terpanjang 4, depan +z. */
-export type Seat = { x: number; y: number; z: number; s: number; wheel?: Wheel; /** Titik mata kamera POV: jalan di depan terlihat, tidak tertutup atap atau dasbor. */ eye?: [number, number, number] };
+export type Seat = { x: number; y: number; z: number; s: number; wheel?: Wheel; /** Titik mata kamera POV: jalan di depan terlihat, tidak tertutup atap atau dasbor. */ eye?: [number, number, number]; /** false = kaki tidak digambar: di F1 kakinya tersembunyi di dalam hidung mobil. */ legs?: boolean };
 type Kit = { scene: any; hip: number[]; arms: Record<'left' | 'right', ArmJoints>; seats: Record<string, Seat> };
 
 /** Sumbu putar setir (ruang kursi, menunjuk ke depan menjauhi driver); tilt = puncak setir condong ke depan (derajat). */
@@ -30,7 +30,7 @@ export function loadDriverKit(): Promise<Kit> {
   kit ??= Promise.all([
     import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-seated.glb?v=1')),
     fetch('/models/race-driver-seated.json?v=3').then(r => r.json()),
-    fetch('/models/driver-seats.json?v=9').then(r => r.json()),
+    fetch('/models/driver-seats.json?v=10').then(r => r.json()),
   ]).then(([gltf, meta, seats]) => ({ scene: gltf.scene, hip: meta.hip as number[], arms: meta.arms, seats: seats as Record<string, Seat> }));
   kit.catch(() => { kit = null; });
   return kit;
@@ -117,6 +117,7 @@ function ponytail(THREE: any, driver: Driver) {
 
 // Kepala, helm, visor, dan kerah HANS: disembunyikan di kamera POV (kamera ada di dalam helm).
 const HEAD_PARTS = ['Object_4', 'Object_6', 'Object_8', 'Object_10', 'Object_12', 'Object_28'];
+const LEG_PARTS = ['Object_32', 'Object_34', 'Object_36', 'Object_38', 'Object_40', 'Object_42', 'Object_44'];
 /** Titik mata di balik visor (koordinat model duduk). */
 const EYE = [0, 1.78, -0.15];
 
@@ -143,6 +144,7 @@ export async function createDriverModel(THREE: any, driver: Driver) {
   const placement = { scale: new THREE.Vector3(1, 1, 1), offset: new THREE.Vector3() };
   const hold = () => grips.forEach(arm => arm?.(wheel ? placement : null, wheel ?? undefined, turned));
 
+  const legs = LEG_PARTS.map(name => object.getObjectByName(name)).filter(Boolean);
   /** Taruh di kursi mobil `file`; unit = satuan induk per satuan kursi (sisi terpanjang mobil = 4). */
   const seat = (file: string, unit: number) => {
     const place = seats[file] ?? FALLBACK_SEAT;
@@ -162,6 +164,7 @@ export async function createDriverModel(THREE: any, driver: Driver) {
     turned = 0;
     hold();
     sight = place.eye?.map(n => n * unit) ?? null;
+    legs.forEach((part: any) => { part.visible = place.legs !== false; });
     if (mount) object.remove(mount);
     mount = null;
     if (place.wheel?.virtual) {

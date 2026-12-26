@@ -99,29 +99,40 @@ export function createAudio(_rain: boolean) {
     : Promise.resolve(false);
 
   /* ---------- Letupan knalpot ---------- */
-  // Dibuat sekali saat memuat: dentum pendek (gas terbakar di pipa), gema pipa, dan retakan kering di awal.
-  const POPS = 9;
+  // Dibuat sekali saat memuat. Tiap letupan = beberapa ledakan kecil dalam ~15 ms yang menggetarkan pipa knalpot
+  // (empat resonansi), semburan gas, lalu gema pendek dari sekitar: tanpa nada sinus, supaya tidak terdengar buatan.
+  const POPS = 12;
   const popBuffers = Array.from({ length: POPS }, (_, kind) => {
     const rate = audio.sampleRate;
-    const big = kind / (POPS - 1); // 0 = letupan kecil kering, 1 = dentuman besar
-    const size = Math.ceil(rate * (0.16 + 0.16 * big));
+    const big = kind / (POPS - 1); // 0 = retakan kecil, 1 = ledakan besar
+    const size = Math.ceil(rate * (0.2 + 0.16 * big));
     const buffer = audio.createBuffer(1, size, rate);
     const data = buffer.getChannelData(0);
-    const deep = 118 - 46 * big, pipe = 330 + 190 * Math.random() - 90 * big;
-    let phase = 0, soft = 0, crack = 0, r1 = 0, r2 = 0, peak = 0;
-    const decay = Math.exp(-Math.PI * 34 / rate), turn = 2 * decay * Math.cos((2 * Math.PI * pipe) / rate);
+    const spread = 0.94 + Math.random() * 0.12;
+    const pipes = [[150 - 40 * big, 26, 1.5 + big], [340 - 60 * big, 48, 1.1], [820, 130, 0.6], [1900, 380, 0.34 - 0.12 * big]].map(([hz, width, gain]) => {
+      const decay = Math.exp((-Math.PI * width) / rate);
+      return { a: 2 * decay * Math.cos((2 * Math.PI * hz * spread) / rate), b: decay * decay, gain: gain * (1 - decay), y1: 0, y2: 0 };
+    });
+    const blasts = Array.from({ length: 2 + Math.floor(Math.random() * 3) }, (_, k) => ({ at: k ? Math.random() * 0.016 : 0, power: k ? 0.3 + Math.random() * 0.5 : 1, wide: 0.0011 + 0.0016 * big }));
+    let gas = 0, room = 0, floor = 0, peak = 0;
     for (let i = 0; i < size; i++) {
       const t = i / rate;
       const white = Math.random() * 2 - 1;
-      soft += (white - soft) * 0.09;
-      crack += (white - crack) * 0.42;
-      phase += (2 * Math.PI * deep * (1 + 1.6 * Math.exp(-t / 0.007))) / rate;
-      const thump = Math.sin(phase) * Math.exp(-t / (0.022 + 0.026 * big));
-      const push = white * Math.exp(-t / 0.006);
-      const ring = push + turn * r1 - decay * decay * r2;
-      r2 = r1; r1 = ring;
-      let value = thump * (0.75 + 0.5 * big) + ring * 0.055 + crack * 0.8 * Math.exp(-t / (0.007 + 0.006 * big)) + soft * 1.5 * Math.exp(-t / (0.03 + 0.035 * big));
-      value = Math.tanh(value * 1.5) * Math.min(1, t / 0.0006) * Math.min(1, (size - i) / (rate * 0.02));
+      let push = 0;
+      for (const { at, power, wide } of blasts) if (t >= at) push += power * Math.exp((at - t) / wide) * (0.62 + 0.38 * white);
+      let value = 0;
+      for (const pipe of pipes) {
+        const y = push + pipe.a * pipe.y1 - pipe.b * pipe.y2;
+        pipe.y2 = pipe.y1;
+        pipe.y1 = y;
+        value += y * pipe.gain;
+      }
+      gas += (white - gas) * 0.3;
+      room += (white - room) * 0.075;
+      value += push * 0.3 + gas * 0.5 * Math.exp(-t / (0.011 + 0.012 * big)) + room * 0.85 * (1 - Math.exp(-t / 0.006)) * Math.exp(-t / (0.045 + 0.04 * big));
+      // Buang tekanan statis, lalu jenuhkan lembut seperti knalpot sungguhan.
+      floor += (value - floor) * 0.006;
+      value = Math.tanh((value - floor) * 1.25) * Math.min(1, t / 0.0004) * Math.min(1, (size - i) / (rate * 0.05));
       data[i] = value;
       peak = Math.max(peak, Math.abs(value));
     }

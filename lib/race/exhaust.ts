@@ -1,4 +1,4 @@
-/* Api knalpot saat mengerem: letupan bensin yang terbakar di ujung pipa, tepat di posisi knalpot tiap mobil.
+/* Api knalpot saat mengerem: letupan bensin yang terbakar di ujung pipa, khusus mobil F1.
  * Satu InstancedBufferGeometry untuk semua mobil (sekali gambar), tanpa alokasi saat balapan, dan shadernya
  * ikut dikompilasi saat memuat sehingga letupan pertama tidak membuat game tersendat. */
 
@@ -11,68 +11,20 @@ type Exhaust = {
   lift: number;
 };
 
-const pair = (...pipes: Pipe[]) => pipes.flatMap(([x, y, z]): Pipe[] => [[x, y, z], [-x, y, z]]);
 const exhaust = (pipes: Pipe[], size = 1, lift = 0.06): Exhaust => ({ pipes, size, lift });
 
-/** Diukur dari model tiap mobil. Terzo Millennio bertenaga listrik: tidak punya knalpot. */
+/** Hanya mobil Formula 1 yang menyemburkan api dan percikan. Letak pipanya diukur dari model tiap mobil. */
 const exhausts: Record<string, Exhaust> = {
-  '1962_ferrari_250_gto': exhaust(pair([0.43, 0.22, -1.87], [0.363, 0.22, -1.87]), 0.7),
-  '1994_toyota_supra_mk_iv_bomex_fast__furious': exhaust([[0.465, 0.265, -1.9]], 1.35),
-  '2009_aston_martin_lmp1': exhaust(pair([0.035, 0.445, -1.53]), 1.05, 0.14),
-  '2012_koenigsegg_agera_r': exhaust([[0, 0.31, -1.94]], 1.5),
-  '2013_ferrari_458_spider': exhaust([[0.1, 0.3, -1.95], [0, 0.3, -1.95], [-0.1, 0.3, -1.95]], 0.8),
-  '2014_ferrari_laferrari': exhaust(pair([0.64, 0.275, -1.87], [0.55, 0.275, -1.89]), 0.8),
-  '2014_koenigsegg_one-1': exhaust([[0, 0.28, -1.83]], 1.5),
-  '2014_mclaren_p1_gtr_concept': exhaust(pair([0.065, 0.47, -1.77]), 1.05, 0.12),
-  '2015_ferrari_fxx_k': exhaust(pair([0.555, 0.265, -1.77]), 1.1),
-  '2015_mclaren_650s_gt3': exhaust(pair([0.205, 0.575, -1.87]), 1.05),
-  '2016_bugatti_chiron': exhaust(pair([0.14, 0.265, -1.95], [0.065, 0.265, -1.95]), 0.75),
-  '2016_mclaren_mp4-x': exhaust(pair([0.133, 0.435, -1.14]), 0.95, 0.12),
-  '2018_ferrari_fxx-k_evo': exhaust(pair([0.57, 0.275, -1.77]), 1.15),
-  '2018_mclaren_720s_silverstone_aero_by_vorsteiner': exhaust(pair([0.26, 0.655, -1.9]), 1.05, 0.12),
-  '2019_bugatti_divo': exhaust(pair([0.15, 0.26, -1.94], [0.05, 0.26, -1.93]), 0.75),
-  '2019_bugatti_la_voiture_noire': exhaust(pair([0.33, 0.335, -1.8], [0.2, 0.335, -1.81], [0.065, 0.335, -1.82]), 0.65),
-  '2019_ferrari_488_pista': exhaust(pair([0.305, 0.305, -1.89]), 1.1),
-  '2019_lamborghini_sc18_alston': exhaust(pair([0.3, 0.47, -1.92]), 1.2),
-  '2019_mclaren_600lt': exhaust(pair([0.11, 0.76, -1.7]), 1.05, 0.7),
-  '2019_mclaren_720s_gt3': exhaust(pair([0.255, 0.525, -1.89]), 1.1, 0.1),
-  '2019_mclaren_senna': exhaust([[0.035, 0.63, -1.8], [-0.035, 0.63, -1.8], [0, 0.585, -1.94]], 0.8, 0.45),
-  '2020_bugatti_centodieci': exhaust(pair([0.38, 0.28, -1.96], [0.38, 0.19, -1.95]), 0.8),
-  '2020_ferrari_sf90_stradale': exhaust(pair([0.195, 0.525, -1.88]), 1.05),
-  '2020_lamborghini_sian_fkp_37': exhaust(pair([0.3, 0.395, -1.95]), 1.15),
-  '2020_mclaren_senna_gtr': exhaust(pair([0.04, 0.585, -1.62]), 1.05, 0.4),
-  '2021_bugatti_chiron_super_sport_300': exhaust(pair([0.365, 0.335, -1.98], [0.365, 0.24, -1.97]), 0.8),
-  '2021_koenigsegg_jesko_absolut': exhaust([[0, 0.47, -1.98]], 1.45),
-  '2022__mercedes-amg_one_livery_thx_1.2k': exhaust([[0, 0.295, -1.9]], 1.35),
-  '2022_devel_sixteen': exhaust(pair([0.175, 0.49, -1.78]), 1.6),
-  '2022_lamborghini_countach_lpi800': exhaust(pair([0.218, 0.325, -1.96], [0.112, 0.325, -1.96]), 0.85),
-  '2023_cadillac_v-series_r': exhaust(pair([0.29, 0.5, -1]), 1.15, 0.24),
-  '2023_ferrari_sf90_xx_stradale': exhaust(pair([0.185, 0.505, -1.9]), 1.1),
-  '2023_koenigsegg_jesko_attack': exhaust([[0, 0.465, -1.98]], 1.5),
-  '2023_koenigsegg_regera_0-400-0_world_record': exhaust([[0, 0.26, -1.88]], 1.4),
-  '2024__peugeot_9x8_evo': exhaust(pair([0.31, 0.45, -1.02]), 1.05, 0.35),
-  '2025_bugatti_bolide': exhaust(pair([0.09, 0.58, -1.8], [0.09, 0.47, -1.76]), 0.85),
-  '2025_mclaren_w1': exhaust(pair([0.065, 0.5, -1.9]), 1.1),
-  '499p': exhaust(pair([0.15, 0.43, -1.2]), 1.05, 0.35),
-  'alpine_a424': exhaust(pair([0.08, 0.53, -1.07]), 1.1, 0.16),
   'amg_w14_s1__www.vecarz.com': exhaust([[0, 0.4, -1.88]], 1.35),
   'aston_martin_f1_amr23_2023': exhaust([[0, 0.41, -1.87]], 1.35),
-  'bmw_m_hybrid_v8': exhaust(pair([0.2, 0.487, -1.18]), 1.1, 0.14),
   'f1_2021_mclaren_mcl35m': exhaust([[0, 0.43, -1.62]], 1.35),
-  'lamborghini_gt_vision': exhaust(pair([0.3, 0.3, -1.72]), 1.35),
-  'mazda_lm_vision__www.vecarz.com': exhaust([[0, 0.19, -1.88]], 1.3),
   'scuderia_ferrari_f1_sf23_2023': exhaust([[0, 0.335, -1.8]], 1.35),
 };
 
-/** Mobil Formula (dan konsep berbentuk Formula): dasar mobilnya memercikkan api saat menukik mengerem. */
-const formula = new Set([
-  'amg_w14_s1__www.vecarz.com', 'aston_martin_f1_amr23_2023', 'f1_2021_mclaren_mcl35m',
-  'scuderia_ferrari_f1_sf23_2023', '2016_mclaren_mp4-x',
-]);
-
 const keyOf = (file: string) => file.replace(/\.glb$/, '');
 export const exhaustFor = (file: string): Exhaust | null => exhausts[keyOf(file)] ?? null;
-export const isFormula = (file: string) => formula.has(keyOf(file));
+/** Mobil F1: letupan dan api knalpot saat mengerem, serta percikan dari dasar mobil yang menggesek aspal. */
+export const isFormula = (file: string) => keyOf(file) in exhausts;
 
 const VERTEX = /* glsl */ `
   attribute float kind;

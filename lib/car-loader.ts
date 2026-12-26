@@ -25,11 +25,18 @@ type Entry = {
 };
 
 const cache = new Map<string, Entry>();
+// Versi ringan (scripts/build_lite_cars.mjs) kecil sekali: tidak ikut batas LIMIT.
+const lites = new Map<string, Entry>();
 
 // /cars disimpan browser sehari: model yang dibangun ulang diberi versi baru agar salinan lama tidak terpakai.
 // Naikkan angka ini setiap kali isi public/cars berubah. Versi 3: tekstur WebP dan geometri meshopt (compress_cars.mjs).
 const CARS_VERSION = 5;
 export const carUrl = (file: string) => `/cars/${encodeURIComponent(file)}?v=${CARS_VERSION}`;
+// Naikkan setiap kali isi public/cars/lite berubah.
+const LITE_VERSION = 1;
+/** Alamat versi ringan dari sebuah carUrl. */
+export const liteUrl = (url: string) => `${url.split('?')[0].replace('/cars/', '/cars/lite/')}?v=${LITE_VERSION}`;
+const isLite = (url: string) => url.startsWith('/cars/lite/');
 
 function disposeModel(root: any) {
   root.traverse((object: any) => {
@@ -57,21 +64,52 @@ function releaseEntry(entry: Entry) {
   if (entry.users === 0 && entry.disposePending) disposeEntry(entry);
 }
 
-function load(url: string): Entry {
-  const existing = cache.get(url);
+let white: any = null;
+/** Bahan versi ringan disederhanakan ke satu jenis, supaya semuanya memakai segelintir shader yang sama. */
+function plain(THREE: any, scene: any) {
+  white ??= Object.assign(new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1), { colorSpace: THREE.SRGBColorSpace, needsUpdate: true });
+  const made = new Map<any, any>();
+  scene.traverse((mesh: any) => {
+    if (!mesh.isMesh) return;
+    const old = mesh.material;
+    if (!made.has(old)) {
+      const clear = old.transmission > 0;
+      const next = new THREE.MeshStandardMaterial({
+        name: old.name, color: old.color, map: old.map ?? white, emissive: old.emissive, emissiveIntensity: old.emissiveIntensity,
+        metalness: old.metalness, 
+        // Permukaan sederhana memantulkan cahaya bergaris bila terlalu mengilap.
+        roughness: Math.max(old.roughness, clear ? 0.1 : 0.28),
+        transparent: old.transparent || clear, opacity: clear ? Math.min(old.opacity, 0.35) : old.opacity,
+        alphaTest: old.alphaTest, depthWrite: old.depthWrite && !clear, side: THREE.DoubleSide,
+      });
+      if (old.emissiveMap) next.emissiveMap = old.emissiveMap;
+      made.set(old, next);
+      old.dispose();
+    }
+    mesh.material = made.get(old);
+  });
+  return scene;
+}
+
+/** gate = ditunggu setelah unduhan selesai, sebelum model diurai (pekerjaan berat yang bisa menahan animasi). */
+function load(url: string, gate?: () => Promise<void>): Entry {
+  const store = isLite(url) ? lites : cache;
+  const existing = store.get(url);
   if (existing) {
     // Pindahkan ke urutan terbaru.
-    cache.delete(url);
-    cache.set(url, existing);
+    store.delete(url);
+    store.set(url, existing);
     return existing;
   }
   const entry: Entry = { listeners: new Set(), percent: 0, scene: Promise.resolve(), users: 0, disposePending: false, disposed: false };
-  entry.scene = Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/libs/meshopt_decoder.module.js')]).then(
-    ([{ GLTFLoader }, { MeshoptDecoder }]) =>
+  entry.scene = Promise.all([import('three'), import('three/addons/loaders/GLTFLoader.js'), import('three/addons/libs/meshopt_decoder.module.js')]).then(
+    ([THREE, { GLTFLoader }, { MeshoptDecoder }]) =>
       new Promise((resolve, reject) => {
-        new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(
+        new THREE.FileLoader().setResponseType('arraybuffer').load(
           url,
-          (gltf: any) => resolve(gltf.scene),
+          (data: ArrayBuffer) => {
+            void Promise.resolve(gate?.()).then(() => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(data, '', (gltf: any) => resolve(isLite(url) ? plain(THREE, gltf.scene) : gltf.scene), reject)).catch(reject);
+          },
           (event: ProgressEvent) => {
             if (!event.total) return;
             entry.percent = Math.min(99, Math.round((event.loaded / event.total) * 100));
@@ -81,9 +119,9 @@ function load(url: string): Entry {
         );
       }),
   );
-  entry.scene.catch(() => cache.delete(url));
-  cache.set(url, entry);
-  if (cache.size > LIMIT) {
+  entry.scene.catch(() => store.delete(url));
+  store.set(url, entry);
+  if (store === cache && cache.size > LIMIT) {
     const [oldUrl, old] = cache.entries().next().value!;
     cache.delete(oldUrl);
     disposeEntry(old);
@@ -95,8 +133,8 @@ function load(url: string): Entry {
  * Salinan mobil siap pakai. Geometri dan tekstur dipakai bersama;
  * material cat disalin supaya tiap salinan bisa berwarna sendiri.
  */
-export async function createCar(url: string, onProgress?: (percent: number) => void) {
-  const entry = load(url);
+export async function createCar(url: string, onProgress?: (percent: number) => void, gate?: () => Promise<void>) {
+  const entry = load(url, gate);
   entry.users++;
   let ownershipTransferred = false;
   if (onProgress) {
@@ -173,4 +211,16 @@ export async function createCar(url: string, onProgress?: (percent: number) => v
  */
 export function warmCar(file: string) {
   load(carUrl(file));
+}
+
+/** Unduh versi ringan lebih awal. */
+export function warmLite(url: string) {
+  load(liteUrl(url)).scene.catch(() => {});
+}
+
+/** Buang versi ringan yang tidak akan dipilih dalam waktu dekat (HP dengan memori terbatas). */
+export function forgetLite(url: string) {
+  const entry = lites.get(liteUrl(url));
+  lites.delete(liteUrl(url));
+  if (entry) disposeEntry(entry);
 }

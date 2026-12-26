@@ -86,6 +86,13 @@ export default function Garage() {
   // Mobil sesudah dan sebelum pilihan (menurut hasil filter) disiapkan lebih dulu, begitu juga mobil yang disorot.
   const at = visible.findIndex(item => item.slug === car.slug);
   const nearby = [1, -1].map(offset => visible[(at + offset + visible.length) % visible.length]?.file).filter(name => name && name !== car.file);
+  // Versi ringan semua mobil disiapkan, mulai dari yang terdekat di daftar.
+  const away = (file: string) => {
+    const index = visible.findIndex(item => item.file === file);
+    const gap = Math.abs(index - Math.max(0, at));
+    return index < 0 ? cars.length : Math.min(gap, visible.length - gap);
+  };
+  const choices = cars.map(item => item.file).sort((a, b) => away(a) - away(b));
   const [hovered, setHovered] = useState<string | null>(null);
   const hoverTimer = useRef(0);
   const hover = (file: string | null, delay = 90) => {
@@ -103,6 +110,19 @@ export default function Garage() {
     const next = index < 0 ? 0 : (index + direction + visible.length) % visible.length;
     update({ car: visible[next].slug });
   };
+
+  // Dengan mouse, mobil berganti begitu tombol ditekan (tidak menunggu dilepas).
+  const pressed = useRef(false);
+  const press = (run: () => void) => ({
+    onPointerDown: (event: React.PointerEvent) => {
+      pressed.current = event.pointerType === 'mouse' && event.button === 0;
+      if (pressed.current) run();
+    },
+    onClick: () => {
+      if (!pressed.current) run();
+      pressed.current = false;
+    },
+  });
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -160,16 +180,16 @@ export default function Garage() {
         </div>
 
         {ready && (
-          <CarViewer file={car.file} color={color} onPaintable={onPaintable} showDriver={showDriver} driver={driver} aero={mode === 'studio' ? null : mode} nearby={nearby} hovered={hovered} />
+          <CarViewer file={car.file} color={color} onPaintable={onPaintable} showDriver={showDriver} driver={driver} aero={mode === 'studio' ? null : mode} nearby={nearby} choices={choices} hovered={hovered} />
         )}
 
         <button className="hangar-edge left" onClick={() => togglePanel('list')} aria-expanded={panels.list} aria-label={panels.list ? 'Tutup daftar mobil' : 'Buka daftar mobil'} title={panels.list ? 'Tutup daftar mobil' : 'Buka daftar mobil'}><Chevron flip={!panels.list} /></button>
         <button className="hangar-edge right" onClick={() => togglePanel('sheet')} aria-expanded={panels.sheet} aria-label={panels.sheet ? 'Tutup lembar teknis' : 'Buka lembar teknis'} title={panels.sheet ? 'Tutup lembar teknis' : 'Buka lembar teknis'}><Chevron flip={panels.sheet} /></button>
 
         <div className="hangar-steps">
-          <button onClick={() => step(-1)} aria-label="Mobil sebelumnya"><Chevron /></button>
+          <button {...press(() => step(-1))} aria-label="Mobil sebelumnya"><Chevron /></button>
           <span aria-hidden="true"><b>{number}</b> / {cars.length}</span>
-          <button onClick={() => step(1)} aria-label="Mobil berikutnya"><Chevron flip /></button>
+          <button {...press(() => step(1))} aria-label="Mobil berikutnya"><Chevron flip /></button>
         </div>
 
         {mode === 'pressure' && (
@@ -309,7 +329,7 @@ export default function Garage() {
           {visible.map(item => {
             const index = cars.findIndex(entry => entry.slug === item.slug) + 1;
             return (
-              <button key={item.slug} className="strip-card" aria-pressed={item.slug === car.slug} onPointerEnter={() => hover(item.file)} onPointerLeave={() => hover(null)} onPointerDown={() => hover(item.file, 0)} onFocus={() => hover(item.file)} onClick={() => update({ car: item.slug })}>
+              <button key={item.slug} className="strip-card" aria-pressed={item.slug === car.slug} onPointerEnter={() => hover(item.file)} onPointerLeave={() => hover(null)} onPointerDown={event => (event.pointerType === 'mouse' && event.button === 0 ? update({ car: item.slug }) : hover(item.file, 0))} onFocus={() => hover(item.file)} onClick={() => update({ car: item.slug })}>
                 <small>{String(index).padStart(2, '0')}</small>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={item.thumb} alt="" aria-hidden="true" loading="lazy" width="480" height="270" />

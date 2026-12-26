@@ -414,6 +414,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const lineLane = racingLane(course);
   const racingLine = createRacingLine(THREE, world.scene, course, lineLane, playerProfile, showLine);
   const effects = createEffects(THREE, world.scene);
+  // Setir F1 kecil dan responsif: putarannya lebih sedikit daripada mobil jalan raya.
+  const steerLock = isFormula(entrants[entrants.length - 1].file) ? 0.85 : STEER_LOCK;
   const flames = createFlames(THREE, world.scene, entrants.map(entrant => entrant.file), CAR_LENGTH / 4);
   const flameBodies = bodies.map(({ group }) => group);
   // Hujan: tetes, cipratan, dan air yang dilempar ban tiap mobil.
@@ -454,7 +456,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       gear: 1, throttle: 0, lastV: 0, accel: 0, lastHeading: 0, wheelAngle: 0,
       voice: audio.voice(sound, you),
       // Pengereman: tekanan rem 0..1 (dihaluskan), panas cakram, dan letupan knalpot (sisa tenaga, jeda berikutnya).
-      pops: sound.pops, formula: isFormula(entrant.file),
+      // Letupan dan api hanya untuk mobil F1.
+      pops: isFormula(entrant.file) ? sound.pops : 0, formula: isFormula(entrant.file),
       braking: 0, brakeHeat: 0, crackle: 0, nextPop: 0, armed: true, skid: 0,
       // Tabrakan: dorongan menyamping (m/s) yang mereda, putaran badan (rad/s), dan guncangan bodi
       // (pegas teredam: belok, guling, angguk) yang terlihat sesaat setelah benturan.
@@ -1162,7 +1165,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     }
     pov = povNow;
     // Setir dan tangan: kemudi ke kiri (steer positif) = setir berputar berlawanan jarum jam dilihat driver.
-    const wheelAngle = intro ? 0 : -steer * STEER_LOCK;
+    const wheelAngle = intro ? 0 : -steer * steerLock;
     playerSteering?.set(wheelAngle);
     playerDriverModel?.steer(wheelAngle);
     audio.setView(cameraMode === POV && !intro);
@@ -1338,7 +1341,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         racer.nextPop -= dt;
         if (racer.nextPop <= 0) {
           const strength = clamp(racer.crackle * (0.35 + 0.65 * racer.pops) * (0.55 + Math.random() * 0.6), 0, 1);
-          racer.nextPop = 0.035 + (0.05 + 0.13 * (1 - racer.pops)) * -Math.log(1 - Math.random() * 0.95);
+          // Rentetan rapat 3-6 letupan, jeda sebentar, lalu rentetan berikutnya: "brap... brap-brap".
+          racer.nextPop = Math.random() < 0.78 ? 0.032 + Math.random() * 0.03 : 0.13 + Math.random() * 0.12;
           if (racer.you) racer.voice.pop(strength);
           else {
             const dx = racer.x - player.x;

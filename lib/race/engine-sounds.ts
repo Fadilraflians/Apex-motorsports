@@ -21,7 +21,7 @@ export type EngineSound = {
   volume: number;
   /** Turbo 0..1: desis saat tekanan naik dan bunyi katup buang saat gas dilepas (0 = tanpa turbo). */
   turbo: number;
-  /** Letupan dan api knalpot 0..1 saat mengerem dari putaran tinggi (0 = mobil listrik, tanpa knalpot). */
+  /** Letupan dan api knalpot 0..1 saat mengerem dari putaran tinggi; hanya dipakai mobil F1 (lib/race/exhaust.ts). */
   pops: number;
   /** Seberapa tebal lapisan harmonik sintetis 0..1 (dengung mekanis yang mengikuti rpm). */
   growl: number;

@@ -23,11 +23,13 @@ type Props = {
   aero?: AeroMode | null;
   /** Mobil yang mungkin dipilih berikutnya (tetangga): disiapkan di GPU setelah mobil ini tampil. */
   nearby?: string[];
+  /** Semua mobil yang bisa dipilih, terdekat dulu: versi ringannya disiapkan agar pergantian tanpa jeda. */
+  choices?: string[];
   /** Mobil yang sedang disorot kursor: disiapkan saat itu juga. */
   hovered?: string | null;
 };
 
-export default function CarViewer({ file, color, zoom = true, onPaintable, showDriver = false, driver, focusDriver = false, aero = null, nearby, hovered = null }: Props) {
+export default function CarViewer({ file, color, zoom = true, onPaintable, showDriver = false, driver, focusDriver = false, aero = null, nearby, choices, hovered = null }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<CarStage | null>(null);
   const [load, setLoad] = useState<Load>({ state: 'loading', progress: 0 });
@@ -104,6 +106,11 @@ export default function CarViewer({ file, color, zoom = true, onPaintable, showD
   useEffect(() => {
     if (stage && hovered) stage.prepare(carUrl(hovered));
   }, [stage, hovered]);
+
+  const every = choices?.join('|') ?? '';
+  useEffect(() => {
+    if (stage && every) stage.preload(every.split('|').map(carUrl));
+  }, [stage, every]);
 
   // Tetangga disiapkan satu per satu selagi pemain melihat mobil ini.
   const queue = nearby?.join('|') ?? '';
