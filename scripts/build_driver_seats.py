@@ -66,6 +66,8 @@ CABIN_FIX = {
 }
 # Model yang tidak punya setir sama sekali: setir balap dibuatkan di lib/driver-model.ts
 NO_WHEEL = ('amr23', 'sf23', 'gt_vision')
+# Kabin yang kosong tanpa dasbor: dasbor dibuatkan (tepi depan-atas y, z, dan setengah lebar kabin; diukur dari dinding kabin)
+DASH = {'gt_vision': {'y': 0.462, 'z': 0.775, 'half': 0.415}}
 # Kursi yang hasil profil atapnya meleset jauh: pinggul digeser bebas sampai jangkauan lengan pas (tanpa batas atap)
 FREE_SEAT = ('one-1', 'mp4-x', 'sf90_xx')
 
@@ -279,6 +281,9 @@ def main():
         seats[name] = seat_for(CARS / name)
         if any(k in name.lower() for k in NO_WHEEL):
             seats[name]['wheel']['virtual'] = True
+            for key, dash in DASH.items():
+                if key in name.lower():
+                    seats[name]['wheel']['dash'] = dash
         print(name, seats[name], flush=True)
         OUT.write_text(json.dumps(seats, indent=1, sort_keys=True))     # simpan tiap mobil (bisa dilanjutkan)
 

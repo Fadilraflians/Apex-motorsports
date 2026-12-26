@@ -74,8 +74,11 @@ MATERIALS = {
         'Vitres': paint((0.015, 0.018, 0.024), 0.0, 0.04, alpha=0.62),
         'Material.026': BLACK_GLOSS, 'Material.049': paint((0.03, 0.03, 0.034), 0.7, 0.3),
     },
-    # Kanopi hitam pekat: pandangan driver tertutup.
-    'lamborghini_gt_vision': {'Material.004': paint((0.004, 0.005, 0.012), 0.0, 0.03, alpha=0.6)},
+    # Kanopi hitam pekat: pandangan driver tertutup. Telapak ban dan cakram rem aslinya putih polos.
+    'lamborghini_gt_vision': {
+        'Material.004': paint((0.004, 0.005, 0.012), 0.0, 0.03, alpha=0.6),
+        'Material.036': paint((0.012, 0.012, 0.013), 0.0, 0.88), 'Material.032': paint((0.23, 0.235, 0.245), 0.85, 0.42),
+    },
 }
 
 

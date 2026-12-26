@@ -1570,7 +1570,12 @@
    "reach": 0.89,
    "src": "ukur",
    "tilt": 15,
-   "virtual": true
+   "virtual": true,
+   "dash": {
+    "y": 0.462,
+    "z": 0.775,
+    "half": 0.415
+   }
   },
   "x": 0,
   "y": 0.186,

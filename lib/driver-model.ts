@@ -4,7 +4,8 @@
 import type { Driver } from './drivers';
 
 /** Setir mobil (ruang kursi): pusat, titik genggam kiri (x kecil) dan kanan (x besar), kemiringan (derajat). */
-export type Wheel = { c: number[]; grip: number[][]; tilt: number; /** Model mobil tanpa setir: dibuatkan. */ virtual?: boolean };
+export type Wheel = { c: number[]; grip: number[][]; tilt: number; /** Model mobil tanpa setir: dibuatkan. */ virtual?: boolean;
+  /** Kabin tanpa dasbor: dibuatkan juga, supaya setir tidak melayang. Ruang kursi: tepi depan-atas (y, z), setengah lebar. */ dash?: { y: number; z: number; half: number } };
 /** Kursi per mobil dalam ruang mobil yang dipusatkan: roda di y=0, sisi terpanjang 4, depan +z. */
 export type Seat = { x: number; y: number; z: number; s: number; wheel?: Wheel; /** Titik mata kamera POV: jalan di depan terlihat, tidak tertutup atap atau dasbor. */ eye?: [number, number, number] };
 type Joints = { shoulder: number[]; elbow: number[]; wrist?: number[]; grip: number[] };
@@ -24,7 +25,7 @@ export function loadDriverKit(): Promise<Kit> {
   kit ??= Promise.all([
     import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-seated.glb?v=1')),
     fetch('/models/race-driver-seated.json?v=3').then(r => r.json()),
-    fetch('/models/driver-seats.json?v=7').then(r => r.json()),
+    fetch('/models/driver-seats.json?v=8').then(r => r.json()),
   ]).then(([gltf, meta, seats]) => ({ scene: gltf.scene, hip: meta.hip as number[], arms: meta.arms, seats: seats as Record<string, Seat> }));
   kit.catch(() => { kit = null; });
   return kit;
@@ -185,7 +186,8 @@ function rigArm(THREE: any, object: any, joints: Joints, parts: { upper: string;
   };
 }
 
-/** Setir balap persegi (satuan: setengah lebar genggam = 1) untuk mobil yang modelnya tidak punya setir; muka ke -z. */
+/** Setir GT (satuan: setengah lebar genggam = 1) untuk mobil yang modelnya tidak punya setir; muka ke -z.
+ * Rangka karbon dengan lubang jari, dua gagang yang menyambung ke rangka, tombol, dan layar. */
 async function raceWheel(THREE: any) {
   const [{ mergeGeometries }, { RoundedBoxGeometry }] = await Promise.all([
     import('three/addons/utils/BufferGeometryUtils.js'),
@@ -201,19 +203,110 @@ async function raceWheel(THREE: any) {
     part.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     parts.push(part);
   };
-  add(new RoundedBoxGeometry(1.7, 1.02, 0.16, 3, 0.07), 0x15161a, 0, 0, 0);
+  const outline = (points: number[][], round: number, path: any) => {
+    const at = (i: number) => new THREE.Vector2(...points[(i + points.length) % points.length]);
+    points.forEach((_, i) => {
+      const p = at(i), before = at(i - 1).sub(p), after = at(i + 1).sub(p);
+      const r = Math.min(round, before.length() / 2, after.length() / 2);
+      const from = p.clone().add(before.setLength(r)), to = p.clone().add(after.setLength(r));
+      if (i) path.lineTo(from.x, from.y); else path.moveTo(from.x, from.y);
+      path.quadraticCurveTo(p.x, p.y, to.x, to.y);
+    });
+    path.closePath();
+    return path;
+  };
+  // Rangka: atas dan bawah rata, sisi melebar di gagang; lubang jari di kiri-kanan.
+  const frame = outline([[-0.72, 0.56], [0.72, 0.56], [1.1, 0.44], [1.14, -0.36], [0.92, -0.6], [-0.92, -0.6], [-1.14, -0.36], [-1.1, 0.44]], 0.2, new THREE.Shape());
   for (const side of [-1, 1]) {
-    add(new THREE.CapsuleGeometry(0.15, 0.78, 5, 12), 0x0b0b0d, side * 0.98, 0, -0.02, side * 0.1);
-    [0xd21f2b, 0x2f7de0, 0xe8b423].forEach((color, i) => add(new THREE.SphereGeometry(0.055, 10, 8), color, side * 0.62, 0.3 - i * 0.24, -0.09));
-    add(new THREE.CylinderGeometry(0.09, 0.09, 0.08, 14).rotateX(Math.PI / 2), 0x9aa0a8, side * 0.3, -0.34, -0.09);
+    frame.holes.push(outline([[0.68, 0.3], [0.86, 0.26], [0.88, -0.28], [0.7, -0.36]].map(([x, y]) => [side * x, y]), 0.07, new THREE.Path()));
   }
-  add(new THREE.BoxGeometry(0.86, 0.46, 0.02), 0x0e3a4a, 0, 0.12, -0.085);
-  add(new THREE.BoxGeometry(0.3, 0.2, 0.02), 0xbfeaf5, 0, 0.14, -0.097);
-  for (let i = 0; i < 9; i++) add(new THREE.SphereGeometry(0.026, 8, 6), i < 4 ? 0x33d06a : i < 7 ? 0xe03030 : 0x3a6cff, (i - 4) * 0.1, 0.42, -0.085);
-  add(new THREE.CylinderGeometry(0.13, 0.13, 1.1, 14).rotateX(Math.PI / 2), 0x101114, 0, 0, 0.6);
+  add(new THREE.ExtrudeGeometry(frame, { depth: 0.08, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.035, bevelSegments: 2, curveSegments: 4 }), 0x17181c, 0, 0, -0.04);
+  add(new RoundedBoxGeometry(1.16, 0.62, 0.1, 2, 0.04), 0x0c0d10, 0, 0.13, -0.09);
+  for (const side of [-1, 1]) {
+    // Gagang karet membungkus sisi rangka dari atas sampai bawah.
+    add(new THREE.CapsuleGeometry(0.125, 0.62, 5, 14), 0x08080a, side * 1.0, 0, 0, side * 0.03);
+    [0xd21f2b, 0x2f7de0, 0xe8b423].forEach((color, i) => add(new THREE.SphereGeometry(0.045, 10, 8), color, side * 0.52, 0.34 - i * 0.2, -0.14));
+    add(new THREE.CylinderGeometry(0.075, 0.085, 0.07, 18).rotateX(Math.PI / 2), 0x8b9099, side * 0.34, -0.4, -0.1);
+    add(new THREE.BoxGeometry(0.02, 0.07, 0.02), 0xf2f3f5, side * 0.34, -0.375, -0.14);
+    // Tuas gigi di balik rangka.
+    add(new RoundedBoxGeometry(0.34, 0.2, 0.03, 2, 0.014), 0x2a2c32, side * 0.86, 0.12, 0.13);
+  }
+  add(new THREE.CylinderGeometry(0.06, 0.07, 0.07, 18).rotateX(Math.PI / 2), 0xd7a23a, 0, -0.42, -0.1);
+  for (let i = 0; i < 11; i++) add(new THREE.SphereGeometry(0.02, 8, 6), i < 4 ? 0x33d06a : i < 8 ? 0xe03030 : 0x3a6cff, (i - 5) * 0.075, 0.405, -0.14);
+  add(new THREE.CylinderGeometry(0.16, 0.2, 0.34, 18).rotateX(Math.PI / 2), 0x101114, 0, 0, 0.2);
   const geometry = mergeGeometries(parts);
   parts.forEach(part => part.dispose());
-  return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15 }));
+  const wheel = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.2 }));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#04080c'; ctx.fillRect(0, 0, 256, 128);
+  const bar = ctx.createLinearGradient(12, 0, 244, 0);
+  bar.addColorStop(0, '#2fd37a'); bar.addColorStop(0.6, '#f0c33c'); bar.addColorStop(1, '#ea3b3b');
+  ctx.fillStyle = bar; ctx.fillRect(12, 10, 232, 12);
+  ctx.textAlign = 'center';
+  const cell = (label: string, value: string, x: number, y: number, color: string) => {
+    ctx.strokeStyle = '#1f3440'; ctx.strokeRect(x - 36, y - 22, 72, 42);
+    ctx.fillStyle = '#7f97a5'; ctx.font = '600 11px sans-serif'; ctx.fillText(label, x, y - 9);
+    ctx.fillStyle = color; ctx.font = '700 20px sans-serif'; ctx.fillText(value, x, y + 13);
+  };
+  cell('TC', '3', 48, 54, '#5ec8ff'); cell('ABS', '2', 48, 102, '#ffd257');
+  cell('BB', '56.4', 208, 54, '#ffffff'); cell('MAP', '1', 208, 102, '#6be39a');
+  ctx.fillStyle = '#f0560a'; ctx.font = 'italic 800 26px sans-serif'; ctx.fillText('RACE', 128, 72);
+  ctx.fillStyle = '#dfe8ee'; ctx.font = '600 13px sans-serif'; ctx.fillText('APEX', 128, 94);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.42).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map }));
+  screen.position.set(0, 0.14, -0.1425);
+  wheel.add(screen);
+  return wheel;
+}
+
+/**
+ * Dasbor untuk kabin yang modelnya kosong: bilah karbon dari dinding ke dinding dan rumah kolom setir yang
+ * menghubungkannya ke setir. Koordinat ruang kursi (titik asal = pusat setir), jadi setir tidak melayang.
+ */
+function cabinDash(THREE: any, wheel: Wheel) {
+  const { y, z, half } = wheel.dash!;
+  const [cx, cy, cz] = wheel.c;
+  const group = new THREE.Group();
+  const carbon = new THREE.MeshStandardMaterial({ color: 0x101116, roughness: 0.5, metalness: 0.25 });
+  const trim = new THREE.MeshStandardMaterial({ color: 0x2b2d34, roughness: 0.35, metalness: 0.6 });
+  // Penampang samping (arah maju, tinggi): bibir membulat di sisi driver, landai ke depan.
+  const profile = new THREE.Shape();
+  profile.moveTo(0, -0.012);
+  profile.quadraticCurveTo(0.002, 0, 0.022, 0.001);
+  profile.lineTo(0.15, -0.012);
+  profile.quadraticCurveTo(0.175, -0.018, 0.17, -0.04);
+  profile.lineTo(0.06, -0.085);
+  profile.quadraticCurveTo(0.03, -0.09, 0.022, -0.07);
+  profile.closePath();
+  const beam = new THREE.ExtrudeGeometry(profile, { depth: half * 2, bevelEnabled: false, steps: 12, curveSegments: 6 });
+  // Bidang gambar (x, y) = (maju, naik), kedalaman = lebar kabin.
+  beam.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0)));
+  beam.translate(half - cx, y - cy, z - cz);
+  // Tengahnya sedikit naik (tudung panel), ujungnya melengkung turun mengikuti dinding kabin.
+  const p = beam.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const across = Math.abs(p.getX(i) + cx) / half;
+    p.setY(i, p.getY(i) + 0.012 * (1 - Math.min(1, across / 0.4) ** 2) - 0.02 * Math.max(0, across - 0.4) ** 2);
+    p.setZ(i, p.getZ(i) - 0.05 * across * across);
+  }
+  beam.computeVertexNormals();
+  group.add(new THREE.Mesh(beam, carbon));
+  // Rumah kolom: kerucut dari dasbor ke belakang setir, searah poros setir.
+  const axis = steeringAxis(THREE, wheel.tilt);
+  const length = (z + 0.05 - cz) / axis.z;
+  const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.034, length, 20), carbon);
+  shroud.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), axis);
+  shroud.position.copy(axis).multiplyScalar(length / 2 + 0.02);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.004, 8, 24), trim);
+  collar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis);
+  collar.position.copy(axis).multiplyScalar(0.034);
+  group.add(shroud, collar);
+  return group;
 }
 
 /** Salinan model driver dengan livery, kuncir, dan postur driver itu. */
@@ -222,6 +315,7 @@ export async function createDriverModel(THREE: any, driver: Driver) {
   // Setir buatan untuk mobil yang modelnya tidak punya setir; dipasang di seat() bila diperlukan.
   const wheelMesh = await raceWheel(THREE);
   let mount: any = null;
+  let dash: any = null;
   const swap = driver.textures ? await liveryMaterials(THREE, scene, driver) : null;
   const object = scene.clone(true);
   object.name = `driver-${driver.id}`;
@@ -275,6 +369,17 @@ export async function createDriverModel(THREE: any, driver: Driver) {
       mount.add(wheelMesh);
       object.add(mount);
     }
+    if (dash) {
+      object.remove(dash);
+      dash.traverse((part: any) => { if (part.isMesh) { part.geometry.dispose(); part.material.dispose(); } });
+      dash = null;
+    }
+    if (place.wheel?.dash) {
+      dash = cabinDash(THREE, place.wheel);
+      dash.position.copy(toModel(place.wheel.c));
+      dash.scale.set(unit / sx, unit / sy, unit / sy);
+      object.add(dash);
+    }
     return place;
   };
   /** Putar setir `angle` radian (positif = searah jarum jam dilihat driver): kedua tangan ikut berputar. */
@@ -300,31 +405,23 @@ export async function createDriverModel(THREE: any, driver: Driver) {
   return { object, seat, setPov, eye, steer };
 }
 
-type StandingKit = { scene: any; floor: number; height: number; seatedToStanding: number[]; grip?: number[]; gripUp?: number[] };
-type StandingPose = 'standing' | 'champion';
-const standingKits = new Map<StandingPose, Promise<StandingKit>>();
-/** Model driver berdiri (scripts/build_standing_driver.py): santai, atau juara dengan lengan kanan terangkat. */
-function loadStandingKit(pose: StandingPose = 'standing'): Promise<StandingKit> {
-  let kit = standingKits.get(pose);
-  if (!kit) {
-    const file = pose === 'champion' ? 'race-driver-champion' : 'race-driver-standing';
-    kit = Promise.all([
-      import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync(`/models/${file}.glb?v=1`)),
-      fetch(`/models/${file}.json?v=1`).then(r => r.json()),
+type StandingKit = { scene: any; floor: number; height: number; seatedToStanding: number[] };
+let standingKit: Promise<StandingKit> | null = null;
+/** Model driver berdiri santai (scripts/build_standing_driver.py). */
+function loadStandingKit(): Promise<StandingKit> {
+  if (!standingKit) {
+    standingKit = Promise.all([
+      import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-standing.glb?v=1')),
+      fetch('/models/race-driver-standing.json?v=1').then(r => r.json()),
     ]).then(([gltf, meta]) => ({ scene: gltf.scene, ...meta }));
-    kit.catch(() => standingKits.delete(pose));
-    standingKits.set(pose, kit);
+    standingKit.catch(() => { standingKit = null; });
   }
-  return kit;
+  return standingKit;
 }
 
-/** Driver berdiri dengan livery, kuncir, dan postur driver itu: telapak kaki di y=0, tinggi `height` satuan.
- * pose 'champion': lengan kanan terangkat; titik genggamnya ada di object.userData.grip (koordinat grup). */
-export async function createStandingDriver(THREE: any, driver: Driver, height = 1.8, pose: StandingPose = 'standing') {
-  // Ukuran badan selalu dari model santai, agar lengan yang terangkat tidak membuat juara tampak lebih kecil.
-  const [kit, body] = await Promise.all([loadStandingKit(pose), loadStandingKit('standing')]);
-  const { scene, floor, seatedToStanding } = kit;
-  const modelHeight = body.height;
+/** Driver berdiri dengan livery, kuncir, dan postur driver itu: telapak kaki di y=0, tinggi `height` satuan. */
+export async function createStandingDriver(THREE: any, driver: Driver, height = 1.8) {
+  const { scene, floor, height: modelHeight, seatedToStanding } = await loadStandingKit();
   const swap = driver.textures ? await liveryMaterials(THREE, scene, driver) : null;
   const model = scene.clone(true);
   if (swap) model.traverse((part: any) => { if (part.isMesh && swap.has(part.material)) part.material = swap.get(part.material); });
@@ -341,9 +438,5 @@ export async function createStandingDriver(THREE: any, driver: Driver, height = 
   const object = new THREE.Group();
   object.name = `driver-standing-${driver.id}`;
   object.add(model);
-  if (kit.grip) {
-    model.updateMatrix();
-    object.userData.grip = new THREE.Vector3().fromArray(kit.grip).applyMatrix4(model.matrix);
-  }
   return object;
 }

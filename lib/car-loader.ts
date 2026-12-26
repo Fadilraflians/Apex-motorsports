@@ -29,7 +29,7 @@ const prefetching = new Set<string>();
 
 // /cars disimpan browser sehari: model yang dibangun ulang diberi versi baru agar salinan lama tidak terpakai.
 // Naikkan angka ini setiap kali isi public/cars berubah. Versi 3: tekstur WebP dan geometri meshopt (compress_cars.mjs).
-const CARS_VERSION = 4;
+const CARS_VERSION = 5;
 export const carUrl = (file: string) => `/cars/${encodeURIComponent(file)}?v=${CARS_VERSION}`;
 
 function disposeModel(root: any) {

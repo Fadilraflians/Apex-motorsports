@@ -83,7 +83,7 @@ const carOverrides: Record<string, { name: string; year: string; brand: string; 
   'lamborghini_gt_vision': { name: 'Lamborghini V12 Vision GT', year: '2019', brand: 'LAMBORGHINI', category: 'TRACK' },
 };
 // Naikkan angka versi setiap kali isi public/thumbs berubah, agar foto lama di browser tidak dipakai.
-export const thumbUrl = (slug: string) => `/thumbs/${slug}.webp?v=2`;
+export const thumbUrl = (slug: string) => `/thumbs/${slug}.webp?v=3`;
 export const cars = rawCars.map((slug, i) => ({
   slug,
   file: `${slug}.glb`,

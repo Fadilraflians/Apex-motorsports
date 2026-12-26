@@ -4,7 +4,8 @@
    pergelangan, leher, pinggang, pinggul, lutut) yang letaknya dicari dari titik pertemuan dua potongan, lalu
    digerakkan secara prosedural: napas, berat badan berpindah, menoleh, dan aksi khas tiap driver. */
 
-type Arm = { shoulder: any; elbow: any; wrist: any };
+/** grip = tengah lubang genggaman tangan pada pose asli (koordinat model). */
+type Arm = { shoulder: any; elbow: any; wrist: any; grip: any };
 type Leg = { hip: any; knee: any; ankle: any; length: number };
 
 // Nama node model berdiri (scripts/build_standing_driver.py). Sisi P = lengan/kaki di +x model, N = di -x.
@@ -15,7 +16,7 @@ const PARTS = {
   legP: ['Object_36', 'Object_34', 'Object_32'], legN: ['Object_42', 'Object_40', 'Object_38'],
 };
 
-export type Action = 'wave' | 'pump' | 'stretch' | 'clap' | 'akimbo' | 'point' | 'thumbs' | 'look' | 'bounce';
+export type Action = 'wave' | 'pump' | 'stretch' | 'clap' | 'akimbo' | 'point' | 'thumbs' | 'look' | 'bounce' | 'cheer';
 export type MotionStyle = {
   /** Aksi yang diputar bergiliran (diselingi jeda santai). */
   actions: Action[];
@@ -40,7 +41,7 @@ const STYLES: Record<string, MotionStyle> = {
 const DEFAULT_STYLE: MotionStyle = { actions: ['wave', 'look', 'thumbs'], hand: 1, tempo: 1, rest: 1.6, groove: 0.3 };
 export const motionStyleFor = (id: string): MotionStyle => STYLES[id] ?? DEFAULT_STYLE;
 
-const DURATION: Record<Action, number> = { wave: 3.6, pump: 2.6, stretch: 3.2, clap: 2.6, akimbo: 4, point: 2.6, thumbs: 2.8, look: 3.6, bounce: 2.8 };
+const DURATION: Record<Action, number> = { wave: 3.6, pump: 2.6, stretch: 3.2, clap: 2.6, akimbo: 4, point: 2.6, thumbs: 2.8, look: 3.6, bounce: 2.8, cheer: 3 };
 
 const smooth = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 // Masuk-tahan-keluar: 0 -> 1 -> 0 selama aksi.
@@ -136,7 +137,11 @@ export function rigStanding(THREE: any, model: any) {
     radials.push({ owner: spine, other: shoulder, at: s, r: upperLength * 0.22 });
     planars.push({ a: shoulder, b: elbow, at: e, u: w.clone().sub(e).normalize(), w: width(upperLength) });
     planars.push({ a: elbow, b: wrist, at: w, u: w.clone().sub(e).normalize(), w: width(lowerLength) * 0.6 });
-    return { shoulder, elbow, wrist };
+    // Tengah lubang genggaman (tangan model mengepal): dari kotak batas tangan, diukur dari sisi badan.
+    const box = new THREE.Box3().setFromPoints(pointsOf(hand));
+    const inner = s.x > 0 ? box.min.x : box.max.x, outer = s.x > 0 ? box.max.x : box.min.x;
+    const grip = new THREE.Vector3(inner + (outer - inner) * 0.53, box.min.y + (box.max.y - box.min.y) * 0.18, (box.min.z + box.max.z) / 2);
+    return { shoulder, elbow, wrist, grip };
   };
   const leg = (key: string, [thigh, shin, foot]: string[]): Leg | null => {
     const h = joint(thigh, PARTS.pelvis);
@@ -157,6 +162,22 @@ export function rigStanding(THREE: any, model: any) {
   const arms = { P: arm('P', PARTS.armP), N: arm('N', PARTS.armN) };
   const legs = { P: leg('P', PARTS.legP), N: leg('N', PARTS.legN) };
 
+  // Pangkal paha aslinya terpotong datar dan lebih lebar dari pinggul (sudut kotak menonjol):
+  // ujung atasnya dikecilkan ke sumbu paha dan dinaikkan sedikit, jadi terselip di dalam pinggul.
+  const tuckThigh = (geometry: any) => {
+    geometry.computeBoundingBox();
+    const { min, max } = geometry.boundingBox;
+    const band = (max.y - min.y) * 0.3;
+    const cx = (min.x + max.x) / 2, cz = (min.z + max.z) / 2;
+    const position = geometry.attributes.position;
+    for (let i = 0; i < position.count; i++) {
+      const share = ease((position.getY(i) - (max.y - band)) / band);
+      if (share <= 0) continue;
+      const shrink = 1 - 0.2 * share;
+      position.setXYZ(i, cx + (position.getX(i) - cx) * shrink, position.getY(i) + band * 0.22 * share, cz + (position.getZ(i) - cz) * shrink);
+    }
+  };
+
   // Potongan -> SkinnedMesh dengan bobot tulang per titik (geometri baru dalam koordinat model).
   model.updateWorldMatrix(true, true);
   const index = new Map(bones.map((bone, i) => [bone, i]));
@@ -167,6 +188,7 @@ export function rigStanding(THREE: any, model: any) {
     if (!mesh?.geometry?.attributes?.position || mesh.isSkinnedMesh) continue;
     const geometry = mesh.geometry.clone().applyMatrix4(toModel.clone().multiply(mesh.matrixWorld));
     const position = geometry.attributes.position;
+    if (name === PARTS.legP[0] || name === PARTS.legN[0]) tuckThigh(geometry);
     const skinIndex = new Uint16Array(position.count * 4);
     const skinWeight = new Float32Array(position.count * 4);
     for (let i = 0; i < position.count; i++) {
@@ -231,11 +253,9 @@ export type StandingRig = NonNullable<ReturnType<typeof rigStanding>>;
 
 /**
  * Penggerak: panggil update(detik) tiap bingkai.
- * hold = lengan yang memegang sesuatu (piala) di pose aslinya: hanya diayun pelan, tidak dipakai aksi.
  */
-export function createMotion(rig: StandingRig, style: MotionStyle, options: { hold?: 1 | -1; seed?: number } = {}) {
+export function createMotion(rig: StandingRig, style: MotionStyle, options: { seed?: number } = {}) {
   const seed = options.seed ?? Math.random() * 10;
-  const hold = options.hold;
   const sides = [1, -1] as const;
   const armOf = (side: 1 | -1) => (side === 1 ? rig.arms.P : rig.arms.N);
   // Aksi bergiliran: mulai dari aksi acak agar dua driver yang sama tidak serempak.
@@ -286,7 +306,7 @@ export function createMotion(rig: StandingRig, style: MotionStyle, options: { ho
     }
     const local = clock;
     const e = local > 0 && local < duration ? envelope(local, duration) : 0;
-    const hand = hold && style.hand === hold ? (-hold as 1 | -1) : style.hand;
+    const hand = style.hand;
 
     /* ---- santai: napas, berat badan berpindah, menoleh ---- */
     const breathe = Math.sin(t * 1.7);
@@ -348,7 +368,7 @@ export function createMotion(rig: StandingRig, style: MotionStyle, options: { ho
         case 'stretch':
           for (const side of sides) {
             const a = armOf(side);
-            if (!a || side === hold) continue;
+            if (!a) continue;
             a.shoulder.rotation.z = side * (0.06 + 2.7 * e);
             a.elbow.rotation.z = side * 0.35 * e;
           }
@@ -360,7 +380,7 @@ export function createMotion(rig: StandingRig, style: MotionStyle, options: { ho
           const beat = Math.sin(local * 11);
           for (const side of sides) {
             const a = armOf(side);
-            if (!a || side === hold) continue;
+            if (!a) continue;
             a.shoulder.rotation.x = -0.75 * e;
             a.shoulder.rotation.z = side * (0.06 - 0.12 * e);
             a.elbow.rotation.x = -1.05 * e;
@@ -372,7 +392,7 @@ export function createMotion(rig: StandingRig, style: MotionStyle, options: { ho
         case 'akimbo':
           for (const side of sides) {
             const a = armOf(side);
-            if (!a || side === hold) continue;
+            if (!a) continue;
             a.shoulder.rotation.z = side * (0.06 + 0.55 * e);
             a.shoulder.rotation.x = 0.15 * e;
             a.elbow.rotation.z = -side * 1.75 * e;
@@ -402,33 +422,31 @@ export function createMotion(rig: StandingRig, style: MotionStyle, options: { ho
         case 'look':
           rig.neck.rotation.y = 0.65 * Math.sin(local * 1.6) * e + rig.neck.rotation.y * (1 - e);
           rig.spine.rotation.y += 0.25 * Math.sin(local * 1.6 - 0.4) * e;
-          if (other && -hand !== hold) {
+          if (other) {
             // Tangan menaungi mata, melihat jauh.
             other.shoulder.rotation.x = -1.2 * e;
             other.shoulder.rotation.z = hand * 0.35 * e;
             other.elbow.rotation.x = -1.7 * e;
           }
           break;
+        case 'cheer': {
+          // Juara dengan piala di tangan: memantul ringan dari lutut dan mengangguk senang (lengan diatur pemegang piala).
+          const beat = 0.5 - 0.5 * Math.cos(local * 6.5);
+          knees += 0.16 * beat * e;
+          rig.neck.rotation.x += (0.05 * beat - 0.05) * e;
+          break;
+        }
         case 'bounce': {
           const beat = Math.abs(Math.sin(local * 5.5));
           knees += 0.22 * beat * e;
           for (const side of sides) {
             const a = armOf(side);
-            if (!a || side === hold) continue;
+            if (!a) continue;
             a.shoulder.rotation.z = side * (0.06 + (1.6 + 0.5 * beat) * e);
             a.elbow.rotation.z = side * (0.6 - 0.3 * beat) * e;
           }
           break;
         }
-      }
-    }
-
-    // Lengan yang memegang piala: diangkat-turunkan pelan (seperti memamerkan piala).
-    if (hold) {
-      const a = armOf(hold);
-      if (a) {
-        a.shoulder.rotation.set(0, 0, hold * 0.1 * Math.sin(t * 2.2));
-        a.elbow.rotation.set(0, 0, -hold * 0.08 * Math.sin(t * 2.2 + 0.5));
       }
     }
 
