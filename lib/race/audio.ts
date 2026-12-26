@@ -1,7 +1,7 @@
-/* Suara balapan: hanya mesin tiap mobil, disintesis dari denyut pembakaran tiap silinder (engine-worklet.js)
-   lalu diwarnai resonansi knalpot. Mulus di semua rpm: tanpa loop rekaman, pemutus putaran, atau letupan.
+/* Suara balapan: mesin tiap mobil, disintesis dari denyut pembakaran tiap silinder (engine-worklet.js)
+   lalu diwarnai resonansi knalpot, dan letupan knalpot saat mengerem. Mulus di semua rpm: tanpa loop rekaman.
    Suara tambahan (ban, angin, kerikil, gesekan, benturan, turbo, gema, bunyi lampu start, hujan)
-   sengaja tidak ada: yang terdengar saat balapan murni suara mesin mobil balap. */
+   sengaja tidak ada: yang terdengar saat balapan murni suara mesin dan knalpot mobil balap. */
 import type { EngineSound } from './engine-sounds';
 
 export type Voice = {
@@ -9,6 +9,8 @@ export type Voice = {
   set(rpm: number, throttle: number, level?: number, pan?: number): void;
   /** Pindah gigi: naik = tenaga terputus sesaat; turun gigi dibiarkan halus. */
   shift(up?: boolean): void;
+  /** Letupan knalpot saat mengerem: kekuatan 0..1, level dan pan seperti `set`. */
+  pop(strength: number, level?: number, pan?: number): void;
 };
 
 /** Keadaan mobil pemain untuk suara jalan: kecepatan 0..1, selip ban 0..1, di luar aspal, gesekan dinding 0..1. */
@@ -17,7 +19,7 @@ export type RoadState = { speed: number; slip: number; offroad: boolean; scrape:
 /** Jenis benturan: dinding beton/pembatas atau bodi mobil lain. */
 export type ImpactKind = 'wall' | 'car';
 
-const silent: Voice = { set() {}, shift() {} };
+const silent: Voice = { set() {}, shift() {}, pop() {} };
 const unit = (value: number) => Math.max(0, Math.min(1, value));
 
 /** Jenis mesin: jumlah silinder, rpm langsam dan garis merah, resonansi bodi dan serak knalpot. */
@@ -93,8 +95,40 @@ export function createAudio(_rain: boolean) {
   let closed = false;
   // Mesin sintetis (public/audio/engine-worklet.js): dimuat sekali, semua mobil memakainya.
   const engineReady: Promise<boolean> = audio.audioWorklet
-    ? audio.audioWorklet.addModule('/audio/engine-worklet.js').then(() => true, () => false)
+    ? audio.audioWorklet.addModule('/audio/engine-worklet.js?v=2').then(() => true, () => false)
     : Promise.resolve(false);
+
+  /* ---------- Letupan knalpot ---------- */
+  // Dibuat sekali saat memuat: dentum pendek (gas terbakar di pipa), gema pipa, dan retakan kering di awal.
+  const POPS = 9;
+  const popBuffers = Array.from({ length: POPS }, (_, kind) => {
+    const rate = audio.sampleRate;
+    const big = kind / (POPS - 1); // 0 = letupan kecil kering, 1 = dentuman besar
+    const size = Math.ceil(rate * (0.16 + 0.16 * big));
+    const buffer = audio.createBuffer(1, size, rate);
+    const data = buffer.getChannelData(0);
+    const deep = 118 - 46 * big, pipe = 330 + 190 * Math.random() - 90 * big;
+    let phase = 0, soft = 0, crack = 0, r1 = 0, r2 = 0, peak = 0;
+    const decay = Math.exp(-Math.PI * 34 / rate), turn = 2 * decay * Math.cos((2 * Math.PI * pipe) / rate);
+    for (let i = 0; i < size; i++) {
+      const t = i / rate;
+      const white = Math.random() * 2 - 1;
+      soft += (white - soft) * 0.09;
+      crack += (white - crack) * 0.42;
+      phase += (2 * Math.PI * deep * (1 + 1.6 * Math.exp(-t / 0.007))) / rate;
+      const thump = Math.sin(phase) * Math.exp(-t / (0.022 + 0.026 * big));
+      const push = white * Math.exp(-t / 0.006);
+      const ring = push + turn * r1 - decay * decay * r2;
+      r2 = r1; r1 = ring;
+      let value = thump * (0.75 + 0.5 * big) + ring * 0.055 + crack * 0.8 * Math.exp(-t / (0.007 + 0.006 * big)) + soft * 1.5 * Math.exp(-t / (0.03 + 0.035 * big));
+      value = Math.tanh(value * 1.5) * Math.min(1, t / 0.0006) * Math.min(1, (size - i) / (rate * 0.02));
+      data[i] = value;
+      peak = Math.max(peak, Math.abs(value));
+    }
+    for (let i = 0; i < size; i++) data[i] *= 0.9 / peak;
+    return buffer;
+  });
+  let popping = 0;
 
   let inside = false;
 
@@ -180,6 +214,21 @@ export function createAudio(_rain: boolean) {
         },
         // Pindah gigi terdengar dari turunnya rpm saja: tidak ada potongan suara atau letupan tambahan.
         shift() {},
+        pop(strength, level = 1, pan = 0) {
+          if (closed || audio.state !== 'running' || popping > 14 || level < 0.01) return;
+          const force = unit(strength);
+          const source = audio.createBufferSource();
+          source.buffer = popBuffers[Math.min(POPS - 1, Math.floor((force * 0.75 + Math.random() * 0.25) * POPS))];
+          source.playbackRate.value = 0.86 + Math.random() * 0.34;
+          const tone = filter('lowpass', (1500 + 4200 * force) * (detail ? 1 : 0.4 + 0.6 * Math.sqrt(unit(level * 2))));
+          const gain = gainNode((detail ? 0.54 : 0.7) * level * (0.3 + 0.7 * force));
+          const side = audio.createStereoPanner();
+          side.pan.value = Math.max(-1, Math.min(1, pan + (Math.random() - 0.5) * 0.12));
+          source.connect(tone).connect(gain).connect(side).connect(mix);
+          popping++;
+          source.onended = () => { popping--; side.disconnect(); };
+          source.start();
+        },
       };
     },
     /** Ban, angin, kerikil, gesekan dinding: sengaja tanpa suara (hanya mesin yang terdengar). */

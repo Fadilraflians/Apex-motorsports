@@ -175,6 +175,15 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   useEffect(() => {
     standingsList.current?.querySelector('.you')?.scrollIntoView({ block: 'nearest' });
   }, [hud?.position, standingsOpen]);
+  // HP diputar atau bilah alamat browser muncul: tinggi kotak berubah, baris pemain digulir kembali ke dalam kotak.
+  const standingsShown = !!hud;
+  useEffect(() => {
+    const list = standingsList.current;
+    if (!list || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => list.querySelector('.you')?.scrollIntoView({ block: 'nearest' }));
+    watch.observe(list);
+    return () => watch.disconnect();
+  }, [standingsShown]);
   const toggleAutopilot = () => {
     const on = race.current?.toggleAutopilot();
     if (on !== undefined) update({ autoGas: on, autoSteer: on });
@@ -281,13 +290,13 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
         {hud && hud.phase !== 'countdown' && (
           <div className="hud-gaps" aria-label="Selisih waktu">
             <div className={`hud-gap ahead ${hud.position === 1 ? 'lead' : ''}`}>
-              <em>{hud.position === 1 ? 'Memimpin' : `Depan · P${hud.position - 1}`}</em>
+              <em>{hud.position === 1 ? 'Memimpin' : <><i>Depan · </i>P{hud.position - 1}</>}</em>
               <span>{hud.position === 1 ? 'Kamu di depan' : hud.standings[hud.position - 2]?.driver}</span>
               <b>{hud.position === 1 ? 'P1' : gapText(hud.gapAhead)}</b>
             </div>
             {hud.position < hud.total && (
               <div className="hud-gap behind">
-                <em>Belakang · P{hud.position + 1}</em>
+                <em><i>Belakang · </i>P{hud.position + 1}</em>
                 <span>{hud.standings[hud.position]?.driver}</span>
                 <b>{gapText(hud.gapBehind).replace('+', '−')}</b>
               </div>

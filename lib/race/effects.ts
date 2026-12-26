@@ -128,7 +128,7 @@ export function createEffects(THREE: any, scene: any) {
     return pool;
   };
 
-  const sparks = makePool(600, SPARK, true);
+  const sparks = makePool(900, SPARK, true);
   const smoke = makePool(160, SMOKE, false);
   const debris = makePool(160, DEBRIS, false);
 
@@ -195,6 +195,23 @@ export function createEffects(THREE: any, scene: any) {
       }
       // Kilatan singkat di titik benturan
       if (amount > 0.2) emit(sparks, x, y + 0.1, z, vx * 0.5, 0.3, vz * 0.5, 0.1, 1.2 + amount * 2.2, 1, 0.78, 0.5, ground);
+    },
+    /**
+     * Percikan titanium dari dasar mobil Formula yang menggesek aspal: ekor panjang yang tertinggal di belakang mobil.
+     * (x, y, z) titik gesekan, (sin, cos) arah mobil, v = laju (m/s), count = jumlah percikan bingkai ini.
+     */
+    skid(x: number, y: number, z: number, sin: number, cos: number, v: number, count: number) {
+      for (let k = 0; k < count; k++) {
+        const across = random(-0.24, 0.24), back = random(0, 0.6);
+        const carry = v * random(0.45, 0.92), out = across * random(3, 13) + random(-1, 1);
+        const hot = Math.random();
+        emit(
+          sparks, x + cos * across - sin * back, y + random(0.02, 0.07), z - sin * across - cos * back,
+          sin * carry + cos * out, random(0.4, 1) * random(1, 6.5), cos * carry - sin * out,
+          random(0.25, 0.85), random(0.05, 0.13),
+          1, 0.6 + hot * 0.35, 0.2 + hot * 0.3, y + 0.01,
+        );
+      }
     },
     /** Asap ban/debu beton dari benturan. */
     smoke(x: number, y: number, z: number, vx: number, vz: number, amount: number, ground = y - 0.4) {

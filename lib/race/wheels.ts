@@ -59,6 +59,10 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
   const pivots: { pivot: any; hub: any; spinner: any; radius: number; front: boolean }[] = [];
   const blurs: any[] = [];
   let blurMaterial: any = null;
+  // Cakram rem yang membara setelah pengereman keras, di balik jari-jari pelek.
+  const discs: any[] = [];
+  let discMaterial: any = null;
+  let glow = 0;
   if (specs) {
     object.updateMatrixWorld(true);
     const toObject = object.matrixWorld.clone().invert();
@@ -145,6 +149,18 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
     });
     const disc = new THREE.CircleGeometry(1, 40);
     geometries.push(disc);
+    const ring = new THREE.RingGeometry(0.3, 0.6, 40, 3);
+    geometries.push(ring);
+    // Paling terang di tengah lintasan kampas, meredup ke tepi dalam dan luar.
+    const shade = new Float32Array(ring.attributes.position.count * 3);
+    for (let i = 0; i < ring.attributes.position.count; i++) {
+      const r = Math.hypot(ring.attributes.position.getX(i), ring.attributes.position.getY(i));
+      shade.fill(r < 0.32 || r > 0.58 ? 0.25 : 1, i * 3, i * 3 + 3);
+    }
+    ring.setAttribute('color', new THREE.BufferAttribute(shade, 3));
+    discMaterial = new THREE.MeshBasicMaterial({
+      color: 0x000000, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+    });
     specs.forEach((spec, wheel) => {
       // Cakram di sisi luar roda (menghadap keluar mobil), ikut membelok bersama roda depan.
       const side = spec.c[0] >= 0 ? 1 : -1;
@@ -157,6 +173,15 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
       mesh.visible = false;
       pivots[wheel].hub.add(mesh);
       blurs.push(mesh);
+      const brake = new THREE.Mesh(ring, discMaterial);
+      brake.scale.setScalar(spec.r);
+      brake.rotation.y = side * Math.PI / 2;
+      brake.position.x = outer - side * (spec.x[1] - spec.x[0]) * 0.42;
+      // Setelah cakram pelek berputar, agar baranya tetap tembus terlihat.
+      brake.renderOrder = 3;
+      brake.visible = false;
+      pivots[wheel].hub.add(brake);
+      discs.push(brake);
     });
   }
 
@@ -187,7 +212,16 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
         for (const mesh of blurs) mesh.visible = show;
       }
     },
+    /** Panas rem 0..1: 0 = dingin (tidak digambar), 1 = membara jingga-kuning. */
+    heat(value: number) {
+      if (!discMaterial || (value === glow) || Math.abs(value - glow) < 0.004 && value > 0) return;
+      glow = value;
+      const show = value > 0.06;
+      for (const mesh of discs) mesh.visible = show;
+      if (show) discMaterial.color.setRGB(1.5 * value, 0.42 * value * value, 0.07 * value * value * value);
+    },
     dispose() {
+      discMaterial?.dispose();
       geometries.forEach(geometry => geometry.dispose());
       blurMaterial?.map?.dispose();
       blurMaterial?.dispose();

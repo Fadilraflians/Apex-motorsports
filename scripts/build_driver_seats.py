@@ -8,7 +8,10 @@ Hasil per file: {x, y, z} = posisi titik pinggul model driver, s = skala (satuan
 wheel = setir mobil (pusat, titik genggam kiri/kanan, kemiringan) untuk IK lengan di lib/driver-model.ts.
 
 Setir dicari dari peta kedalaman di depan driver (steering_wheel.py) atau dari nama materialnya; x kursi
-disejajarkan dengan setir dan kursi digeser maju/mundur agar setir terjangkau dengan siku sedikit menekuk."""
+disejajarkan dengan setir dan kursi digeser maju/mundur agar setir terjangkau dengan siku sedikit menekuk.
+
+Setir yang sudah diukur teliti (punya `half`: poros, jari-jari, dan batas potongnya disetel per mobil) serta titik mata
+`eye` tidak ditimpa. Tambahkan --setir bila setirnya memang mau dicari ulang dari nol."""
 import json
 import sys
 from pathlib import Path
@@ -275,11 +278,17 @@ def result(hip, s, roof, height, wheel, source):
 
 
 def main():
-    files = sys.argv[1:] or sorted(p.name for p in CARS.glob('*.glb'))
+    redo = '--setir' in sys.argv
+    files = [a for a in sys.argv[1:] if a != '--setir'] or sorted(p.name for p in CARS.glob('*.glb'))
     seats = json.loads(OUT.read_text()) if OUT.exists() else {}
     for name in files:
+        known = seats.get(name, {})
         seats[name] = seat_for(CARS / name)
-        if any(k in name.lower() for k in NO_WHEEL):
+        if 'eye' in known:
+            seats[name]['eye'] = known['eye']
+        if 'half' in known.get('wheel', {}) and not redo:
+            seats[name]['wheel'] = known['wheel']
+        elif any(k in name.lower() for k in NO_WHEEL):
             seats[name]['wheel']['virtual'] = True
             for key, dash in DASH.items():
                 if key in name.lower():

@@ -1,118 +1,170 @@
-/* Setir mobil pemain yang ikut berputar. Model mobil tidak punya bagian setir tersendiri, jadi segitiga yang
-   berada di cakram setir (data setir per mobil dari scripts/build_driver_seats.py) dipisahkan ke mesh baru
-   yang berputar pada sumbu kolom setir. */
+/* Setir mobil pemain yang ikut berputar. Model mobil tidak punya bagian setir tersendiri, jadi potongan yang
+   seluruhnya berada di dalam kotak setir (pusat, kemiringan, dan ukuran tiap mobil di public/models/driver-seats.json,
+   diukur dari garis luar setir aslinya) dipindahkan ke poros yang berputar pada sumbu kolom setir. */
 import { steeringAxis, type Wheel } from '@/lib/driver-model';
 
-/** Cakram setir dalam ruang kursi: jari-jari dari tepi genggaman, tebal di sepanjang sumbu kolom. */
-const RIM_MARGIN = 0.03;
-const AXIAL_BACK = 0.06;   // ke arah driver (hub/airbag menonjol)
-const AXIAL_FRONT = 0.07;  // ke arah dasbor (panel instrumen di baliknya tidak ikut)
+/** Kelonggaran kotak setir (ruang kursi): ke samping, ke arah driver (airbag menonjol), dan ke arah dasbor. */
+const EDGE = 0.012;
+const BACK = 0.07;
+const FRONT = 0.075;
+/** Potongan ikut berputar bila hampir seluruh titiknya di dalam kotak: dasbor dan dinding kabin tidak pernah terpotong. */
+const WHOLE = 0.93;
+/** Bagian kecil yang seluruhnya jauh di balik setir (tuas lampu, tombol dasbor) tetap diam. */
+const NEAR = 0.045;
 
-/**
- * Pisahkan setir dari `car` (model mobil di dalam `group`) dan pasang pada poros yang bisa diputar.
- * unit = satuan grup per satuan kursi. Hasil: set(angle) dalam radian (positif = searah jarum jam dilihat driver),
- * atau null bila tidak ada segitiga setir yang ditemukan.
- */
-export function detachSteeringWheel(THREE: any, group: any, car: any, wheel: Wheel, unit: number) {
-  const centre = new THREE.Vector3(...wheel.c).multiplyScalar(unit);
+type Pick = { mesh: any; geometry: any; matrix: any; keep: number[]; take: number[] };
+
+/** Cari potongan setir di dalam `car`; unit = satuan grup per satuan kursi. */
+function findWheel(THREE: any, group: any, car: any, wheel: Wheel, unit: number): Pick[] {
   const axis = steeringAxis(THREE, wheel.tilt);
-  const half = Math.abs(wheel.grip[1][0] - wheel.grip[0][0]) / 2 + 0.015;
-  const radius = (half + RIM_MARGIN) * unit;
-  const back = AXIAL_BACK * unit;
-  const front = AXIAL_FRONT * unit;
-  const region = new THREE.Box3(
-    centre.clone().subScalar(radius + back + front),
-    centre.clone().addScalar(radius + back + front),
-  );
+  const up = new THREE.Vector3(0, axis.z, -axis.y);
+  const half = wheel.half ?? Math.abs(wheel.grip[1][0] - wheel.grip[0][0]) / 2 + 0.015;
+  const top = (wheel.top ?? half) + EDGE;
+  const bottom = (wheel.bottom ?? -half) - EDGE;
+  const front = wheel.front ?? FRONT;
+  const near = Math.max(NEAR, front * 0.6);
+  const [cx, cy, cz] = wheel.c;
+  const reach = Math.max(half, top, -bottom) + front;
+  const centre = new THREE.Vector3(cx, cy, cz);
+  const region = new THREE.Box3(centre.clone().subScalar(reach), centre.clone().addScalar(reach));
 
   group.updateMatrixWorld(true);
-  const toGroup = new THREE.Matrix4().copy(group.matrixWorld).invert();
-  const pivot = new THREE.Group();
-  pivot.position.copy(centre);
-  const unpivot = new THREE.Matrix4().makeTranslation(-centre.x, -centre.y, -centre.z);
-  const v = new THREE.Vector3();
-  const box = new THREE.Box3();
+  // Titik model -> ruang kursi.
+  const toSeat = new THREE.Matrix4().makeScale(1 / unit, 1 / unit, 1 / unit).multiply(new THREE.Matrix4().copy(group.matrixWorld).invert());
   const meshes: any[] = [];
   car.traverse((mesh: any) => {
-    if (mesh.isMesh && !mesh.isSkinnedMesh && !mesh.isInstancedMesh && mesh.geometry?.attributes?.position) meshes.push(mesh);
+    if (mesh.isMesh && mesh.visible && !mesh.isSkinnedMesh && !mesh.isInstancedMesh && mesh.geometry?.attributes?.position) meshes.push(mesh);
   });
 
-  const inside = (point: any, grow = 1) => {
-    v.copy(point).sub(centre);
-    const along = v.dot(axis);
-    if (along < -back * grow || along > front * grow) return false;
-    return v.addScaledVector(axis, -along).length() <= radius * grow;
-  };
+  const found: Pick[] = [];
+  const box = new THREE.Box3();
   const p = new THREE.Vector3();
-
-  let found = 0;
   for (const mesh of meshes) {
     const geometry = mesh.geometry;
-    const matrix = new THREE.Matrix4().multiplyMatrices(toGroup, mesh.matrixWorld);
+    const matrix = new THREE.Matrix4().multiplyMatrices(toSeat, mesh.matrixWorld);
     if (!geometry.boundingBox) geometry.computeBoundingBox();
     if (!box.copy(geometry.boundingBox).applyMatrix4(matrix).intersectsBox(region)) continue;
     const position = geometry.attributes.position;
     const index = geometry.index;
     const count = index ? index.count : position.count;
-    // Titik mana saja yang berada di cakram setir (ketat) dan di cakram yang diperlebar (diuji sekali per titik).
-    const within = new Uint8Array(position.count);
-    const near = new Uint8Array(position.count);
+    const corner = index ? (i: number) => index.getX(i) : (i: number) => i;
+
+    // Titik yang berimpit (jahitan tekstur, sisi tajam) disatukan, supaya satu benda tidak terhitung beberapa potong.
+    const parent = new Int32Array(position.count);
+    const inside = new Uint8Array(position.count), close = new Uint8Array(position.count);
+    const seen = new Map<number, number>();
     for (let i = 0; i < position.count; i++) {
       p.fromBufferAttribute(position, i).applyMatrix4(matrix);
-      within[i] = inside(p) ? 1 : 0;
-      near[i] = inside(p, 1.45) ? 1 : 0;
+      const key = Math.round((p.x + 4) * 5000) + (Math.round((p.y + 4) * 5000) + Math.round((p.z + 4) * 5000) * 65536) * 65536;
+      const first = seen.get(key);
+      parent[i] = first ?? i;
+      if (first === undefined) seen.set(key, i);
+      const u = p.x - cx, y = p.y - cy, z = p.z - cz;
+      const v = y * up.y + z * up.z, along = y * axis.y + z * axis.z;
+      // Setir yang dipotong dari kolomnya: di sekitar lingkarnya hanya lingkar itu sendiri, bukan tuas di belakangnya.
+      const lever = wheel.cut && along > 0.035 && Math.abs(u) > half * 0.8;
+      inside[i] = !lever && Math.abs(u) <= half + EDGE && v <= top && v >= bottom && along >= -BACK && along <= front ? 1 : 0;
+      close[i] = along < near ? 1 : 0;
     }
-    // Bagian yang terhubung (komponen) diputar utuh bila sebagian besar berada di setir: tepi rim, tombol, dan
-    // paddle tidak terpotong. Dulu hanya segitiga yang seluruhnya di dalam cakram yang ikut, sehingga tepi rim
-    // tertinggal diam dan tampak setir ganda yang berkedip saat berputar.
-    const parent = new Int32Array(position.count).map((_, i) => i);
     const root = (x: number): number => {
       while (parent[x] !== x) x = parent[x] = parent[parent[x]];
       return x;
     };
     for (let t = 0; t < count; t += 3) {
-      const a = index ? index.getX(t) : t;
-      const ra = root(a);
-      parent[root(index ? index.getX(t + 1) : t + 1)] = ra;
-      parent[root(index ? index.getX(t + 2) : t + 2)] = ra;
+      const a = root(corner(t));
+      parent[root(corner(t + 1))] = a;
+      parent[root(corner(t + 2))] = a;
     }
-    const total = new Map<number, number>();
-    const close = new Map<number, number>();
-    const touches = new Set<number>();
+    const total = new Int32Array(position.count), within = new Int32Array(position.count), touching = new Uint8Array(position.count);
     for (let i = 0; i < position.count; i++) {
       const r = root(i);
-      total.set(r, (total.get(r) ?? 0) + 1);
-      if (near[i]) close.set(r, (close.get(r) ?? 0) + 1);
-      if (within[i]) touches.add(r);
+      total[r]++;
+      within[r] += inside[i];
+      touching[r] |= close[i];
     }
-    const whole = new Set<number>();
-    touches.forEach(r => { if ((close.get(r) ?? 0) >= (total.get(r) ?? 1) * 0.85) whole.add(r); });
-    const keep: number[] = [];
-    const take: number[] = [];
+    const keep: number[] = [], take: number[] = [];
     for (let t = 0; t < count; t += 3) {
-      const a = index ? index.getX(t) : t;
-      const b = index ? index.getX(t + 1) : t + 1;
-      const c = index ? index.getX(t + 2) : t + 2;
-      (whole.has(root(a)) || (within[a] && within[b] && within[c]) ? take : keep).push(a, b, c);
+      const a = corner(t), b = corner(t + 1), c = corner(t + 2), r = root(a);
+      const whole = touching[r] === 1 && within[r] >= total[r] * WHOLE;
+      // Setir yang menyatu dengan kolomnya: dipotong tepat di batas kotak (hanya mobil bertanda `cut`).
+      const part = wheel.cut && within[r] >= total[r] * 0.4 && inside[a] && inside[b] && inside[c];
+      (whole || part ? take : keep).push(a, b, c);
     }
-    if (!take.length) continue;
-    found += take.length / 3;
-    // Geometri bisa dipakai bersama mobil lain bermodel sama: ubah salinannya saja.
-    const own = geometry.clone();
-    own.setIndex(keep);
-    mesh.geometry = own;
-    const part = new THREE.BufferGeometry();
-    for (const name of Object.keys(own.attributes)) part.setAttribute(name, own.attributes[name]);
-    part.setIndex(take);
+    if (take.length) found.push({ mesh, geometry, matrix, keep, take });
+  }
+  return found;
+}
+
+/** Bagian dari geometri: titiknya dipakai bersama, hanya daftar segitiganya yang lain. */
+function subset(THREE: any, geometry: any, index: number[]) {
+  const part = new THREE.BufferGeometry();
+  for (const name of Object.keys(geometry.attributes)) part.setAttribute(name, geometry.attributes[name]);
+  part.setIndex(index);
+  return part;
+}
+
+/** Bahan interior sering bertanda tembus pandang walau padat. Urutan gambarnya lalu bergantung pada letak benda dan
+ *  berubah saat setir berputar (dasbor menimpa setir), jadi bagian setir yang padat digambar sebagai benda padat. */
+function solid(material: any): any {
+  if (Array.isArray(material)) return material.map(solid);
+  if (!material?.transparent || material.opacity < 0.97 || material.transmission > 0) return material;
+  const copy = material.clone();
+  copy.transparent = false;
+  copy.depthWrite = true;
+  copy.alphaTest = Math.max(material.alphaTest, 0.5);
+  return copy;
+}
+
+/** Geometri bisa dipakai bersama mobil lain bermodel sama: yang asli tidak diubah. */
+function cutOut(THREE: any, { mesh, geometry, keep }: Pick) {
+  const own = subset(THREE, geometry, keep);
+  own.boundingBox = geometry.boundingBox;
+  own.boundingSphere = geometry.boundingSphere;
+  mesh.geometry = own;
+  if (!keep.length) mesh.visible = false;
+}
+
+/** Mobil dengan setir buatan (`virtual`): setir bawaan modelnya, bila ada, disembunyikan supaya tidak dobel.
+ *  Hasil: show(on) untuk menampilkannya lagi saat drivernya (dan setir buatannya) tidak tampil. */
+export function hideSteeringWheel(THREE: any, group: any, car: any, wheel: Wheel | undefined, unit: number) {
+  if (!wheel?.virtual || !wheel.own) return null;
+  const picks = findWheel(THREE, group, car, { ...wheel, ...wheel.own }, unit);
+  picks.forEach(pick => cutOut(THREE, pick));
+  const cut = picks.map(({ mesh, geometry }) => ({ mesh, whole: geometry, rest: mesh.geometry, visible: mesh.visible }));
+  return (on: boolean) => cut.forEach(({ mesh, whole, rest, visible }) => {
+    mesh.geometry = on ? whole : rest;
+    mesh.visible = on || visible;
+  });
+}
+
+/**
+ * Pisahkan setir dari `car` (model mobil di dalam `group`) dan pasang pada poros yang bisa diputar.
+ * unit = satuan grup per satuan kursi. Hasil: set(angle) dalam radian (positif = searah jarum jam dilihat driver),
+ * atau null bila mobilnya memakai setir buatan (lihat hideSteeringWheel) atau tidak ada potongan setir yang ditemukan.
+ */
+export function detachSteeringWheel(THREE: any, group: any, car: any, wheel: Wheel, unit: number) {
+  if (wheel.virtual) {
+    return null;
+  }
+  const picks = findWheel(THREE, group, car, wheel, unit);
+  if (!picks.length) return null;
+  const axis = steeringAxis(THREE, wheel.tilt);
+  const pivot = new THREE.Group();
+  pivot.name = 'steering-wheel';
+  pivot.position.set(...wheel.c).multiplyScalar(unit);
+  // Ruang kursi -> ruang poros.
+  const place = new THREE.Matrix4().makeScale(unit, unit, unit).multiply(new THREE.Matrix4().makeTranslation(-wheel.c[0], -wheel.c[1], -wheel.c[2]));
+  for (const pick of picks) {
+    const { mesh, matrix, take } = pick;
+    cutOut(THREE, pick);
+    const part = subset(THREE, pick.geometry, take);
     part.computeBoundingSphere();
-    const spinning = new THREE.Mesh(part, mesh.material);
+    const spinning = new THREE.Mesh(part, solid(mesh.material));
     spinning.matrixAutoUpdate = false;
-    spinning.matrix.multiplyMatrices(unpivot, matrix);
+    spinning.matrix.multiplyMatrices(place, matrix);
     spinning.castShadow = mesh.castShadow;
     pivot.add(spinning);
-    if (!keep.length) mesh.visible = false;
   }
-  if (!found) return null;
   group.add(pivot);
 
   let turned = 0;

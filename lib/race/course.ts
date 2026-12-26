@@ -165,9 +165,57 @@ export function buildCourse(data: CourseData) {
     };
   };
 
+  // Muka tembok kiri (0) dan kanan (1) sebagai garis patah di dunia: titik ke-i untuk tiap titik lintasan.
+  const faceX = [new Float64Array(n), new Float64Array(n)];
+  const faceZ = [new Float64Array(n), new Float64Array(n)];
+  for (let i = 0; i < n; i++) {
+    faceX[0][i] = x[i] + tz[i] * wallLeft[i];
+    faceZ[0][i] = z[i] - tx[i] * wallLeft[i];
+    faceX[1][i] = x[i] - tz[i] * wallRight[i];
+    faceZ[1][i] = z[i] + tx[i] * wallRight[i];
+  }
+  /**
+   * Seberapa dalam titik (px, pz) masuk ke tembok di dekat titik lintasan `hint` (negatif = masih di dalam lintasan),
+   * beserta arah menembusnya (nx, nz) menurut bentuk tembok sebenarnya, termasuk tembok yang serong dan ujung pembatas.
+   */
+  const wallDepth = (px: number, pz: number, hint: number, out: { depth: number; nx: number; nz: number }) => {
+    const { i, s: along, lateral: lane } = locate(px, pz, hint);
+    const side = lane < 0 ? 0 : 1;
+    const outX = side ? -tz[i] : tz[i];
+    const outZ = side ? tx[i] : -tx[i];
+    // Ruas tembok yang diapit titik ini.
+    let ahead = along - s[i];
+    ahead -= Math.round(ahead / length) * length;
+    const a = ahead >= 0 ? i : wrap(i - 1);
+    const b = wrap(a + 1);
+    const ex = faceX[side][b] - faceX[side][a];
+    const ez = faceZ[side][b] - faceZ[side][a];
+    const size = Math.hypot(ex, ez);
+    out.nx = outX;
+    out.nz = outZ;
+    if (size > 0.05) {
+      const flip = Math.sign(-ez * outX + ex * outZ) || 1;
+      out.nx = (-ez / size) * flip;
+      out.nz = (ex / size) * flip;
+    }
+    out.depth = (px - faceX[side][a]) * out.nx + (pz - faceZ[side][a]) * out.nz;
+    // Di sisi dalam tikungan tajam garis temboknya terlipat (jaraknya melebihi jari-jari tikungan) dan hitungan di
+    // atas bisa meleset jauh. Jarak ke garis tengah selalu benar: tembok tidak pernah terasa lebih dekat dari itu.
+    const walls = side ? wallRight : wallLeft;
+    const u = clamp(Math.abs(ahead) / step, 0, 1);
+    const reach = ahead >= 0 ? walls[a] * (1 - u) + walls[b] * u : walls[b] * (1 - u) + walls[a] * u;
+    const beyond = Math.abs(lane) - reach;
+    if (beyond < out.depth) {
+      out.depth = beyond;
+      out.nx = outX;
+      out.nz = outZ;
+    }
+    return out;
+  };
+
   return {
     trackId: data.id, n, length, step, x, y, z, s, tx, tz, heading, slope, curve,
-    roadLeft, roadRight, wallLeft, wallRight, wrap, near, at, locate, indexAt,
+    roadLeft, roadRight, wallLeft, wallRight, wrap, near, at, locate, indexAt, wallDepth,
   };
 }
 

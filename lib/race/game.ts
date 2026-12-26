@@ -1,13 +1,14 @@
 /* Jalannya balapan: fisika mobil pemain, lawan, hitung mundur, kamera, dan peta kecil. */
 import { carUrl, createCar } from '@/lib/car-loader';
 import { createDriverModel, loadDriverKit } from '@/lib/driver-model';
-import { detachSteeringWheel } from './steering-wheel';
+import { detachSteeringWheel, hideSteeringWheel } from './steering-wheel';
 import { driverById } from '@/lib/drivers';
 import { layouts } from '@/lib/track-layouts';
 import { loadTrackScene } from '@/lib/load-track';
 import { createArena, createStartLights, lookFor, prepareTrack, type LightColor } from './arena';
 import { createAudio, type ImpactKind } from './audio';
 import { createEffects } from './effects';
+import { createFlames, isFormula } from './exhaust';
 import { createRain, LENS, type Sprayer } from './rain';
 import { engineSoundFor } from './engine-sounds';
 import { CAR_ORDER, createRacingLine, racingLane } from './racing-line';
@@ -95,7 +96,7 @@ export const CAMERAS = ['Belakang dekat', 'Belakang jauh', 'Kap mesin', 'Helikop
 /** Kamera dari mata driver di dalam kabin mobil asli. */
 const POV = 4;
 /** Putaran setir maksimum (radian) saat kemudi penuh. */
-const STEER_LOCK = 1.25;
+const STEER_LOCK = 1.05;
 const KEYS: Record<string, Control> = {
   ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake',
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
@@ -166,11 +167,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const { i, lateral } = course.locate(p.x, p.z, index);
     return lateral > -course.roadLeft[i] - 0.5 && lateral < course.roadRight[i] + 0.5;
   };
-  // COTA: model sirkuitnya membawa kubus-kubus rumput kecil (~1 m, material cota_pits_33) di atas aspal sepanjang
-  // grid start, tepat menutupi mobil. Kubus itu tersebar di dua mesh (mesh_86 dan mesh_215), jadi dipilih menurut
-  // materialnya; hanya bagian kecil di atas aspal yang dibuang, hamparan rumput di luar aspal tetap utuh.
+  // COTA: model sirkuitnya membawa 31 kubus rumput kecil (~1,4 m, material cota_pits_33) di sepanjang grid start dan
+  // beberapa tempat lain. Semuanya dibuang utuh di mana pun letaknya; hamparan rumput (bukan kubus) tetap ada.
   if (options.trackId === 1) {
-    dropSmallParts(THREE, track, mesh => [mesh.material].flat().some((m: any) => m?.name === 'cota_pits_33'), 2, onRoad);
+    dropSmallParts(THREE, track, mesh => [mesh.material].flat().some((m: any) => m?.name === 'cota_pits_33'), 2);
     // Spanduk Pirelli di gerbang start berimpit dengan panel logam di belakangnya (selisih ~2 mm): z-fighting
     // membuatnya berkedip. Spanduk selalu digambar di depan panel.
     const banner = track.getObjectByName('mesh_217');
@@ -352,7 +352,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     world.scene.add(group);
     raceGroups.push(group);
     raceShadows.push(shadow);
-    return { group, height: size.y * scale, wheels, scale, details, detailed: true };
+    // Setengah lebar dan panjang bodi (tanpa spion; bumper membulat) untuk tabrakan dengan tembok.
+    const half = { x: clamp((size.x * scale) / 2 - 0.08, 0.8, 1.02), z: CAR_LENGTH / 2 - 0.12 };
+    return { group, height: size.y * scale, wheels, scale, details, detailed: true, half };
   });
 
   // Driver duduk di tiap mobil: model dibagi bersama, hanya livery dan postur yang berbeda.
@@ -368,7 +370,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   }
   made.forEach((item, index) => {
     if (!item) return;
-    item.seat(entrants[index].file, CAR_LENGTH / 4);
+    const place = item.seat(entrants[index].file, CAR_LENGTH / 4);
+    hideSteeringWheel(THREE, bodies[index].group, models[index].object, place.wheel, CAR_LENGTH / 4);
     bodies[index].group.add(item.object);
     // Driver lawan ikut disembunyikan saat mobilnya jauh (driver pemain diatur kamera).
     if (index !== entrants.length - 1) bodies[index].details.push(item.object);
@@ -411,6 +414,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const lineLane = racingLane(course);
   const racingLine = createRacingLine(THREE, world.scene, course, lineLane, playerProfile, showLine);
   const effects = createEffects(THREE, world.scene);
+  const flames = createFlames(THREE, world.scene, entrants.map(entrant => entrant.file), CAR_LENGTH / 4);
+  const flameBodies = bodies.map(({ group }) => group);
   // Hujan: tetes, cipratan, dan air yang dilempar ban tiap mobil.
   const rain = rainy ? createRain(THREE, world.scene, arena.surface.noise, world.scene.fog.color) : null;
   const sprayers: Sprayer[] = bodies.map(({ group, wheels, height }) => {
@@ -435,6 +440,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const you = index === entrants.length - 1;
     // Tingkat kesulitan menggeser kecepatan lawan; batas 1.02 agar AI tetap bisa menikung tanpa menabrak.
     const skill = you ? 0.97 : Math.min(1.02, [0.965, 0.94, 0.915][index % 3] + (options.rivalPace ?? 0));
+    const sound = engineSoundFor(entrant.file);
     return {
       ...entrant, you, skill, body: bodies[index],
       profile: you ? playerProfile : speedProfile(course, top * skill, grip * skill, BRAKE * 0.72),
@@ -446,7 +452,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       marks: [] as number[],
       // Suara dan roda: gigi, gas, kecepatan & arah bingkai sebelumnya, dan sudut belok roda depan
       gear: 1, throttle: 0, lastV: 0, accel: 0, lastHeading: 0, wheelAngle: 0,
-      voice: audio.voice(engineSoundFor(entrant.file), you),
+      voice: audio.voice(sound, you),
+      // Pengereman: tekanan rem 0..1 (dihaluskan), panas cakram, dan letupan knalpot (sisa tenaga, jeda berikutnya).
+      pops: sound.pops, formula: isFormula(entrant.file),
+      braking: 0, brakeHeat: 0, crackle: 0, nextPop: 0, armed: true, skid: 0,
       // Tabrakan: dorongan menyamping (m/s) yang mereda, putaran badan (rad/s), dan guncangan bodi
       // (pegas teredam: belok, guling, angguk) yang terlihat sesaat setelah benturan.
       kickX: 0, kickZ: 0, spin: 0,
@@ -482,7 +491,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let autoSteer = options.autoSteer === true;
   // Gas 0..1 dan rem yang benar-benar dipakai (tombol pemain atau autopilot), untuk suara mesin dan ban.
   let playerGas = 0;
-  let playerBrake = false;
+  let playerBrake = 0;
   // Guncangan kamera setelah benturan (0..1, mereda sendiri) dan getar HP terakhir.
   let shake = 0;
   let lastBuzz = 0;
@@ -640,6 +649,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     return want;
   };
 
+  const wallHit = { depth: 0, nx: 0, nz: 0 };
   const drivePlayer = (dt: number) => {
     const p = player;
     const surface = p.lane < -(roomLeft(p.index) + 1.4) || p.lane > roomRight(p.index) + 1.4;
@@ -683,7 +693,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       }
     }
     playerGas = brake ? 0 : gas;
-    playerBrake = brake;
+    playerBrake = brake && p.v > 0.5 ? brakeForce / BRAKE : 0;
     let a = gas * power;
     if (brake) a = p.v > 0.5 ? -brakeForce : autoBraking ? 0 : -9;
     a -= Math.sign(p.v) * drag;
@@ -719,16 +729,35 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const i = found.i;
     p.index = i;
     p.lane = found.lateral;
-    const side = Math.sign(p.lane) || 1;
-    const limit = (side < 0 ? course.wallLeft : course.wallRight)[i] - 1.1;
-    if (Math.abs(p.lane) > limit) {
-      const excess = Math.abs(p.lane) - limit;
-      // Arah menembus dinding (dunia) = side x normal kanan (-tz, tx); arah keluar = kebalikannya.
-      const inX = -course.tz[i] * side;
-      const inZ = course.tx[i] * side;
-      p.x -= inX * excess;
-      p.z -= inZ * excess;
+    // Empat sudut bodi diuji terhadap muka tembok, bukan titik tengah mobil: hidung dan buntut mobil yang miring
+    // di tikungan berhenti tepat di tembok, tidak masuk ke dalamnya.
+    let depth = 0;
+    let inX = 0;
+    let inZ = 0;
+    let cornerX = 0;
+    let cornerZ = 0;
+    const { half } = p.body;
+    for (let corner = 0; corner < 4; corner++) {
+      const cx = corner & 1 ? half.x : -half.x;
+      const cz = corner & 2 ? half.z : -half.z;
+      const px = p.x + cos * cx + sin * cz;
+      const pz = p.z - sin * cx + cos * cz;
+      const wall = course.wallDepth(px, pz, i, wallHit);
+      if (wall.depth > depth) {
+        depth = wall.depth;
+        inX = wall.nx;
+        inZ = wall.nz;
+        cornerX = px;
+        cornerZ = pz;
+      }
+    }
+    if (depth > 0) {
+      // Arah menembus dinding (dunia) = normal muka tembok; arah keluar = kebalikannya.
+      p.x -= inX * depth;
+      p.z -= inZ * depth;
       const into = (sin * inX + cos * inZ) * Math.sign(p.v);
+      // Sisi tembok terhadap arah lintasan: -1 kiri, 1 kanan.
+      const side = Math.sign(inZ * course.tx[i] - inX * course.tz[i]) || 1;
       // Dorongan yang membawa mobil ke dinding dipantulkan.
       const kickInto = p.kickX * inX + p.kickZ * inZ;
       if (kickInto > 0) {
@@ -738,8 +767,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       const speed = Math.abs(p.v);
       const hitSpeed = speed * Math.max(0, into) + Math.max(0, kickInto);
       const here = course.at(p.s, p.lane);
-      const contactX = p.x + inX * 1.0;
-      const contactZ = p.z + inZ * 1.0;
+      const contactX = cornerX - inX * (depth + 0.05);
+      const contactZ = cornerZ - inZ * (depth + 0.05);
       if (into > 0.02) {
         if (!touching || hitSpeed > 3.5) {
           // Benturan baru: sisa kecepatan = komponen sejajar dinding dikurangi gesekan saat menghantam,
@@ -758,14 +787,22 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
           // Menggesek dinding: kecepatan terkikis pelan.
           p.v *= 1 - dt * 0.7;
         }
-        const facing = Math.cos(wrapAngle(p.heading - course.heading[i])) >= 0 ? 0 : Math.PI;
-        p.heading += wrapAngle(course.heading[i] + facing - p.heading) * Math.min(1, 0.25 + into);
+        // Hidung mobil berputar sejajar muka tembok, cepat tapi tidak seketika.
+        const track = course.heading[i];
+        let along = Math.atan2(-inZ, inX);
+        if (Math.cos(wrapAngle(along - track)) < 0) along += Math.PI;
+        // Ujung pembatas yang hampir melintang: sejajarkan ke arah lintasan saja.
+        if (Math.abs(wrapAngle(along - track)) > 1) along = track;
+        const facing = Math.cos(wrapAngle(p.heading - track)) >= 0 ? 0 : Math.PI;
+        p.heading += wrapAngle(along + facing - p.heading) * (1 - Math.exp(-dt * (12 + 45 * into)));
       }
       // Bodi bergesekan dengan dinding: percikan api terus keluar selama kontak di kecepatan tinggi.
       if (speed > 6 && Math.random() < dt * 40) {
         effects.sparks(contactX, here.y + 0.35, contactZ, -inX, -inZ, sin * p.v, cos * p.v, 0.1 + Math.min(0.3, (speed / top) * 0.35), here.y);
       }
-      p.lane = side * limit;
+      const moved = course.locate(p.x, p.z, i);
+      p.index = moved.i;
+      p.lane = moved.lateral;
       touching = true;
     } else touching = false;
 
@@ -929,6 +966,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     cameraHeading = player.heading;
     shake = 0;
     effects.clear();
+    flames.clear();
+    for (const racer of racers) Object.assign(racer, { braking: 0, brakeHeat: 0, crackle: 0, armed: true });
     rain?.clear();
     phase = 'countdown';
     countdown = 0;
@@ -1040,8 +1079,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const introEye = new THREE.Vector3();
   const introLook = new THREE.Vector3();
   const chaseEye = new THREE.Vector3();
-  // Lihat sekeliling: klik-tahan lalu geser mouse/jari di layar memutar kamera mengelilingi mobil (atau menoleh di
-  // kabin), sampai ke depan mobil. Dilepas, kamera kembali pelan ke belakang mobil.
+  // Lihat sekeliling: klik-tahan lalu geser mouse/jari di layar memutar kamera mengelilingi mobil, sampai ke depan mobil. Dilepas, kamera kembali pelan ke belakang mobil.
+  // Kamera pengemudi hanya menoleh ke kiri dan kanan (sampai jendela samping), seperti kepala orang yang duduk.
+  const POV_TURN = 1.4;
   const look360 = { yaw: 0, pitch: 0, dragging: false, x: 0, y: 0, id: -1, idle: 0 };
   const chaseLook = new THREE.Vector3();
   let tourStarted = false;
@@ -1070,6 +1110,36 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     sun.target.updateMatrixWorld();
   };
   if (ultra) followSun();
+
+  /**
+   * Kamera di belakang mobil tidak pernah masuk ke balik tembok: di tikungan rapat (sirkuit jalan raya) ia digeser ke
+   * dalam lintasan. Hanya titik lintasan di dekat mobil yang diperiksa, supaya ruas di sebelahnya tidak ikut terbaca.
+   */
+  const camShift = { x: 0, z: 0 };
+  const keepInside = (dt: number) => {
+    const reach = Math.ceil(Math.hypot(eye.x - player.x, eye.z - player.z) / course.step) + 3;
+    let best = Infinity;
+    let i = player.index;
+    for (let k = -reach; k <= reach; k++) {
+      const j = course.wrap(player.index + k);
+      const d = (course.x[j] - eye.x) ** 2 + (course.z[j] - eye.z) ** 2;
+      if (d < best) { best = d; i = j; }
+    }
+    const lane = -(eye.x - course.x[i]) * course.tz[i] + (eye.z - course.z[i]) * course.tx[i];
+    // Tembok tersempit di sekitar kamera, supaya pandangan ke mobil juga tidak terpotong ujung pembatas.
+    const walls = lane < 0 ? course.wallLeft : course.wallRight;
+    let room = Infinity;
+    for (let k = -2; k <= 2; k++) room = Math.min(room, walls[course.wrap(i + k)]);
+    const over = Math.max(0, Math.abs(lane) - Math.max(1, room - 0.55)) * Math.sign(lane);
+    const wantX = over * course.tz[i];
+    const wantZ = -over * course.tx[i];
+    // Masuk ke dalam dengan cepat, kembali ke tempat semula dengan lembut.
+    const ease = 1 - Math.exp(-dt * (Math.hypot(wantX, wantZ) > Math.hypot(camShift.x, camShift.z) ? 22 : 5));
+    camShift.x += (wantX - camShift.x) * ease;
+    camShift.z += (wantZ - camShift.z) * ease;
+    eye.x += camShift.x;
+    eye.z += camShift.z;
+  };
 
   const moveCamera = (dt: number) => {
     const car = player.body.group.position;
@@ -1166,6 +1236,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       eye.set(car.x - sin * distance, car.y + height - slope * distance * 0.6, car.z - cos * distance);
       look.set(car.x + sin * 6, car.y + 0.85 + slope * 6, car.z + cos * 6);
     }
+    if (cameraMode === POV) {
+      look360.yaw = clamp(look360.yaw, -POV_TURN, POV_TURN);
+      look360.pitch = 0;
+    }
     if (!look360.dragging) {
       look360.idle += dt;
       if (look360.idle > 0.5) {
@@ -1206,6 +1280,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         look.z += (cz - look.z) * focus;
       }
     }
+    if (!intro && cameraMode < 2) keepInside(dt);
     // Guncangan kamera setelah benturan: getaran halus (gabungan beberapa gelombang, bukan acak kasar)
     // yang cepat mereda. Di kabin kepala yang terhentak, jadi arah pandang ikut bergoyang.
     if (shake > 0.004 && !intro && cameraMode !== 3) {
@@ -1228,6 +1303,70 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     if (Math.abs(camera.fov - fov) > 0.05) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
+    }
+  };
+
+  /* ---------- Mengerem: letupan dan api knalpot, percikan dasar mobil Formula, cakram rem membara ---------- */
+  const brakeEffects = (racer: Racer, slot: number, speed: number, rpm: number, downshift: boolean, driving: boolean, dt: number) => {
+    const force = phase === 'countdown' ? 0 : driving ? playerBrake : clamp((-racer.accel - 6) / 14, 0, 1);
+    racer.braking += (force - racer.braking) * Math.min(1, dt * 14);
+    // Rem karbon: panas naik cepat di kecepatan tinggi, lalu mendingin perlahan oleh angin.
+    const heating = racer.braking * Math.min(1, speed / 55) * 2.1;
+    racer.brakeHeat = clamp(racer.brakeHeat + (heating * (1 - racer.brakeHeat) - racer.brakeHeat * (0.22 + speed * 0.006)) * dt, 0, 1);
+
+    const at = racer.body.group.position;
+    const away = racer.you ? 0 : at.distanceTo(camera.position);
+    if (away > 110 || !racer.body.group.visible) {
+      racer.crackle = 0;
+      return;
+    }
+    racer.body.wheels.heat(away < 60 ? racer.brakeHeat : 0);
+
+    if (racer.braking < 0.15) racer.armed = true;
+    if (racer.pops > 0) {
+      // Rem diinjak saat putaran tinggi: letupan pertama langsung, disusul letupan kecil yang merapat lalu habis.
+      // Tiap turun gigi memicu letupan lagi.
+      if (racer.armed && racer.braking > 0.4 && speed > 14 && rpm > 0.34) {
+        racer.armed = false;
+        racer.crackle = Math.min(1, 0.5 + rpm * 0.6);
+        racer.nextPop = 0;
+      } else if (downshift && racer.braking > 0.3 && speed > 9) {
+        racer.crackle = Math.max(racer.crackle, 0.75);
+        racer.nextPop = Math.min(racer.nextPop, 0.03);
+      }
+      if (racer.crackle > 0.14 && racer.braking > 0.12) {
+        racer.nextPop -= dt;
+        if (racer.nextPop <= 0) {
+          const strength = clamp(racer.crackle * (0.35 + 0.65 * racer.pops) * (0.55 + Math.random() * 0.6), 0, 1);
+          racer.nextPop = 0.035 + (0.05 + 0.13 * (1 - racer.pops)) * -Math.log(1 - Math.random() * 0.95);
+          if (racer.you) racer.voice.pop(strength);
+          else {
+            const dx = racer.x - player.x;
+            const dz = racer.z - player.z;
+            const distance = Math.hypot(dx, dz);
+            const near = clamp(1 - distance / HEARING, 0, 1);
+            const right = -dx * Math.cos(cameraHeading) + dz * Math.sin(cameraHeading);
+            racer.voice.pop(strength, 0.5 * near * near, (0.8 * right) / Math.max(distance, 8));
+          }
+          // Letupan kecil cukup terdengar; yang besar menyemburkan api.
+          if (strength > 0.26) flames.fire(slot, clamp(0.25 + strength * 0.85, 0, 1));
+        }
+        racer.crackle *= Math.exp(-dt * 1.15);
+      } else racer.crackle = 0;
+    }
+
+    // Formula: hidung menukik, papan titanium di dasar mobil menggesek aspal dan menyemburkan ekor percikan.
+    if (racer.formula && racer.braking > 0.35 && speed > 24 && !(racer.you && offroad)) {
+      const press = clamp((speed - 20) / 40, 0, 1) * racer.braking;
+      // Mobil memantul: percikan datang bergelombang, bukan ajeg.
+      const bounce = Math.max(0, 0.45 + 0.75 * Math.sin(time * 31 + slot * 2) * Math.sin(time * 12.7 + slot));
+      racer.skid += press * bounce * dt * (away < 45 ? 520 : 200) * (rainy ? 0.4 : 1);
+      const count = Math.floor(racer.skid);
+      if (count > 0) {
+        racer.skid -= count;
+        const sin = Math.sin(racer.heading), cos = Math.cos(racer.heading);
+        effects.skid(at.x - sin * 1.15, at.y, at.z - cos * 1.15, sin, cos, racer.v, Math.min(count, 24));
+      }
     }
   };
 
@@ -1281,6 +1420,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       const gearSize = top / GEARS;
       let gear = Math.min(GEARS, 1 + Math.floor(speed / gearSize));
       if (gear === racer.gear - 1 && speed > gear * gearSize * 0.95) gear = racer.gear;
+      const downshift = gear < racer.gear;
       if (gear !== racer.gear) {
         racer.voice.shift(gear > racer.gear);
         racer.gear = gear;
@@ -1302,6 +1442,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         voiceGas = Math.max(voiceGas, 0.32 + blip * 1.5);
       }
 
+      brakeEffects(racer, slot, speed, rpm, downshift, driving, dt);
       if (racer.you) {
         racer.voice.set(rpm, voiceGas);
         const racing = phase === 'racing';
@@ -1854,6 +1995,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       // Ukuran partikel dihitung terhadap tinggi area yang benar-benar digambar.
       const drawnHeight = renderer.domElement.height * (scalable ? renderScale : 1);
       effects.update(dt, camera, drawnHeight);
+      flames.update(dt, flameBodies);
       if (rain) {
         racers.forEach((racer, slot) => {
           const at = racer.body.group.position;
@@ -1962,6 +2104,16 @@ function dropParts(THREE: any, mesh: any, size: number, where?: (centre: any) =>
   }
   const boxes = new Map<number, any>();
   const point = new THREE.Vector3();
+  // Sisi-sisi kubus menyimpan titik sudutnya sendiri-sendiri: titik yang berimpit disatukan supaya kubus
+  // dikenali sebagai satu benda, bukan enam bidang yang sebagian tertinggal.
+  const corners = new Map<string, number>();
+  for (let v = 0; v < position.count; v++) {
+    point.fromBufferAttribute(position, v).applyMatrix4(mesh.matrixWorld);
+    const key = `${Math.round(point.x * 500)},${Math.round(point.y * 500)},${Math.round(point.z * 500)}`;
+    const twin = corners.get(key);
+    if (twin === undefined) corners.set(key, v);
+    else parent[root(v)] = root(twin);
+  }
   for (let v = 0; v < position.count; v++) {
     const key = root(v);
     if (!boxes.has(key)) boxes.set(key, new THREE.Box3());
@@ -1972,7 +2124,8 @@ function dropParts(THREE: any, mesh: any, size: number, where?: (centre: any) =>
   const centre = new THREE.Vector3();
   boxes.forEach((box, key) => {
     box.getSize(extent);
-    if (Math.max(extent.x, extent.y, extent.z) < size && (!where || where(box.getCenter(centre)))) small.add(key);
+    const largest = Math.max(extent.x, extent.y, extent.z);
+    if (largest < size && Math.min(extent.x, extent.y, extent.z) > largest * 0.3 && (!where || where(box.getCenter(centre)))) small.add(key);
   });
   if (!small.size) return;
   const kept: number[] = [];

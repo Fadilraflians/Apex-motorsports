@@ -21,7 +21,7 @@ export type EngineSound = {
   volume: number;
   /** Turbo 0..1: desis saat tekanan naik dan bunyi katup buang saat gas dilepas (0 = tanpa turbo). */
   turbo: number;
-  /** Letupan knalpot 0..1 saat gas dilepas di putaran tinggi dan saat pindah gigi. */
+  /** Letupan dan api knalpot 0..1 saat mengerem dari putaran tinggi (0 = mobil listrik, tanpa knalpot). */
   pops: number;
   /** Seberapa tebal lapisan harmonik sintetis 0..1 (dengung mekanis yang mengikuti rpm). */
   growl: number;
@@ -43,8 +43,8 @@ const families: Record<string, { hz: number; turbo: number; pops: number; growl:
   // Loop baru tanpa perpindahan gigi di dalamnya (308 Hz; loop lama 280 Hz).
   'twin-turbo-v8': { hz: 308, turbo: 0.6, pops: 0.55, growl: 0.45, tune: 280 / 308 },
   'koenigsegg-v8': { hz: 137, turbo: 0.9, pops: 0.7, growl: 0.65 },
-  w16: { hz: 84, turbo: 1, pops: 0.25, growl: 0.75 },
-  f1: { hz: 289, turbo: 0.45, pops: 0.35, growl: 0.35 },
+  w16: { hz: 84, turbo: 1, pops: 0.4, growl: 0.75 },
+  f1: { hz: 289, turbo: 0.45, pops: 0.6, growl: 0.35 },
 };
 
 const sound = (
@@ -102,7 +102,7 @@ const sounds: Record<string, EngineSound> = {
   // Mercedes-AMG ONE: mesin F1 V6 1.6 turbo-hybrid di mobil jalan raya, sampai 11.000 rpm
   '2022__mercedes-amg_one_livery_thx_1.2k': sound('f1', 0.5, 1.6, 1.25, 2, 1400, 5, 10500, 1.05, 'idle-race', { turbo: 0.65, pops: 0.5, growl: 0.45 }),
   // Mobil konsep: lebih halus dan elektrik
-  '2016_mclaren_mp4-x': sound('f1', 0.6, 1.85, 1.45, -2, 2200, 3, 9000, 0.95, 'idle-race', { pops: 0.1, turbo: 0.2, growl: 0.2 }),
+  '2016_mclaren_mp4-x': sound('f1', 0.6, 1.85, 1.45, -2, 2200, 3, 9000, 0.95, 'idle-race', { pops: 0.35, turbo: 0.2, growl: 0.2 }),
   // Toyota 2JZ-GTE enam silinder segaris twin-turbo: desis turbo besar dan letupan knalpot
   '1994_toyota_supra_mk_iv_bomex_fast__furious': sound('twin-turbo-v8', 0.38, 1.25, 1.05, 2, 1000, 4, 7200, 1, 'idle-road', { turbo: 0.95, pops: 0.85, growl: 0.4 }),
   // Devel Sixteen V16 12.3 quad-turbo: gemuruh paling rendah dan berat
