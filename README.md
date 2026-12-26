@@ -48,6 +48,17 @@ python scripts/track_limits.py 8 --ubin=ubin8 --tulis --objek-pendek=0   # perba
 
 Aspal = warna abu-abu berkroma rendah (+kerb, +garis putih), rumput/pasir/run-off terang bukan; garis tengah digeser ke tengah aspal bila keluar. Tembok = irisan mendatar segitiga tegak (tembok, pagar, pembatas) 0,4–1,1 m di atas jalan, dicari dengan menembakkan sinar ke samping dari tiap titik; `roadLeft/Right` tidak pernah lebih dari tembok − 1,2 m. Saat ini hanya dipakai untuk sirkuit 2 (Albert Park) dan 8 (Marina Bay), dengan `--objek-pendek=0` (semua objek tegak dihitung pembatas); nilai bawaan 2 mengabaikan objek terpencil ≤ 8 m seperti kubus di kotak grid. Setelah menulis ulang JSON, naikkan `TRACK_DATA_VERSION` di `lib/load-track.ts`.
 
+Sirkuit 6 (Spa) dan 9 (Nürburgring) bentuk modelnya berbeda dari peta asli, jadi garis pandunya ditelusuri di aspal model (`'trace': True` + `wps`) dan ditengahkan di antara dua garis putih tepi lintasan. Setelah JSON lintasan dibuat ulang, rapikan berurutan (butuh numpy, scipy):
+
+```bash
+python scripts/refine_track_courses.py 9   # lurusan rata, tinggi permukaan tiap 1 m
+python scripts/fix_kinks.py 9              # patahan garis tengah
+python scripts/retrace.py 8                # potongan yang salah jalur (hanya 1, 2, 8; sekali per data baru)
+python scripts/clamp_walls.py 9            # batas dinding = dinding yang terlihat di model
+```
+
+Naikkan `TRACK_DATA_VERSION` (`lib/load-track.ts`) setiap kali datanya berubah.
+
 Foto sirkuit di menu ada di `public/tracks/*.jpg` (daftarnya di `components/track-art.tsx`), dan layar memuat sebelum balapan memakai `public/loading/sirkuit.webp`. Arena balap berjalan dalam layar penuh dengan lawan AI, beberapa sudut kamera, bantuan kemudi, audio mesin, peta, hasil balapan, serta kendali sentuh. WASD/panah untuk gas, rem, dan kemudi; C mengganti kamera, O menyalakan/mematikan autopilot, R kembali ke lintasan, M mematikan suara, dan Esc menjeda.
 
 ### Kamera POV dan autopilot

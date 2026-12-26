@@ -13,6 +13,7 @@ const LOOK_AHEAD = 260;     // warna dihitung untuk panah sejauh ini di depan mo
 // (pit, run-off, persimpangan tata letak lain) tidak dipakai melebihi batas wajar lintasan itu.
 const MARGIN = 1.7;
 const MAX_HALF = 8;
+const TAPER = 0.07;         // batas lajur menyempit paling cepat sekian meter per meter (tepi yang mendadak maju tidak mematahkan garis)
 const ERODE = 10;           // tepi aspal diambil yang tersempit dalam ±10 m (data tepi yang melonjak diabaikan)
 
 /** Urutan gambar mobil: setelah lintasan (0) dan panah di aspal. */
@@ -45,6 +46,21 @@ function usableBounds(course: Course) {
     }
     low[i] = -Math.max(0, Math.min(left, capLeft) - MARGIN);
     high[i] = Math.max(0, Math.min(right, capRight) - MARGIN);
+  }
+  const slope = TAPER * step;
+  for (let round = 0; round < 2; round++) {
+    for (let k = 1; k < n * 2; k++) {
+      const i = k % n;
+      const back = course.wrap(i - 1);
+      low[i] = Math.max(low[i], Math.min(0, low[back] - slope));
+      high[i] = Math.min(high[i], Math.max(0, high[back] + slope));
+    }
+    for (let k = n * 2 - 2; k >= 0; k--) {
+      const i = k % n;
+      const next = course.wrap(i + 1);
+      low[i] = Math.max(low[i], Math.min(0, low[next] - slope));
+      high[i] = Math.min(high[i], Math.max(0, high[next] + slope));
+    }
   }
   return { low, high };
 }
@@ -115,7 +131,7 @@ export function racingLane(course: Course) {
     previous = { count, w };
   }
 
-  // Ke resolusi lintasan, lalu dihaluskan tipis (±4 m) agar panah mengalir tanpa patahan.
+  // Ke resolusi lintasan, lalu dihaluskan (tiga kali ±4 m) agar panah mengalir tanpa patahan.
   const coarse = previous!;
   const fine = new Float64Array(n);
   for (let i = 0; i < n; i++) {
@@ -125,11 +141,15 @@ export function racingLane(course: Course) {
     fine[i] = coarse.w[a] + (coarse.w[b] - coarse.w[a]) * (f - Math.floor(f));
   }
   const reach = Math.max(1, Math.round(4 / course.step));
-  const lane = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    let sum = 0;
-    for (let k = -reach; k <= reach; k++) sum += fine[course.wrap(i + k)];
-    lane[i] = clamp(sum / (2 * reach + 1), low[i], high[i]);
+  let lane = fine;
+  for (let pass = 0; pass < 3; pass++) {
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let sum = 0;
+      for (let k = -reach; k <= reach; k++) sum += lane[course.wrap(i + k)];
+      out[i] = pass < 2 ? clamp(sum / (2 * reach + 1), low[i], high[i]) : sum / (2 * reach + 1);
+    }
+    lane = out;
   }
   return lane;
 }

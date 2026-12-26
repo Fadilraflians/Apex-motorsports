@@ -61,6 +61,105 @@ def osm_loop(track_id, start_way, avoid=('pit', 'moto', 'kart')):
     return np.array(points), order
 
 
+def trace_loop(points, spacing=2.0):
+    """Putaran halus (Catmull-Rom sentripetal) lewat titik-titik pandu yang ditelusuri di aspal model."""
+    from track_course import resample
+    p = np.asarray(points, float)
+    out = []
+    for i in range(len(p)):
+        a, b, c, d = p[i - 1], p[i], p[(i + 1) % len(p)], p[(i + 2) % len(p)]
+        t0, t1, t2 = (max(np.linalg.norm(v - u), 1e-6) ** 0.5 for u, v in ((a, b), (b, c), (c, d)))
+        m1 = (c - b) + t1 * ((b - a) / t0 - (c - a) / (t0 + t1))
+        m2 = (c - b) + t1 * ((d - c) / t2 - (d - b) / (t1 + t2))
+        t = np.linspace(0, 1, 40, endpoint=False)[:, None]
+        out.append(b + m1 * t + (3 * (c - b) - 2 * m1 - m2) * t ** 2 + (2 * (b - c) + m1 + m2) * t ** 3)
+    return resample(np.vstack(out), spacing)
+
+
+def line_edges(xz, stripes, low=3.0, high=11.0, spacing=2.0):
+    """Jarak ke garis putih tepi terdekat di kiri dan kanan tiap titik (kotak grid & garis start diabaikan)."""
+    from scipy import ndimage
+    tangent = np.roll(xz, -2, 0) - np.roll(xz, 2, 0)
+    tangent /= np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-9)
+    normal = np.column_stack([-tangent[:, 1], tangent[:, 0]])
+    n = len(xz)
+    edges = np.full((2, n), np.nan)
+    bins = np.arange(low, high + 0.01, 0.1)
+    for i, idx in enumerate(stripes.tree.query_ball_point(xz, high + 1.5)):
+        if not idx:
+            continue
+        q = stripes.points[idx] - xz[i]
+        along, lat = q @ tangent[i], q @ normal[i]
+        near = np.abs(along) < 1.3
+        for k, side in enumerate((-lat[near], lat[near])):
+            side = np.sort(side[(side >= low) & (side <= high)])
+            if len(side) < 3:
+                continue
+            # garis tepi = kelompok titik tipis (< 0,8 m) pertama; garis melintang membentang lebar
+            groups = np.split(side, np.nonzero(np.diff(side) > 0.35)[0] + 1)
+            for g in groups:
+                if len(g) >= 3 and np.ptp(g) < 0.9:
+                    edges[k, i] = g.mean()
+                    break
+    clean = []
+    for e in edges:
+        # median 30 m: tanda pendek (kotak grid, logo) hilang, garis tepi menerus tetap
+        pad = np.concatenate([e[-7:], e, e[:7]])
+        window = np.lib.stride_tricks.sliding_window_view(pad, 15)
+        with np.errstate(all='ignore'):
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                med = np.nanmedian(window, axis=1)
+        ok = np.isfinite(e) & (np.abs(e - med) < 1.2)
+        clean.append(np.where(ok, e, np.nan))
+    return clean[0], clean[1], normal
+
+
+def fit_lines(xz, stripes, lam=60.0, iters=6, spacing=2.0):
+    """Garis tengah di antara dua garis putih tepi: sisi yang garisnya terputus (persimpangan, mulut pit)
+    diganti sisi lain ditambah lebar lintasan di sekitarnya."""
+    from scipy import ndimage
+    from scipy.sparse import diags
+    from scipy.sparse.linalg import spsolve
+    from track_corridor import jerk_matrix, resample_loop
+    for it in range(iters):
+        left, right, normal = line_edges(xz, stripes)
+        n = len(xz)
+        k = np.arange(n)
+        both = np.isfinite(left) & np.isfinite(right)
+        width = np.interp(k, k[both], (left + right)[both], period=n)
+        width = ndimage.gaussian_filter1d(ndimage.median_filter(width, 41, mode='wrap'), 8, mode='wrap')
+        # lebar yang tiba-tiba membesar = garis di balik persimpangan: percayai sisi yang sesuai lebar sekitar
+        shift = np.where(both, (right - left) / 2, np.where(np.isfinite(left), width / 2 - left, right - width / 2))
+        odd = both & (np.abs(left + right - width) > 1.6)
+        shift = np.where(odd, np.where(np.abs(left - width / 2) < np.abs(right - width / 2), width / 2 - left, right - width / 2), shift)
+        w = np.where(both & ~odd, 1.0, np.where(np.isfinite(shift), 0.5, 0.0))
+        shift = np.nan_to_num(shift)
+        D = jerk_matrix(n)
+        bx, bz = D @ diags(normal[:, 0]), D @ diags(normal[:, 1])
+        a = (diags(w + 1e-3) + lam * (bx.T @ bx + bz.T @ bz)).tocsc()
+        rhs = w * shift - lam * (bx.T @ (D @ xz[:, 0]) + bz.T @ (D @ xz[:, 1]))
+        d = np.clip(spsolve(a, rhs), -5, 5)
+        xz = resample_loop(xz + normal * d[:, None], spacing)
+        print(f'   garis tepi iter {it}: dua sisi {both.mean():.0%}, satu sisi {(np.isfinite(left) ^ np.isfinite(right)).mean():.0%}, '
+              f'simpangan rata2 {np.abs(shift[w > 0]).mean():.2f} m, gerak maks {np.abs(d).max():.2f} m', flush=True)
+    return xz
+
+
+def line_widths(xz, stripes, low=3.5, high=11.0):
+    """Lebar kiri/kanan sampai garis putih tepi, celah diisi dari sekitarnya."""
+    from scipy import ndimage
+    left, right, _ = line_edges(xz, stripes)
+    k = np.arange(len(xz))
+    out = []
+    for e in (left, right):
+        ok = np.isfinite(e)
+        v = ndimage.median_filter(np.interp(k, k[ok], e[ok], period=len(xz)), 9, mode='wrap')
+        out.append(np.clip(ndimage.gaussian_filter1d(v, 2, mode='wrap'), low, high))
+    return out[0], out[1], float((np.isfinite(left) & np.isfinite(right)).mean())
+
+
 def osm_course(track, surfaces, spec, exclude=(), spacing=2.0):
     """Garis balap dari OSM: rangkai, selaraskan ke model, lalu tepat di tengah koridor aspal.
 
@@ -72,14 +171,21 @@ def osm_course(track, surfaces, spec, exclude=(), spacing=2.0):
     from track_course import RES, road_masks, material_mask, resample
     from track_glb_raster import Grid
     cfg = spec['osm']
-    latlon, _ = osm_loop(spec['id'], cfg['start_way'], cfg.get('avoid', ('pit', 'moto', 'kart')))
-    xz = resample(apply_transform(to_metres(latlon), cfg['transform']), spacing)
+    if cfg.get('trace'):
+        # bentuk model berbeda dari peta asli: garis pandu = titik-titik yang ditelusuri di model (spec['wps'])
+        xz = trace_loop(spec['wps'], spacing)
+    else:
+        latlon, _ = osm_loop(spec['id'], cfg['start_way'], cfg.get('avoid', ('pit', 'moto', 'kart')))
+        xz = resample(apply_transform(to_metres(latlon), cfg['transform']), spacing)
     stripes = Stripes(track, cfg['kerbs'])
     road_mats = tuple(spec['materials']) + tuple(spec.get('paint', ()))
     for waypoints in cfg.get('detours', ()):
         xz = resample(detour(surfaces, xz, waypoints, road_mats, exclude), spacing)
-    xz = fit_near_osm(track, xz, road_mats, stripes, exclude=exclude, max_dev=cfg.get('max_dev', 6.0),
-                      lam=cfg.get('lam', 3000.0), iters=cfg.get('iters', 8), spacing=spacing)
+    if cfg.get('trace'):
+        xz = fit_lines(xz, stripes, spacing=spacing)
+    else:
+        xz = fit_near_osm(track, xz, road_mats, stripes, exclude=exclude, max_dev=cfg.get('max_dev', 6.0),
+                          lam=cfg.get('lam', 3000.0), iters=cfg.get('iters', 8), spacing=spacing)
     low, high = surfaces.region()
     grid = Grid(low, high, RES)
     masks = road_masks(surfaces, grid)
