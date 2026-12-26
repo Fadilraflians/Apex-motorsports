@@ -1,20 +1,43 @@
 /* Dunia balap: model sirkuit GLB asli dari folder Track ditambah langit, cahaya, dan cuaca.
  * Tidak ada lagi lintasan atau pemandangan buatan; semua yang terlihat berasal dari model. */
+import { createSurface, type Surface } from './surface';
 
 type Look = {
   top: number; horizon: number; fog: [number, number];
-  sun: number; sunIntensity: number; sky: number; ground: number; ambient: number;
-  exposure: number; rain: boolean;
+  /** Arah matahari (belum dinormalkan) dan kuat bayangannya 0..1. */
+  dir: [number, number, number]; shade: number;
+  sun: number; sunIntensity: number; sky: number; ground: number; ambient: number; environment: number;
+  exposure: number; clouds: number; glow: number; rain: boolean;
 };
 
 const LOOKS: Record<string, Look> = {
-  CERAH: { top: 0x3f7fd0, horizon: 0xcfe2f2, fog: [450, 2050], sun: 0xfff0d8, sunIntensity: 2.6, sky: 0xdcecff, ground: 0x6d6450, ambient: 1.5, exposure: 1.05, rain: false },
-  BERAWAN: { top: 0x7d8ea3, horizon: 0xc9d1da, fog: [380, 1950], sun: 0xf2f2f2, sunIntensity: 1.6, sky: 0xdfe6ee, ground: 0x5f5a50, ambient: 1.9, exposure: 1.08, rain: false },
-  HUJAN: { top: 0x4c5662, horizon: 0x9aa3ad, fog: [200, 1300], sun: 0xdfe6ee, sunIntensity: 0.9, sky: 0xc5ced8, ground: 0x4b4a46, ambient: 2.1, exposure: 1.12, rain: true },
-  // Balapan malam di bawah lampu sorot: langit gelap, lintasan tetap terang dengan cahaya putih hangat dari atas.
+  CERAH: {
+    top: 0x86b0de, horizon: 0xdfe9f3, fog: [380, 2050], dir: [0.62, 0.74, 0.4], shade: 0.94,
+    sun: 0xfff0d6, sunIntensity: 4.6, sky: 0xe2eaf6, ground: 0x6f6650, ambient: 0.8, environment: 0.6,
+    exposure: 1.0, clouds: 0.45, glow: 1, rain: false,
+  },
+  BERAWAN: {
+    top: 0xc2cad5, horizon: 0xe2e6ea, fog: [320, 1900], dir: [0.45, 0.9, 0.3], shade: 0.4,
+    sun: 0xf4f3f0, sunIntensity: 1.9, sky: 0xe8edf3, ground: 0x625d52, ambient: 1.3, environment: 0.7,
+    exposure: 1.02, clouds: 0.8, glow: 0.35, rain: false,
+  },
+  HUJAN: {
+    top: 0xa3abb4, horizon: 0xc6ccd1, fog: [90, 1150], dir: [0.3, 1, 0.2], shade: 0,
+    sun: 0xdfe6ee, sunIntensity: 0.7, sky: 0xdde3e9, ground: 0x45464a, ambient: 1.35, environment: 0.8,
+    exposure: 1.02, clouds: 0.95, glow: 0.06, rain: true,
+  },
   // Senja: matahari rendah keemasan, langit jingga ke ungu, bayangan panjang.
-  SENJA: { top: 0x3b3f78, horizon: 0xf0a86a, fog: [360, 1850], sun: 0xffb26b, sunIntensity: 2.1, sky: 0xffcf9e, ground: 0x5a4636, ambient: 1.45, exposure: 1.06, rain: false },
-  MALAM: { top: 0x02040c, horizon: 0x1a1f33, fog: [320, 1700], sun: 0xfff1dc, sunIntensity: 1.35, sky: 0xc9d3ee, ground: 0x2c2822, ambient: 1.55, exposure: 1.0, rain: false },
+  SENJA: {
+    top: 0x9297c4, horizon: 0xf9d8ae, fog: [300, 1800], dir: [0.82, 0.3, 0.42], shade: 0.92,
+    sun: 0xffb068, sunIntensity: 4.4, sky: 0xd9ccd6, ground: 0x5a4636, ambient: 0.75, environment: 0.62,
+    exposure: 1.02, clouds: 0.5, glow: 1, rain: false,
+  },
+  // Balapan malam di bawah lampu sorot: langit gelap, lintasan tetap terang dengan cahaya putih hangat dari atas.
+  MALAM: {
+    top: 0x02040c, horizon: 0x1a1f33, fog: [320, 1700], dir: [0.12, 1, 0.08], shade: 0,
+    sun: 0xfff1dc, sunIntensity: 2.7, sky: 0xc9d3ee, ground: 0x2c2822, ambient: 1.1, environment: 0.5,
+    exposure: 1.0, clouds: 0.3, glow: 0, rain: false,
+  },
 };
 
 export const lookFor = (weather: string) =>
@@ -33,6 +56,8 @@ export function prepareTrack(THREE: any, track: any) {
       if (!material) return;
       // Ekspor Sketchfab kadang memakai metalness 1 tanpa peta logam: tampak hitam tanpa pantulan.
       if (material.metalness > 0.5 && !material.metalnessMap) material.metalness = 0.05;
+      // Tanpa ini tribun, dinding, dan tanah mengilap seperti plastik.
+      if ('roughness' in material && !material.roughnessMap && !material.transparent) material.roughness = Math.max(material.roughness, 0.78);
       if (material.alphaTest > 0) material.transparent = false;
       // Lapisan tipis di atas aspal (karet racing line, bekas ban): selalu di atas aspal, tanpa kedip z-fighting.
       if (material.userData?.overlay) {
@@ -50,28 +75,78 @@ export function prepareTrack(THREE: any, track: any) {
   return textures;
 }
 
+const SKY_FRAGMENT = /* glsl */ `
+  uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunColor;
+  uniform float sunGlow; uniform float cover; uniform float time; uniform float night; uniform float radiance;
+  uniform sampler2D noise;
+  varying vec3 vDir;
+  float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+  float field(vec2 uv){
+    return texture2D(noise, uv * 0.021 + time * 0.00018).g * 0.56 + texture2D(noise, uv * 0.067 - time * 0.0002).b * 0.27
+         + texture2D(noise, uv * 0.23).g * 0.12 + texture2D(noise, uv * 0.71).b * 0.05;
+  }
+  void main(){
+    vec3 d = normalize(vDir);
+    float h = clamp(d.y, 0.0, 1.0);
+    // Udara: pucat di cakrawala, makin pekat ke atas; terang di sekitar matahari.
+    vec3 col = mix(horizon, top, 1.0 - exp(-h * 4.2));
+    col = mix(col, horizon, exp(-h * 16.0) * 0.6);
+    float mu = max(dot(d, sunDir), 0.0);
+    col += sunColor * (pow(mu, 6.0) * 0.12 + pow(mu, 48.0) * 0.2 + pow(mu, 700.0) * 1.6) * sunGlow;
+    if (d.y > 0.01) {
+      vec2 uv = d.xz / (d.y + 0.11) * 7.0;
+      float n = field(uv);
+      float low = 0.86 - cover * 0.62;
+      float body = smoothstep(low, low + 0.2, n);
+      // Sisi awan yang menghadap matahari terang, perut awan kelabu.
+      float beyond = field(uv + normalize(sunDir.xz + 1e-3) * 1.7);
+      float lit = clamp(0.62 + (n - beyond) * mix(3.4, 1.5, smoothstep(0.6, 0.9, cover)), 0.0, 1.0);
+      vec3 bright = mix(vec3(0.93, 0.95, 0.97), sunColor, 0.22 + 0.3 * pow(mu, 3.0) * sunGlow);
+      vec3 belly = mix(top, horizon, 0.5) * mix(0.84, 0.8, cover);
+      vec3 cloud = mix(belly, mix(horizon * 1.02, bright, 0.35 + 0.65 * (1.0 - smoothstep(0.7, 0.95, cover))), lit);
+      cloud = mix(cloud, belly * 1.12, smoothstep(low + 0.18, low + 0.42, n) * 0.55);
+      // malam: awan tipis disinari cahaya kota dari bawah, bukan matahari
+      cloud = mix(cloud, vec3(0.1, 0.1, 0.14), night);
+      col = mix(col, cloud, body * smoothstep(0.01, 0.13, d.y) * 0.94);
+    }
+    if (night > 0.5 && d.y > 0.04) {
+      // bintang: titik kecil acak yang berkelip pelan, memudar dekat cakrawala yang terang oleh kota
+      vec2 cell = floor(d.xz / (d.y + 0.35) * 260.0);
+      float star = step(0.9965, hash(cell)) * (0.55 + 0.45 * sin(time * 1.7 + hash(cell + 3.1) * 40.0));
+      col += vec3(0.85, 0.9, 1.0) * star * smoothstep(0.04, 0.35, d.y) * 0.8;
+      // pendar oranye kota di cakrawala
+      col += vec3(0.32, 0.2, 0.12) * pow(1.0 - h, 6.0) * 0.55;
+    }
+    // radiance > 0: untuk peta pantulan (cahaya linear); selain itu warna siap tampil.
+    // Cahaya langit dibuat lebih netral: teduh di bawah tribun tidak membiru.
+    if (radiance > 0.0) col = mix(vec3(dot(pow(max(col, 0.0), vec3(1.9)), vec3(0.3, 0.5, 0.2))), pow(max(col, 0.0), vec3(1.9)), 0.35) * radiance + sunColor * pow(mu, 900.0) * 14.0 * sunGlow;
+    gl_FragColor = vec4(col, 1.0);
+  }`;
+
 export function createArena(THREE: any, renderer: any, track: any, weather: string) {
   const look = lookFor(weather);
+  const night = look === LOOKS.MALAM;
   const scene = new THREE.Scene();
   const horizon = new THREE.Color(look.horizon);
   scene.background = horizon;
   scene.fog = new THREE.Fog(horizon, look.fog[0], look.fog[1]);
   renderer.toneMappingExposure = look.exposure;
 
-  scene.add(new THREE.HemisphereLight(look.sky, look.ground, look.ambient));
-  const night = weather === 'MALAM';
+  // Permukaan kering (Lambert) tidak memakai peta pantulan: cahaya langitnya dititipkan ke lampu belahan ini.
+  scene.add(new THREE.HemisphereLight(look.sky, look.ground, look.ambient * (look.rain ? 1 : 1.75)));
   const sun = new THREE.DirectionalLight(look.sun, look.sunIntensity);
-  // malam: "matahari" = lampu sorot hampir tegak lurus di atas lintasan
-  if (night) sun.position.set(0.12, 1, 0.08);
-  else if (weather === 'SENJA') sun.position.set(0.85, 0.22, 0.45);
-  else sun.position.set(0.45, 1, 0.3);
+  sun.position.set(...look.dir).normalize();
   scene.add(sun);
-  const bounce = new THREE.DirectionalLight(look.sky, look.sunIntensity * 0.24);
+  const bounce = new THREE.DirectionalLight(look.sky, look.sunIntensity * 0.1);
   bounce.position.set(-0.5, 0.35, -0.45);
   scene.add(bounce);
-
-  /* Langit: kubah atmosfer realistis dengan awan prosedural & pendar matahari. */
   const sunDir = sun.position.clone().normalize();
+
+  /* Permukaan: aspal, rumput, basah, dan bayangan matahari. */
+  const surface: Surface = createSurface(THREE, renderer, { sunDir, sunColor: new THREE.Color(look.sun), shine: look.sunIntensity * look.glow, skyColor: horizon, wet: look.rain, night, shade: look.shade });
+  surface.patchTrack(track);
+
+  /* Langit: kubah atmosfer dengan awan dari derau dan pendar matahari. */
   const skyMaterial = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -81,109 +156,62 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
       horizon: { value: horizon.clone() },
       sunDir: { value: sunDir },
       sunColor: { value: new THREE.Color(look.sun) },
-      sunGlow: { value: night ? 0 : weather === 'CERAH' || weather === 'SENJA' ? 1.0 : weather.includes('HUJAN') ? 0.1 : 0.38 },
-      cloudCover: { value: night ? 0.3 : weather === 'CERAH' ? 0.38 : weather === 'SENJA' ? 0.45 : weather.includes('HUJAN') ? 0.78 : 0.62 },
+      sunGlow: { value: look.glow },
+      cover: { value: look.clouds },
       night: { value: night ? 1 : 0 },
-      time: { value: 0 },
+      time: { value: 40 },
+      radiance: { value: 0 },
+      noise: { value: surface.noise },
     },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }',
-    fragmentShader: `
-      uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunColor;
-      uniform float sunGlow; uniform float cloudCover; uniform float time; uniform float night;
-      varying vec3 vDir;
-      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
-      float noise(vec2 p){
-        vec2 i = floor(p); vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-                   mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-      }
-      float fbm(vec2 p){
-        float v = 0.0; float a = 0.5;
-        for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.05; a *= 0.5; }
-        return v;
-      }
-      void main(){
-        vec3 d = normalize(vDir);
-        float h = clamp(d.y, 0.0, 1.0);
-        vec3 col = mix(horizon, top, pow(h, 0.52));
-        float mu = max(dot(d, sunDir), 0.0);
-        col += sunColor * (pow(mu, 10.0) * 0.22 + pow(mu, 180.0) * 0.9) * sunGlow;
-        if (d.y > 0.015) {
-          vec2 uv = d.xz / (d.y + 0.16) * 1.15 + vec2(time * 0.008, time * 0.004);
-          float n = fbm(uv);
-          float wisp = smoothstep(1.0 - cloudCover, 0.96, n) * smoothstep(0.015, 0.14, d.y);
-          vec3 cloudCol = mix(vec3(0.95, 0.96, 0.98), sunColor * 1.04, 0.18 + 0.25 * pow(mu, 4.0) * sunGlow);
-          // malam: awan tipis disinari cahaya kota dari bawah, bukan matahari
-          cloudCol = mix(cloudCol, vec3(0.16, 0.15, 0.2), night);
-          cloudCol = mix(horizon * 0.92, cloudCol, smoothstep(0.02, 0.28, d.y));
-          col = mix(col, cloudCol, wisp * 0.72);
-        }
-        if (night > 0.5 && d.y > 0.04) {
-          // bintang: titik kecil acak yang berkelip pelan, memudar dekat cakrawala yang terang oleh kota
-          vec2 cell = floor(d.xz / (d.y + 0.35) * 260.0);
-          float star = step(0.9965, hash(cell)) * (0.55 + 0.45 * sin(time * 1.7 + hash(cell + 3.1) * 40.0));
-          col += vec3(0.85, 0.9, 1.0) * star * smoothstep(0.04, 0.35, d.y) * 0.8;
-          // pendar oranye kota di cakrawala
-          col += vec3(0.32, 0.2, 0.12) * pow(1.0 - h, 6.0) * 0.55;
-        }
-        gl_FragColor = vec4(col, 1.0);
-      }`,
+    fragmentShader: SKY_FRAGMENT,
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 24, 12), skyMaterial);
   sky.frustumCulled = false;
-  sky.renderOrder = -1;
-  scene.add(sky);
 
+  /* Pantulan: langit yang sama di atas, tanah di bawah; dipakai cat mobil, kaca, dan aspal basah. */
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const mirror = new THREE.Scene();
+  const ground = new THREE.Mesh(
+    new THREE.SphereGeometry(90, 24, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
+    new THREE.MeshBasicMaterial({ side: THREE.BackSide, color: new THREE.Color(look.ground).multiplyScalar(night ? 0.5 : look.rain ? 0.45 : 0.8) }),
+  );
+  // Pagar, tribun, dan pepohonan di sekeliling: pita gelap tipis di atas cakrawala.
+  const skirt = new THREE.Mesh(
+    new THREE.CylinderGeometry(80, 80, 11, 32, 1, true),
+    new THREE.MeshBasicMaterial({ side: THREE.BackSide, color: horizon.clone().multiplyScalar(0.28) }),
+  );
+  skirt.position.y = 3;
+  skyMaterial.uniforms.radiance.value = night ? 1.2 : 1.55;
+  mirror.add(sky, ground, skirt);
+  const reflections = pmrem.fromScene(mirror, 0, 1, 200);
+  skyMaterial.uniforms.radiance.value = 0;
+  [ground, skirt].forEach(part => { part.geometry.dispose(); part.material.dispose(); });
+  scene.environment = reflections.texture;
+  scene.environmentIntensity = look.environment;
+
+  // Digambar setelah semua benda padat: piksel langit yang tertutup sirkuit tidak dihitung sama sekali.
+  sky.renderOrder = 50;
+  scene.add(sky);
   scene.add(track);
 
-  /* Hujan: garis-garis yang digerakkan GPU di sekitar kamera. */
-  let rain: any = null;
-  if (look.rain) {
-    const count = 2600;
-    const positions = new Float32Array(count * 6);
-    for (let i = 0; i < count; i++) {
-      const px = (Math.random() - 0.5) * 60;
-      const py = Math.random() * 30;
-      const pz = (Math.random() - 0.5) * 60;
-      positions.set([px, py, pz, px + 0.05, py - 0.7, pz], i * 6);
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const material = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      uniforms: { time: { value: 0 }, origin: { value: new THREE.Vector3() } },
-      vertexShader: `uniform float time; uniform vec3 origin;
-        void main(){
-          vec3 p = position;
-          p.y = mod(p.y - time * 22.0, 30.0) - 12.0 + origin.y;
-          p.x = mod(p.x - origin.x + 30.0, 60.0) - 30.0 + origin.x;
-          p.z = mod(p.z - origin.z + 30.0, 60.0) - 30.0 + origin.z;
-          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
-        }`,
-      fragmentShader: 'void main(){ gl_FragColor = vec4(0.82, 0.86, 0.92, 0.32); }',
-    });
-    rain = new THREE.LineSegments(geometry, material);
-    rain.frustumCulled = false;
-    scene.add(rain);
-  }
-
-  let time = 0;
+  let time = 40;
   return {
     scene,
     sun,
+    surface,
     rain: look.rain,
-    update(camera: any, dt: number) {
+    /** at, heading: mobil pemain (peta bayangan matahari mengikutinya). now = siapkan seluruh peta sekarang juga. */
+    update(camera: any, dt: number, at?: any, heading = 0, now = false) {
       time += dt;
       sky.position.copy(camera.position);
       skyMaterial.uniforms.time.value = time;
-      if (rain) {
-        rain.material.uniforms.time.value = time;
-        rain.material.uniforms.origin.value.copy(camera.position);
-      }
+      if (at) surface.update(dt, at, heading, now);
     },
     dispose() {
+      surface.dispose();
+      reflections.dispose();
+      pmrem.dispose();
       scene.traverse((object: any) => {
         object.geometry?.dispose();
         [object.material].flat().forEach((material: any) => {

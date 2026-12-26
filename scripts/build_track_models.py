@@ -138,6 +138,10 @@ TRACK_SPECS = {
             'raceline': {'overlay': True},
             'skid': {'overlay': True},
             'Pit_lane': {'texture_from': 'tarmac', 'tint': 0.85},
+            # pohon, pagar, dan payung tertulis OPAQUE di GLB aslinya: latar tembus pandangnya tampak hitam
+            **{name: {'cutout': True} for name in (
+                'Recinto', 'sha_barrier_grandstandboundary_a', 'tree04a', 'tree04b', 'tree06a', 'treeline', 'sha_distantbuildings_a',
+                'sha_barrier_pitwall_a!0', 'aa_4', 'aa_1!0', 'sha_grandstand_underbrolly_b_02')},
         },
         'paint': ('sha_gridlines_a',),
         # gerbang spanduk di atas lintasan: bukan permukaan jalan (tinggi jalan tidak boleh diambil dari sini)

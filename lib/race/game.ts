@@ -121,10 +121,7 @@ const disposeTree = (root: any) => root?.traverse((object: any) => {
 
 export async function createRace(host: HTMLElement, map: HTMLCanvasElement, options: RaceOptions, cancelled: () => boolean) {
   options.onProgress('Menyiapkan sirkuit', 3);
-  const [THREE, { RoomEnvironment }] = await Promise.all([
-    import('three'),
-    import('three/addons/environments/RoomEnvironment.js'),
-  ]);
+  const THREE: any = await import('three');
   if (cancelled()) return null;
 
   // Mobil, data lintasan (garis tengah, lebar, dinding, tinggi), dan model arena dimuat bersamaan.
@@ -213,10 +210,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   renderer.shadowMap.enabled = ultra;
   // PCF biasa: tepi bayangan tetap halus, jauh lebih ringan dari PCFSoft (yang mengambil banyak sampel).
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const room = new RoomEnvironment();
-  const environment = pmrem.fromScene(room, 0.04).texture;
-  room.dispose?.();
   // Jarak pandang sedikit di balik kabut: bagian sirkuit yang lebih jauh tidak digambar sama sekali.
   const camera = new THREE.PerspectiveCamera(62, 1, 0.4, 2200);
   const arena = createArena(THREE, renderer, track, options.weather);
@@ -230,8 +223,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     object.matrixWorldAutoUpdate = false;
   });
   world.scene.add(camera);
-  world.scene.environment = environment;
-  world.scene.environmentIntensity = 0.55;
   // Ultra: matahari menjatuhkan bayangan mobil sungguhan ke aspal, kerb, dan rumput. Kotak bayangan kecil
   // mengikuti mobil pemain (lihat followSun), jadi tetap tajam tanpa memetakan seluruh sirkuit.
   const sun = arena.sun;
@@ -257,6 +248,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const raceWheels: ReturnType<typeof createWheels>[] = [];
   let clearGlass: any[] = [];
   let shadowTexture: any = null;
+  let disposeCarMaterials = () => {};
   let sceneDestroyed = false;
 
   const destroyScene = () => {
@@ -269,12 +261,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       shadow.material?.dispose();
     });
     raceWheels.forEach(wheels => wheels.dispose());
+    disposeCarMaterials();
     clearGlass.forEach(material => material.dispose());
     raceModels.forEach(model => model.dispose());
     shadowTexture?.dispose();
     world.dispose();
-    environment.dispose();
-    pmrem.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
     renderer.domElement.remove();
@@ -305,10 +296,21 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     return null;
   }
 
+  const carMaterials = new Map<any, any>();
+  const shaded = (material: any) => {
+    if (!carMaterials.has(material)) carMaterials.set(material, arena.surface.patchCar(material));
+    return carMaterials.get(material);
+  };
+  disposeCarMaterials = () => carMaterials.forEach((copy, original) => { if (copy !== original) copy.dispose(); });
   const bodies = models.map((model, index) => {
     model.setColor(entrants[index].color);
     const object = model.object;
-    object.traverse((part: any) => { if (part.isMesh) part.castShadow = true; });
+    object.traverse((part: any) => {
+      if (!part.isMesh) return;
+      part.castShadow = true;
+      // Mobil ikut teduh saat lewat di bawah jembatan, tribun, atau pohon.
+      part.material = Array.isArray(part.material) ? part.material.map(shaded) : shaded(part.material);
+    });
     object.updateMatrixWorld(true);
     const bounds = new THREE.Box3().setFromObject(object);
     const size = bounds.getSize(new THREE.Vector3());
@@ -1674,6 +1676,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
 
   place();
   moveCamera(0);
+  // Peta bayangan matahari di sekitar grid disiapkan sebelum balapan tampil.
+  world.update(camera, 0, player.body.group.position, player.heading, true);
   options.onProgress('Menyalakan mesin', 92);
   // Unggah semua tekstur dan kompilasi shader sekarang, bukan saat pertama terlihat di tengah balapan (penyebab tersendat).
   options.onProgress('Menyiapkan grafis', 94);
@@ -1810,7 +1814,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       step(dt / 2);
       moveCamera(dt);
       if (ultra) followSun();
-      world.update(camera, dt);
+      world.update(camera, dt, player.body.group.position, player.heading);
       racingLine.update(player.s, Math.abs(player.v));
       animateCars(dt);
       // Ukuran partikel dihitung terhadap tinggi area yang benar-benar digambar.

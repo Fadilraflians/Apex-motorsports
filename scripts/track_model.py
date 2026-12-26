@@ -102,6 +102,8 @@ def prepare_materials(track, max_size, overrides=None):
             slots.add(_uv_slot(info))
             if key == 'baseColorTexture':
                 alpha_kind = kind
+        if override.get('cutout'):
+            material.update(alphaMode='MASK', alphaCutoff=0.45, doubleSided=True)
         if override.get('overlay'):
             # lapisan tipis di atas aspal (bekas ban, karet racing line): transparan, digambar di atas aspal
             material['alphaMode'] = 'BLEND'

@@ -29,7 +29,7 @@ export type CarStage = {
  * dan tekstur mobil tetap tersimpan di GPU saat pindah halaman, jadi mobil muncul seketika tanpa
  * kompilasi ulang (dulu setiap halaman membuat renderer baru: ~0,5–1 dtk sebelum mobil tampil).
  */
-type Shared = { renderer: any; pmrem: any; room: any; environment: any; busy: boolean; holds: (() => void)[] };
+type Shared = { renderer: any; pmrem: any; room: any; environment: any; busy: boolean; holds: (() => void)[]; compiling: number; idle: (() => void) | null };
 let shared: Shared | null = null;
 let holdTimer = 0;
 
@@ -42,7 +42,30 @@ function makeBase(THREE: any, RoomEnvironment: any) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const room = new RoomEnvironment();
   const environment = pmrem.fromScene(room, 0.04);
-  return { renderer, pmrem, room, environment, busy: false, holds: [] as (() => void)[] };
+  return { renderer, pmrem, room, environment, busy: false, holds: [], compiling: 0, idle: null } as Shared;
+}
+
+/*
+ * Kompilasi shader di belakang layar. Renderer dan material baru boleh dibuang setelah semua kompilasi selesai:
+ * compileAsync three.js memeriksa program shader lewat setTimeout, dan akan error (lalu tidak pernah selesai)
+ * bila material atau renderer dibuang di tengah jalan.
+ */
+function compileOn(base: Shared, object: any, camera: any, scene: any): Promise<void> {
+  base.compiling++;
+  return Promise.resolve(base.renderer.compileAsync(object, camera, scene)).then(() => {}, () => {}).finally(() => {
+    base.compiling--;
+    if (base.compiling > 0) return;
+    const run = base.idle;
+    base.idle = null;
+    run?.();
+  });
+}
+
+/** Jalankan `run` begitu tidak ada kompilasi yang berjalan. */
+function whenIdle(base: Shared, run: () => void) {
+  if (base.compiling === 0) return run();
+  const before = base.idle;
+  base.idle = () => { before?.(); run(); };
 }
 
 function sharedBase(THREE: any, RoomEnvironment: any) {
@@ -53,7 +76,10 @@ function sharedBase(THREE: any, RoomEnvironment: any) {
 /** Lepas sisa mobil lama yang ditahan agar shader-nya bisa dipakai ulang panggung berikutnya. */
 function releaseHolds(after = 0) {
   window.clearTimeout(holdTimer);
-  const run = () => shared?.holds.splice(0).forEach(release => release());
+  const run = () => {
+    const base = shared;
+    if (base) whenIdle(base, () => base.holds.splice(0).forEach(release => release()));
+  };
   if (after > 0) holdTimer = window.setTimeout(run, after);
   else run();
 }
@@ -85,7 +111,7 @@ export async function warmCarStage(file: string) {
   scene.add(car.object);
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
   try {
-    await base.renderer.compileAsync(car.object, camera, scene);
+    await compileOn(base, car.object, camera, scene);
     car.object.traverse((mesh: any) => {
       if (!mesh.isMesh) return;
       [mesh.material].flat().forEach((material: any) =>
@@ -106,11 +132,13 @@ export function releaseCarStage() {
   const base = shared;
   shared = null;
   window.clearTimeout(holdTimer);
-  base.holds.splice(0).forEach(release => release());
-  base.environment.dispose();
-  base.pmrem.dispose();
-  base.renderer.dispose();
-  base.renderer.forceContextLoss();
+  whenIdle(base, () => {
+    base.holds.splice(0).forEach(release => release());
+    base.environment.dispose();
+    base.pmrem.dispose();
+    base.renderer.dispose();
+    base.renderer.forceContextLoss();
+  });
 }
 
 export async function createCarStage(
@@ -321,20 +349,11 @@ export async function createCarStage(
     if (focus) focusUntil = performance.now() + 1600;
   };
 
-  // Kompilasi shader yang sedang berjalan: renderer baru boleh dibuang setelah semuanya selesai,
-  // karena compileAsync three.js memeriksa program shader lewat setTimeout dan akan error
-  // (lalu tidak pernah selesai) bila renderer/material dibuang di tengah jalan.
-  let compiling = 0;
-  let disposeWhenIdle: (() => void) | null = null;
-  const compile = async (object: any) => {
-    compiling++;
-    // Gagal atau terlalu lama: model tetap ditampilkan, shader diselesaikan saat render pertama.
-    const done = Promise.resolve(renderer.compileAsync(object, camera, scene)).catch(() => {}).finally(() => {
-      compiling--;
-      if (compiling === 0 && disposeWhenIdle) disposeWhenIdle();
-    });
-    await Promise.race([done, new Promise(resolve => window.setTimeout(resolve, 2500))]);
-  };
+  // Gagal atau terlalu lama: model tetap ditampilkan, shader diselesaikan saat render pertama.
+  const compile = (object: any) => Promise.race([
+    compileOn(base, object, camera, scene),
+    new Promise<void>(resolve => window.setTimeout(resolve, 2500)),
+  ]);
 
   /** Kirim tekstur ke GPU sedikit demi sedikit, agar putaran mobil lama tidak tersendat saat mobil baru disiapkan. */
   const upload = async (object: any, cancelled: () => boolean) => {
@@ -392,7 +411,7 @@ export async function createCarStage(
   const PREPARED = window.matchMedia('(pointer: coarse)').matches ? 2 : 4;
   const drop = (entry: Prepared) => {
     entry.dropped = true;
-    void entry.shown.then(shown => shown?.car.dispose());
+    void entry.shown.then(shown => shown && whenIdle(base, () => shown.car.dispose()), () => {});
   };
   // Mobil yang sedang ditunggu pemain tidak boleh tergusur oleh mobil lain yang disiapkan.
   let wanted = '';
@@ -614,7 +633,6 @@ export async function createCarStage(
         return;
       }
       const release = () => {
-        disposeWhenIdle = null;
         clearCar();
         disposeObject(scene);
         disposeObject(room);
@@ -623,8 +641,7 @@ export async function createCarStage(
         renderer.dispose();
         renderer.forceContextLoss();
       };
-      if (compiling > 0) disposeWhenIdle = release;
-      else release();
+      whenIdle(base, release);
     },
   };
 }
