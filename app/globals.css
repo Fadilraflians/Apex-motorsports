@@ -213,14 +213,8 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 
 /* ---------- Penampil mobil 3D ---------- */
 .car-viewer { position: absolute; inset: 0; }
-.car-viewer-canvas { position: absolute; inset: 0; overflow: hidden; opacity: 0; transform: scale(.985); transition: opacity .12s linear, transform .12s linear; }
-.car-viewer-canvas.is-ready { opacity: 1; transform: none; transition: opacity .35s var(--ease), transform .6s var(--ease); }
-/* Foto mobil pilihan selama model 3D-nya disiapkan, supaya pilihan langsung terlihat. */
-.car-viewer-poster {
-  position: absolute; inset: 0; width: min(74%, 900px); height: auto; margin: auto; pointer-events: none; opacity: 0;
-  filter: blur(1.5px); transition: opacity .25s var(--ease);
-}
-.car-viewer-poster.is-shown { opacity: .82; transition-duration: .1s; }
+.car-viewer-canvas { position: absolute; inset: 0; overflow: hidden; animation: viewer-in .35s var(--ease) both; }
+@keyframes viewer-in { from { opacity: 0; } }
 .car-viewer canvas { display: block; cursor: grab; }
 .car-viewer canvas:active { cursor: grabbing; }
 .viewer-status {

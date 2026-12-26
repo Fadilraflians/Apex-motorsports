@@ -8,7 +8,9 @@ export type CarInfo = { paintable: boolean };
 
 export type CarStage = {
   /** Memuat mobil baru. Hasilnya null jika permintaan ini sudah digantikan yang lebih baru. */
-  setCar: (url: string, onProgress?: (percent: number) => void) => Promise<CarInfo | null>;
+  setCar: (url: string, onProgress?: (percent: number) => void, direction?: 1 | -1) => Promise<CarInfo | null>;
+  /** Siapkan mobil lain di GPU di belakang layar, agar pilihan berikutnya muncul seketika. */
+  prepare: (url: string) => void;
   /** null = warna asli dari model. */
   setColor: (color: string | null) => void;
   setDriverVisible: (visible: boolean) => Promise<void>;
@@ -166,16 +168,13 @@ export async function createCarStage(
     flat(new THREE.RingGeometry(3.1, 3.124, 128), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.11 }), -0.04);
   }
 
-  const shadow = flat(
-    new THREE.PlaneGeometry(1, 1),
-    new THREE.MeshBasicMaterial({
-      map: radialTexture([[0, 'rgba(0,0,0,.85)'], [0.55, 'rgba(0,0,0,.55)'], [1, 'rgba(0,0,0,0)']]),
-      transparent: true,
-      depthWrite: false,
-    }),
-    -0.015,
-  );
-  shadow.visible = false;
+  // Bayangan lantai: tiap mobil membawa bayangannya sendiri (ikut meluncur saat berganti mobil).
+  const shadowGeometry = new THREE.PlaneGeometry(1, 1);
+  const shadowMaterial = new THREE.MeshBasicMaterial({
+    map: radialTexture([[0, 'rgba(0,0,0,.85)'], [0.55, 'rgba(0,0,0,.55)'], [1, 'rgba(0,0,0,0)']]),
+    transparent: true,
+    depthWrite: false,
+  });
 
   host.appendChild(renderer.domElement);
 
@@ -282,10 +281,10 @@ export async function createCarStage(
     aeroClock = now;
     moveFocus();
     controls.update();
+    glide(now);
     renderer.render(scene, camera);
     frame = requestAnimationFrame(loop);
   };
-  if (!thumbnail) loop();
 
   const disposeObject = (root: any) => {
     root.traverse((object: any) => {
@@ -298,8 +297,12 @@ export async function createCarStage(
     });
   };
 
+  type Shown = { url: string; car: Awaited<ReturnType<typeof createCar>>; group: any; shadow: any };
+  type Prepared = { url: string; shown: Promise<Shown | null>; listeners: Set<(percent: number) => void>; percent: number; dropped: boolean };
+
   let current: any = null;
-  let car: Awaited<ReturnType<typeof createCar>> | null = null;
+  let car: Shown['car'] | null = null;
+  let active: Shown | null = null;
   let color: string | null = null;
   let request = 0;
   let driverVisible = false;
@@ -350,6 +353,114 @@ export async function createCarStage(
     }
   };
 
+  /** Muat, ukur, kompilasi, dan unggah satu mobil tanpa menampilkannya. */
+  const assemble = async (url: string, onProgress: (percent: number) => void, cancelled: () => boolean): Promise<Shown | null> => {
+    const next = await createCar(url, onProgress);
+    if (cancelled()) {
+      next.dispose();
+      return null;
+    }
+    const model = next.object;
+    model.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(model);
+    const size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    const scale = 4 / Math.max(size.x, size.y, size.z);
+    model.position.x -= center.x;
+    model.position.y -= bounds.min.y;
+    model.position.z -= center.z;
+    const group = new THREE.Group();
+    group.add(model);
+    group.scale.setScalar(scale);
+    const shade = new THREE.Mesh(shadowGeometry, shadowMaterial);
+    shade.rotation.x = -Math.PI / 2;
+    shade.position.y = -0.015;
+    shade.scale.set(size.x * scale * 1.35, size.z * scale * 1.25, 1);
+    // Shader dan tekstur siap sebelum mobil ditampilkan: kemunculannya tidak tersendat.
+    await compile(group);
+    await upload(group, cancelled);
+    if (cancelled()) {
+      next.dispose();
+      return null;
+    }
+    return { url, car: next, group, shadow: shade };
+  };
+
+  // Mobil yang siap di GPU tetapi belum (atau tidak lagi) tampil: tetangga pilihan, mobil yang disorot, dan
+  // mobil sebelumnya. Dibatasi karena tiap mobil memakai puluhan MB memori GPU.
+  const prepared = new Map<string, Prepared>();
+  const PREPARED = window.matchMedia('(pointer: coarse)').matches ? 2 : 4;
+  const drop = (entry: Prepared) => {
+    entry.dropped = true;
+    void entry.shown.then(shown => shown?.car.dispose());
+  };
+  // Mobil yang sedang ditunggu pemain tidak boleh tergusur oleh mobil lain yang disiapkan.
+  let wanted = '';
+  const keep = (entry: Prepared) => {
+    prepared.delete(entry.url);
+    prepared.set(entry.url, entry);
+    for (const old of [...prepared.values()]) {
+      if (prepared.size <= PREPARED) break;
+      if (old.url === wanted || old === entry) continue;
+      prepared.delete(old.url);
+      drop(old);
+    }
+  };
+  const begin = (url: string): Prepared => {
+    const entry: Prepared = { url, listeners: new Set(), percent: 0, dropped: false, shown: Promise.resolve(null) };
+    entry.shown = assemble(url, percent => {
+      entry.percent = percent;
+      entry.listeners.forEach(listener => listener(percent));
+    }, () => dead || entry.dropped);
+    entry.shown.catch(() => { if (prepared.get(url) === entry) prepared.delete(url); });
+    return entry;
+  };
+  const release = (shown: Shown) => {
+    scene.remove(shown.group, shown.shadow);
+    shown.group.position.set(0, 0, 0);
+    keep({ url: shown.url, shown: Promise.resolve(shown), listeners: new Set(), percent: 100, dropped: false });
+  };
+
+  // Ganti mobil: yang lama meluncur keluar ke samping saat itu juga, yang baru masuk dari sisi lain.
+  const calm = thumbnail || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const OUT = 240, IN = 460;
+  type Glide = { shown: Shown; start: number; sign: number; leaving: boolean; way: any };
+  let glides: Glide[] = [];
+  const sideways = () => new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).setY(0).normalize();
+  /** Jarak meluncur sampai mobil benar-benar keluar bingkai. */
+  const travel = () => baseDistance * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect + 2.6;
+  const place = (item: Glide, now: number) => {
+    const t = Math.min(1, Math.max(0, (now - item.start) / (item.leaving ? OUT : IN)));
+    const away = item.leaving ? t * t : (1 - t) ** 4;
+    item.shown.group.position.copy(item.way).multiplyScalar(item.sign * away * travel());
+    item.shown.shadow.position.set(item.shown.group.position.x, -0.015, item.shown.group.position.z);
+    return t >= 1;
+  };
+  function glide(now: number) {
+    if (!glides.length) return;
+    glides = glides.filter(item => {
+      if (!place(item, now)) return true;
+      if (item.leaving) release(item.shown);
+      return false;
+    });
+  }
+  /** Lepas mobil yang tampil dari panggung; hasilnya null bila memang kosong. */
+  const leave = (sign: number) => {
+    const shown = active;
+    if (!shown) return;
+    aero?.dispose();
+    aero = null;
+    currentDriver?.parent?.remove(currentDriver);
+    currentDriver = null;
+    currentDriverId = '';
+    active = null;
+    current = null;
+    car = null;
+    glides = glides.filter(item => item.shown !== shown);
+    if (calm) release(shown);
+    else glides.push({ shown, start: performance.now(), sign, leaving: true, way: sideways() });
+  };
+
   /** Pasang, ganti, atau sembunyikan driver di mobil yang tampil sekarang. */
   const refreshDriver = async () => {
     const token = ++driverToken;
@@ -378,69 +489,73 @@ export async function createCarStage(
   const clearCar = () => {
     aero?.dispose();
     aero = null;
-    if (!current) return;
-    scene.remove(current);
     // Clone berbagi geometri dan tekstur dengan cache GLTF.
-    car?.dispose();
+    for (const shown of [active, ...glides.map(item => item.shown)]) {
+      if (!shown) continue;
+      scene.remove(shown.group, shown.shadow);
+      shown.car.dispose();
+    }
+    glides = [];
+    prepared.forEach(drop);
+    prepared.clear();
+    active = null;
     current = null;
     car = null;
-    shadow.visible = false;
+    shadowGeometry.dispose();
+    shadowMaterial.map?.dispose();
+    shadowMaterial.dispose();
   };
 
+  if (!thumbnail) loop();
+
   return {
-    async setCar(url, onProgress) {
+    async setCar(url, onProgress, direction = 1) {
       const id = ++request;
-      const file = decodeURIComponent(url.split('?')[0].split('/').pop() ?? '');
-      const next = await createCar(url, percent => id === request && onProgress?.(percent));
-      if (dead || id !== request) {
-        next.dispose();
-        return null;
+      wanted = url;
+      if (active?.url === url) return { paintable: active.car.paintable };
+      // Mobil yang masih meluncur keluar dipilih lagi: anggap sudah kembali ke daftar siap.
+      glides = glides.filter(item => {
+        if (!item.leaving || item.shown.url !== url) return true;
+        release(item.shown);
+        return false;
+      });
+      const entry = prepared.get(url) ?? begin(url);
+      keep(entry);
+      if (!calm) leave(-direction);
+      if (onProgress) {
+        entry.listeners.add(onProgress);
+        onProgress(entry.percent);
       }
-
-      const model = next.object;
-      model.updateMatrixWorld(true);
-      const bounds = new THREE.Box3().setFromObject(model);
-      const size = bounds.getSize(new THREE.Vector3());
-      const center = bounds.getCenter(new THREE.Vector3());
-      const scale = 4 / Math.max(size.x, size.y, size.z);
-      model.position.x -= center.x;
-      model.position.y -= bounds.min.y;
-      model.position.z -= center.z;
-      const group = new THREE.Group();
-      group.add(model);
-      group.scale.setScalar(scale);
-      next.setColor(color);
-      // Kompilasi shader sebelum model baru ditampilkan agar kemunculan 3D stabil.
-      await compile(group);
-      await upload(group, () => dead || id !== request);
-      if (dead || id !== request) {
-        next.dispose();
-        return null;
-      }
-
-      aero?.dispose();
-      aero = null;
-      const previous = current;
-      const previousCar = car;
-      scene.add(group);
-      if (previous) scene.remove(previous);
-      previousCar?.dispose();
-      current = group;
-      currentFile = file;
-      currentDriver = null;
-      currentDriverId = '';
+      const shown = await entry.shown.finally(() => onProgress && entry.listeners.delete(onProgress));
+      // Sudah digantikan pilihan lain: mobil ini tetap tersimpan di daftar siap.
+      if (dead || id !== request) return null;
+      if (!shown) throw new Error('Model dibatalkan');
+      if (prepared.get(url) === entry) prepared.delete(url);
+      leave(-direction);
+      active = shown;
+      current = shown.group;
+      car = shown.car;
+      currentFile = decodeURIComponent(url.split('?')[0].split('/').pop() ?? '');
       placeFocus(null);
-      car = next;
       car.setColor(color);
-      shadow.scale.set(size.x * scale * 1.35, size.z * scale * 1.25, 1);
-      shadow.visible = true;
-      // Render satu kali sebelum viewer melepas status loading agar tekstur dan shader siap ditampilkan.
-      if (aeroMode) aero = createAero(THREE, renderer, scene, group, aeroMode);
+      shown.group.position.set(0, 0, 0);
+      shown.shadow.position.set(0, -0.015, 0);
+      if (aeroMode) aero = createAero(THREE, renderer, scene, shown.group, aeroMode);
+      if (!calm && !aeroMode) {
+        const item: Glide = { shown, start: performance.now(), sign: direction, leaving: false, way: sideways() };
+        glides.push(item);
+        place(item, item.start);
+      }
+      scene.add(shown.group, shown.shadow);
       renderer.render(scene, camera);
       if (!owned) releaseHolds(4000);
       // Mobil langsung tampil; driver menyusul duduk begitu modelnya siap (tidak menahan kemunculan mobil).
       if (driverVisible) void refreshDriver();
       return { paintable: car.paintable };
+    },
+    prepare(url) {
+      if (dead || url === active?.url || prepared.has(url) || glides.some(item => item.shown.url === url)) return;
+      keep(begin(url));
     },
     setColor(next) {
       color = next;

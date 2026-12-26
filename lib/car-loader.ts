@@ -13,7 +13,7 @@ const COVERS: Record<string, [number, number, number, number, number]> = {
   '2017_lamborghini_terzo_millennio.glb': [0.19, 0.43, 0.135, 0.29, -0.722],
 };
 // Model yang disimpan siap pakai. Tiap model memakai puluhan MB memori GPU, jadi jangan terlalu banyak.
-const LIMIT = 5;
+const LIMIT = 6;
 
 type Entry = {
   scene: Promise<any>;
@@ -25,7 +25,6 @@ type Entry = {
 };
 
 const cache = new Map<string, Entry>();
-const prefetching = new Set<string>();
 
 // /cars disimpan browser sehari: model yang dibangun ulang diberi versi baru agar salinan lama tidak terpakai.
 // Naikkan angka ini setiap kali isi public/cars berubah. Versi 3: tekstur WebP dan geometri meshopt (compress_cars.mjs).
@@ -174,14 +173,4 @@ export async function createCar(url: string, onProgress?: (percent: number) => v
  */
 export function warmCar(file: string) {
   load(carUrl(file));
-}
-
-/** Unduh lebih awal ke cache browser (tanpa mengolah), agar pindah mobil terasa instan. */
-export function prefetchCar(file: string) {
-  const url = carUrl(file);
-  if (cache.has(url) || prefetching.has(url)) return;
-  prefetching.add(url);
-  fetch(url, { priority: 'low' } as RequestInit)
-    .catch(() => {})
-    .finally(() => prefetching.delete(url));
 }

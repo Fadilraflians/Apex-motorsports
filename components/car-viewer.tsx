@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { carUrl, prefetchCar } from '@/lib/car-loader';
-import { thumbUrl } from '@/lib/game-data';
+import { carUrl } from '@/lib/car-loader';
+import { cars } from '@/lib/game-data';
 import { createCarStage, type CarStage } from '@/lib/car-stage';
 import type { Driver } from '@/lib/drivers';
 import type { AeroMode } from '@/lib/car-aero';
@@ -21,19 +21,19 @@ type Props = {
   focusDriver?: boolean;
   /** Tampilan aerodinamika (peta tekanan dan aliran udara). */
   aero?: AeroMode | null;
+  /** Mobil yang mungkin dipilih berikutnya (tetangga): disiapkan di GPU setelah mobil ini tampil. */
+  nearby?: string[];
+  /** Mobil yang sedang disorot kursor: disiapkan saat itu juga. */
+  hovered?: string | null;
 };
 
-export default function CarViewer({ file, color, zoom = true, onPaintable, showDriver = false, driver, focusDriver = false, aero = null }: Props) {
+export default function CarViewer({ file, color, zoom = true, onPaintable, showDriver = false, driver, focusDriver = false, aero = null, nearby, hovered = null }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<CarStage | null>(null);
   const [load, setLoad] = useState<Load>({ state: 'loading', progress: 0 });
-  // Mobil yang sudah tampil di panggung. Selama mobil pilihan belum siap, panggung menampilkan fotonya, bukan mobil lama.
-  const [shown, setShown] = useState<string | null>(null);
-  const [waiting, setWaiting] = useState(true);
-
-  useEffect(() => {
-    prefetchCar(file);
-  }, [file]);
+  // Keterangan memuat baru muncul bila mobil benar-benar harus ditunggu (unduhan pertama di jaringan lambat).
+  const [slow, setSlow] = useState(false);
+  const previous = useRef(file);
 
   useEffect(() => {
     let dead = false;
@@ -76,39 +76,48 @@ export default function CarViewer({ file, color, zoom = true, onPaintable, showD
     stage?.setAero(aero);
   }, [stage, aero]);
 
+  // Tidak ada foto pengganti: mobil lama langsung meluncur keluar dan mobil 3D pilihan masuk begitu siap.
   useEffect(() => {
     if (!stage) return;
     let stale = false;
+    const order = (name: string) => cars.findIndex(item => item.file === name);
+    const direction = order(file) < order(previous.current) ? -1 : 1;
+    previous.current = file;
     setLoad({ state: 'loading', progress: 0 });
-    // Mobil yang sudah pernah dibuka siap hampir seketika: foto baru dipasang bila perlu menunggu.
-    const poster = window.setTimeout(() => setWaiting(true), 90);
-    // Ditunda sebentar agar menekan panah berkali-kali tidak mengolah semua mobil yang dilewati.
-    const start = window.setTimeout(() => {
-      stage
-        .setCar(carUrl(file), progress => !stale && setLoad({ state: 'loading', progress }))
-        .then(info => {
-          if (stale || !info) return;
-          window.clearTimeout(poster);
-          setLoad({ state: 'ready', progress: 100 });
-          setShown(file);
-          setWaiting(false);
-          onPaintable?.(info.paintable);
-        })
-        .catch(() => !stale && setLoad({ state: 'error', progress: 0 }));
-    }, 60);
+    setSlow(false);
+    const wait = window.setTimeout(() => setSlow(true), 450);
+    stage
+      .setCar(carUrl(file), progress => !stale && setLoad({ state: 'loading', progress }), direction)
+      .then(info => {
+        if (stale || !info) return;
+        window.clearTimeout(wait);
+        setLoad({ state: 'ready', progress: 100 });
+        onPaintable?.(info.paintable);
+      })
+      .catch(() => !stale && setLoad({ state: 'error', progress: 0 }));
     return () => {
       stale = true;
-      window.clearTimeout(poster);
-      window.clearTimeout(start);
+      window.clearTimeout(wait);
     };
   }, [stage, file, onPaintable]);
 
+  useEffect(() => {
+    if (stage && hovered) stage.prepare(carUrl(hovered));
+  }, [stage, hovered]);
+
+  // Tetangga disiapkan satu per satu selagi pemain melihat mobil ini.
+  const queue = nearby?.join('|') ?? '';
+  const settled = load.state === 'ready';
+  useEffect(() => {
+    if (!stage || !settled || !queue) return;
+    const timers = queue.split('|').map((name, index) => window.setTimeout(() => stage.prepare(carUrl(name)), 700 + index * 900));
+    return () => timers.forEach(timer => window.clearTimeout(timer));
+  }, [stage, settled, queue]);
+
   return (
     <div className="car-viewer">
-      <div className={`car-viewer-canvas ${shown && !waiting ? 'is-ready' : ''}`} ref={host} />
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img className={`car-viewer-poster ${waiting ? 'is-shown' : ''}`} src={thumbUrl(file.replace(/\.glb$/, ''))} alt="" aria-hidden="true" />
-      {load.state !== 'ready' && waiting && (
+      <div className="car-viewer-canvas" ref={host} />
+      {(load.state === 'error' || (load.state === 'loading' && slow)) && (
         <div className="viewer-status" role="status">
           {load.state === 'loading' ? (
             <>

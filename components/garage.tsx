@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AeroMode } from '@/lib/car-aero';
-import { prefetchCar } from '@/lib/car-loader';
 import { brands, cars, categories, paintColors } from '@/lib/game-data';
 import CarViewer from './car-viewer';
 import { useGame, type UpgradeStat } from './game-state';
@@ -82,15 +81,17 @@ export default function Garage() {
 
   const onPaintable = useCallback((value: boolean) => setPaintable(value), []);
 
-  // Unduh mobil sebelum dan sesudah pilihan lebih awal.
-  useEffect(() => {
-    if (!ready) return;
-    const index = cars.findIndex(item => item.slug === car.slug);
-    const timer = window.setTimeout(() => {
-      [1, cars.length - 1, 2].forEach(offset => prefetchCar(cars[(index + offset) % cars.length].file));
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [car.slug, ready]);
+  // Mobil sesudah dan sebelum pilihan (menurut hasil filter) disiapkan lebih dulu, begitu juga mobil yang disorot.
+  const at = visible.findIndex(item => item.slug === car.slug);
+  const nearby = [1, -1].map(offset => visible[(at + offset + visible.length) % visible.length]?.file).filter(name => name && name !== car.file);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const hoverTimer = useRef(0);
+  const hover = (file: string | null, delay = 90) => {
+    window.clearTimeout(hoverTimer.current);
+    // Kursor yang hanya melintas di atas daftar tidak memicu pemuatan.
+    if (file) hoverTimer.current = window.setTimeout(() => setHovered(file), delay);
+  };
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
   useEffect(() => setPaintable(true), [car.slug]);
 
   // Panah kiri/kanan berpindah mobil di dalam hasil filter.
@@ -156,7 +157,7 @@ export default function Garage() {
         </div>
 
         {ready && (
-          <CarViewer file={car.file} color={color} onPaintable={onPaintable} showDriver={showDriver} driver={driver} aero={mode === 'studio' ? null : mode} />
+          <CarViewer file={car.file} color={color} onPaintable={onPaintable} showDriver={showDriver} driver={driver} aero={mode === 'studio' ? null : mode} nearby={nearby} hovered={hovered} />
         )}
 
         <button className="hangar-edge left" onClick={() => togglePanel('list')} aria-expanded={panels.list} aria-label={panels.list ? 'Tutup daftar mobil' : 'Buka daftar mobil'} title={panels.list ? 'Tutup daftar mobil' : 'Buka daftar mobil'}><Chevron flip={!panels.list} /></button>
@@ -305,7 +306,7 @@ export default function Garage() {
           {visible.map(item => {
             const index = cars.findIndex(entry => entry.slug === item.slug) + 1;
             return (
-              <button key={item.slug} className="strip-card" aria-pressed={item.slug === car.slug} onPointerEnter={() => prefetchCar(item.file)} onFocus={() => prefetchCar(item.file)} onClick={() => update({ car: item.slug })}>
+              <button key={item.slug} className="strip-card" aria-pressed={item.slug === car.slug} onPointerEnter={() => hover(item.file)} onPointerLeave={() => hover(null)} onPointerDown={() => hover(item.file, 0)} onFocus={() => hover(item.file)} onClick={() => update({ car: item.slug })}>
                 <small>{String(index).padStart(2, '0')}</small>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={item.thumb} alt="" aria-hidden="true" loading="lazy" width="480" height="270" />
