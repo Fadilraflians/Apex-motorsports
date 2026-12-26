@@ -1,6 +1,8 @@
 /* Lima pilihan driver. Semua memakai model "Mobil Sport/driver" (public/models/race-driver-seated.glb)
    dengan livery berbeda (scripts/build_driver_variants.py) dan postur berbeda; driver putri memakai
-   kuncir rambut yang keluar dari bawah helm. Nama dan nomor adalah tokoh fiksi permainan. */
+   kuncir rambut yang keluar dari bawah helm. Nama dan nomor adalah tokoh fiksi permainan; nama dan negara
+   bisa diganti pemain (disimpan di components/game-state.tsx sebagai DriverEdit). */
+import { isCountry } from './countries';
 
 export type Driver = {
   id: string;
@@ -60,3 +62,38 @@ export const drivers: Driver[] = [
 
 export const defaultDriver = drivers[0];
 export const driverById = (id: string | null | undefined) => drivers.find(driver => driver.id === id) ?? defaultDriver;
+
+/** Nama dan negara buatan pemain untuk satu driver; yang tidak diisi memakai bawaan. */
+export type DriverEdit = { name?: string; nation?: string };
+export const DRIVER_NAME_MAX = 28;
+
+/** Nama yang rapi: huruf, angka, spasi, titik, apostrof, dan tanda hubung saja. */
+export function cleanDriverName(value: unknown) {
+  if (typeof value !== 'string') return '';
+  return value.normalize('NFC').replace(/[^\p{L}\p{M}\p{N} .'’-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, DRIVER_NAME_MAX).trim();
+}
+
+/** Nama untuk HUD: "Marco Valen" menjadi "M. Valen"; nama satu kata dibiarkan. */
+export function shortDriverName(name: string) {
+  const words = name.split(' ');
+  if (words.length < 2) return name;
+  return `${[...words[0]][0]}. ${words[words.length - 1]}`;
+}
+
+/** Hanya menyimpan yang benar-benar berbeda dari bawaan. */
+export function cleanDriverEdit(id: string, value: unknown): DriverEdit | null {
+  const base = drivers.find(driver => driver.id === id);
+  if (!base || !value || typeof value !== 'object') return null;
+  const { name, nation } = value as Record<string, unknown>;
+  const edit: DriverEdit = {};
+  const clean = cleanDriverName(name);
+  if (clean && clean !== base.name) edit.name = clean;
+  if (isCountry(nation) && nation !== base.nation) edit.nation = nation;
+  return edit.name || edit.nation ? edit : null;
+}
+
+export function applyDriverEdit(driver: Driver, edit: DriverEdit | undefined): Driver {
+  if (!edit) return driver;
+  const name = edit.name ?? driver.name;
+  return { ...driver, name, short: edit.name ? shortDriverName(name) : driver.short, nation: edit.nation ?? driver.nation };
+}

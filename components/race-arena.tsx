@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { driverById, drivers } from '@/lib/drivers';
+import { driverById } from '@/lib/drivers';
 import { cars } from '@/lib/game-data';
 import type { Control, Hud, Race } from '@/lib/race/game';
 import { useGame } from './game-state';
@@ -54,7 +54,7 @@ const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(3).padStart(6, '0')}`;
 
 export default function RaceArena({ onExit }: { onExit: () => void }) {
-  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, update, setRaceLoaded, driver, showDriver, autoGas, autoSteer, camera, steerMode, standingsOpen, language } = useGame();
+  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, update, setRaceLoaded, driver, drivers, showDriver, autoGas, autoSteer, camera, steerMode, standingsOpen, language } = useGame();
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
@@ -66,7 +66,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   // Menu jeda: daftar utama atau halaman Pengaturan.
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Pengaturan saat balapan dimulai; perubahan suara di tengah balapan tidak memuat ulang arena.
-  const [setup] = useState(() => ({ car, color, track, laps, weather, difficulty, graphics, racers, muted: !sound, racingLine, driver, showDriver, autoGas, autoSteer, camera }));
+  const [setup] = useState(() => ({ car, color, track, laps, weather, difficulty, graphics, racers, muted: !sound, racingLine, driver, drivers, showDriver, autoGas, autoSteer, camera }));
 
   useEffect(() => setPortalTarget(document.body), []);
 
@@ -84,7 +84,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     let dead = false;
     const controller = new AbortController();
     // Lawan: driver lain (acak) di mobil lain (acak).
-    const rivalDrivers = drivers.filter(item => item.id !== setup.driver.id).sort(() => Math.random() - 0.5);
+    const rivalDrivers = setup.drivers.filter(item => item.id !== setup.driver.id).sort(() => Math.random() - 0.5);
     const rivals = rivalSlugs(setup.racers - 1, setup.car.slug)
       .map((slug, i) => {
         const rival = cars.find(item => item.slug === slug)!;
@@ -232,7 +232,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
                   <li key={`${row.driver}-${row.car}`} className={`${row.you ? 'you' : ''} ${i < 3 ? `p${i + 1}` : ''}`} style={{ '--tag': tagColor(row.driver) } as React.CSSProperties}>
                     <b>{i + 1}</b>
                     <i aria-hidden="true" />
-                    <span>{row.driver}{row.you && <em>Kamu</em>}<small>{row.car}</small></span>
+                    <span><bdi data-no-translate>{row.driver}</bdi>{row.you && <em>Kamu</em>}<small>{row.car}</small></span>
                     <time>{i === 0 ? (row.finished ? 'Finis' : 'Leader') : gapText(row.gap)}</time>
                   </li>
                 ))}
@@ -501,9 +501,9 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
             <h2>{hud.position === 1 ? 'Juara 1!' : `Posisi ${hud.position}`}</h2>
             <ol>
               {hud.results.map((result, i) => (
-                <li key={result.driver} className={result.you ? 'you' : ''}>
+                <li key={`${result.driver}-${result.car}`} className={result.you ? 'you' : ''}>
                   <b>{i + 1}</b>
-                  <span>{result.you ? `${result.driver} · Kamu` : result.driver}<small>{result.car}</small></span>
+                  <span><bdi data-no-translate>{result.driver}</bdi>{result.you && ' · Kamu'}<small>{result.car}</small></span>
                   <time>{clock(result.time)}</time>
                 </li>
               ))}

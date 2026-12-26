@@ -7,6 +7,7 @@ import MenuMusic from '@/components/menu-music';
 import { PwaProvider } from '@/components/pwa';
 import TopBar from '@/components/top-bar';
 import './globals.css';
+import './sheet.css';
 
 export const metadata: Metadata = {
   title: { default: 'APEX — Motorsport', template: '%s · APEX Motorsport' },

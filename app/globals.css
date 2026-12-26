@@ -1251,6 +1251,20 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .app-splash-bar i { position: absolute; inset: 0 auto 0 0; background: var(--gold-grad); box-shadow: 0 0 14px var(--gold); border-radius: inherit; }
   .app-splash-foot p { display: flex; justify-content: space-between; margin: 12px 0 0; font: 500 10px var(--mono); letter-spacing: .26em; text-transform: uppercase; color: var(--muted); }
   .app-splash-foot p b { color: var(--gold-hi); font-weight: 500; }
+  /* Ajakan mengetuk layar: raungan mesin baru boleh berbunyi setelah layar disentuh. */
+  .app-splash[data-phase="wait"] { cursor: pointer; }
+  .app-splash-foot .app-splash-start { justify-content: center; margin-top: 8px; animation: splash-rise .5s var(--ease) both; }
+  .app-splash-tip, .app-splash-foot .app-splash-start { min-height: 44px; }
+  .app-splash[data-phase="rev"] .app-splash-tip, .app-splash[data-phase="go"] .app-splash-tip { visibility: hidden; }
+  .app-splash-start span {
+    padding: 11px 24px; border: 1px solid var(--gold-line); border-radius: 999px; background: rgba(215, 180, 114, .1);
+    font: 600 clamp(11px, 2vmin, 13px) var(--head); letter-spacing: .16em; color: var(--gold-hi); animation: splash-call 1.3s ease-in-out infinite;
+  }
+  .app-splash[data-phase="wait"] .needle, .app-splash[data-phase="rev"] .needle { transition: none; }
+  /* Gas ditekan: takometer bergetar dan garis kecepatan melesat. */
+  .app-splash[data-phase="rev"] .app-splash-gauge { animation: splash-shake .09s linear infinite; }
+  .app-splash[data-phase="rev"] .app-splash-speed i { animation-duration: .5s; opacity: 1; }
+  .app-splash[data-phase="rev"] .app-splash-glow { animation: splash-heat 1.7s ease-in both; }
 
   .app-rotate {
     position: fixed; inset: 0; z-index: 10000; place-items: center; align-content: center; gap: 10px; padding: 24px; text-align: center;
@@ -1275,6 +1289,9 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 @keyframes splash-fade { to { opacity: 1; } }
 @keyframes splash-cut { from { opacity: 0; transform: translate(4px, -6px); } to { opacity: 1; transform: none; } }
 @keyframes splash-shine { from { background-position: 220% 0; } to { background-position: 0 0; } }
+@keyframes splash-call { 0%, 100% { box-shadow: 0 0 0 0 rgba(215, 180, 114, .35); } 60% { box-shadow: 0 0 0 12px rgba(215, 180, 114, 0); } }
+@keyframes splash-shake { 0%, 100% { translate: 0 0; } 25% { translate: 1.2px -.8px; } 50% { translate: -1px .9px; } 75% { translate: .7px 1px; } }
+@keyframes splash-heat { to { opacity: 1; scale: 1.35; filter: hue-rotate(-28deg) saturate(1.9); } }
 @keyframes splash-turn { 0%, 15% { transform: rotate(0); } 45%, 80% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
 @media (prefers-reduced-motion: reduce) {
   .app-splash *, .app-rotate * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }

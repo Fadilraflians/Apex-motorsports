@@ -1,14 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { drivers } from '@/lib/drivers';
 import { cars, tracks } from '@/lib/game-data';
 import CarViewer from './car-viewer';
 import { useGame } from './game-state';
 import { TrackMap, TrackPhoto } from './track-art';
 
 export default function MainMenu() {
-  const { ready, car, color, track, driver, showDriver } = useGame();
+  const { ready, car, color, track, driver, drivers, showDriver } = useGame();
 
   const menu = [
     { href: '/mobil', title: 'Pilih Mobil', detail: ready ? car.name : `${cars.length} mobil` },

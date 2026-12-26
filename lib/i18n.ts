@@ -40,6 +40,7 @@ const EN: Record<string, string> = {
   'Menyiapkan grafis': 'Preparing graphics', 'Menyiapkan sirkuit': 'Preparing the circuit', 'Memuat sirkuit': 'Loading circuit', 'Membuka garasi': 'Opening the garage',
   'Memuat driver': 'Loading driver', 'Model gagal dimuat': 'Model failed to load', 'Model driver gagal dimuat': 'Driver model failed to load',
   'Arena gagal dimuat. Pastikan browser mendukung WebGL, lalu coba lagi.': 'The arena failed to load. Make sure your browser supports WebGL, then try again.',
+  'Ketuk layar untuk nyalakan mesin': 'Tap the screen to start the engine',
   'Rem sebelum tikungan, gas lagi saat keluar': 'Brake before the corner, back on the throttle on exit',
   'Ikuti panah hijau: itu garis balap tercepat': 'Follow the green arrows: that is the fastest racing line',
   'Atur kemudi Tombol, Setir, atau Gyro di pengaturan': 'Choose Buttons, Wheel or Gyro steering in settings',
@@ -71,6 +72,9 @@ const EN: Record<string, string> = {
   'Tumbuh di sirkuit jalan raya; tajam di tembok sempit dan lintasan malam.': 'Raised on street circuits; sharp between tight walls and under the lights.',
   'Insinyur yang menjadi pembalap: hemat ban dan kuat di lap-lap terakhir.': 'An engineer turned racer: easy on the tyres and strong in the final laps.',
   'Merah Putih': 'Red & White',
+  'Ubah nama & negara': 'Edit name & country', 'Nama & negara': 'Name & country', 'Ubah nama dan negara driver': 'Edit driver name and country', 'Nama driver': 'Driver name',
+  'Tulis nama driver': 'Type a driver name', 'Nama ini dipakai di menu, klasemen balapan, dan hasil akhir.': 'This name appears in the menus, race standings and final results.',
+  'Nama tidak boleh kosong.': 'The name cannot be empty.', '↺ Kembalikan bawaan': '↺ Reset to default', 'Negara': 'Country', 'Cari negara': 'Search country', 'Simpan': 'Save', '· Kamu': '· You',
 
   // Sirkuit
   'Semua sirkuit': 'All circuits', 'Detail sirkuit': 'Circuit details', 'Pratinjau sirkuit': 'Circuit preview', 'Peta sirkuit': 'Circuit map', 'Rute balap': 'Race route',

@@ -177,7 +177,7 @@ export default function TopBar() {
         )}
         </div>
         <Link className="profile" href="/driver" title="Ganti driver">
-          <span className="profile-text">Pembalap<b>{driver.name}</b></span>
+          <span className="profile-text">Pembalap<b data-no-translate>{driver.name}</b></span>
           <span className="profile-avatar" style={{ '--suit': driver.suit } as React.CSSProperties}>{driver.number}</span>
         </Link>
       </div>

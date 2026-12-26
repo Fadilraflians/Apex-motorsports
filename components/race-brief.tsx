@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { DIFFICULTIES, LAP_CHOICES, RACER_CHOICES, WEATHERS, weatherIcon } from '@/lib/game-data';
 import CarViewer from './car-viewer';
+import Flag from './flag';
 import { useGame } from './game-state';
 import RaceArena from './race-arena';
 import { TrackMap, TrackPhoto } from './track-art';
@@ -37,7 +38,7 @@ export default function RaceBrief() {
 
         <div className="race-car">
           <div>
-            <small>Mobil kamu · #{driver.number} {driver.short}</small>
+            <small>Mobil kamu · #{driver.number} <span data-no-translate>{driver.short}</span> <Flag code={driver.nation} size={1.2} /></small>
             <b>{car.name}</b>
           </div>
           <Link className="button ghost" href="/mobil">Ganti mobil</Link>

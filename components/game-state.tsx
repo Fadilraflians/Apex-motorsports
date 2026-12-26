@@ -2,7 +2,7 @@
 
 import type { Language } from '@/lib/i18n';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { driverById, drivers } from '@/lib/drivers';
+import { applyDriverEdit, cleanDriverEdit, driverById, drivers, type DriverEdit } from '@/lib/drivers';
 import { cars, difficultyById, LAP_CHOICES, RACER_CHOICES, paintColors, tracks, WEATHERS, type Difficulty } from '@/lib/game-data';
 
 export type UpgradeStat = 'speed' | 'acceleration' | 'handling';
@@ -20,6 +20,8 @@ type Selection = {
   upgrades: Record<string, UpgradeLevels>;
   /** Driver pilihan (lib/drivers.ts). */
   driver: string;
+  /** Nama dan negara driver yang diganti pemain, per driver. */
+  driverEdits: Record<string, DriverEdit>;
   /** Driver terlihat duduk di dalam mobil (garasi, menu, dan balapan). */
   showDriver: boolean;
   /** Autopilot: gas/rem otomatis mengikuti kecepatan garis balap (tombol gas/rem tetap mengambil alih). */
@@ -55,7 +57,7 @@ const MAX_UPGRADE_LEVEL = 3;
 const UPGRADE_AMOUNT = 4;
 const STAT_KEYS: UpgradeStat[] = ['speed', 'acceleration', 'handling'];
 const emptyUpgrades = (): UpgradeLevels => ({ speed: 0, acceleration: 0, handling: 0 });
-const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL', graphics: 'STANDAR', racers: 4, steerMode: 'tombol', standingsOpen: true, language: 'id' };
+const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, driverEdits: {}, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL', graphics: 'STANDAR', racers: 4, steerMode: 'tombol', standingsOpen: true, language: 'id' };
 
 function readUpgrades(value: unknown): Record<string, UpgradeLevels> {
   if (!value || typeof value !== 'object') return {};
@@ -73,6 +75,16 @@ function readUpgrades(value: unknown): Record<string, UpgradeLevels> {
       points += levels[key];
     }
     if (points) result[car.slug] = levels;
+  }
+  return result;
+}
+
+function readDriverEdits(value: unknown): Record<string, DriverEdit> {
+  if (!value || typeof value !== 'object') return {};
+  const result: Record<string, DriverEdit> = {};
+  for (const { id } of drivers) {
+    const edit = cleanDriverEdit(id, (value as Record<string, unknown>)[id]);
+    if (edit) result[id] = edit;
   }
   return result;
 }
@@ -107,6 +119,7 @@ function useSelection() {
           racingLine: saved.racingLine !== false,
           upgrades: readUpgrades(saved.upgrades),
           driver: driverById(saved.driver).id,
+          driverEdits: readDriverEdits(saved.driverEdits),
           showDriver: saved.showDriver !== false,
           autoGas: saved.autoGas === true,
           autoSteer: saved.autoSteer === true,
@@ -174,6 +187,17 @@ function useSelection() {
     return { ...previous, upgrades };
   }), []);
 
+  const renameDriver = useCallback((id: string, edit: DriverEdit) => setSelection(previous => {
+    const driverEdits = { ...previous.driverEdits };
+    const clean = cleanDriverEdit(id, edit);
+    if (clean) driverEdits[id] = clean;
+    else delete driverEdits[id];
+    return { ...previous, driverEdits };
+  }), []);
+  // Semua driver dengan nama dan negara buatan pemain; objeknya tetap sama selama isinya tidak berubah.
+  const driverList = useMemo(() => drivers.map(item => applyDriverEdit(item, selection.driverEdits[item.id])), [selection.driverEdits]);
+  const driver = driverList.find(item => item.id === selection.driver) ?? driverList[0];
+
   const baseCar = cars.find(c => c.slug === selection.car)!;
   const upgradeLevels = selection.upgrades[selection.car] ?? emptyUpgrades();
   const car = {
@@ -204,7 +228,9 @@ function useSelection() {
       music: selection.music,
       raceLoaded,
       racingLine: selection.racingLine,
-      driver: driverById(selection.driver),
+      driver,
+      drivers: driverList,
+      renameDriver,
       showDriver: selection.showDriver,
       autoGas: selection.autoGas,
       autoSteer: selection.autoSteer,
@@ -218,7 +244,7 @@ function useSelection() {
       updateMusic,
       setRaceLoaded: setRaceIsLoaded,
     }),
-    [ready, selection, track, car, upgradeLevels, upgradePoints, upgrade, resetUpgrades, update, updateColor, updateMusic, raceLoaded, setRaceIsLoaded],
+    [ready, selection, track, car, driver, driverList, renameDriver, upgradeLevels, upgradePoints, upgrade, resetUpgrades, update, updateColor, updateMusic, raceLoaded, setRaceIsLoaded],
   );
 }
 
