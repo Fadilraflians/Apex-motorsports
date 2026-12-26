@@ -23,12 +23,16 @@ const VERTEX = /* glsl */ `
   uniform float scale;
   varying float vAlpha;
   varying vec3 vTint;
+  varying vec4 vShard;
   void main() {
     vec4 view = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * view;
     gl_PointSize = alpha > 0.0 ? min(160.0, size * scale / max(0.1, -view.z)) : 0.0;
     vAlpha = alpha;
     vTint = tint;
+    // Untuk serpihan: bentuk acak (xy), putaran (z), dan jarak ke kamera (w).
+    float seed = fract(float(gl_VertexID) * 0.61803);
+    vShard = vec4(seed, fract(seed * 17.3), seed * 40.0 + (position.x + position.y * 2.0 + position.z) * 3.2, -view.z);
   }
 `;
 
@@ -58,14 +62,22 @@ const SMOKE = /* glsl */ `
   }
 `;
 
-// Serpihan: keping kecil bersudut.
+// Serpihan: pecahan karbon tak beraturan yang berguling di udara; kilapnya berubah menurut kemiringannya.
 const DEBRIS = /* glsl */ `
   varying float vAlpha;
   varying vec3 vTint;
+  varying vec4 vShard;
   void main() {
-    vec2 c = abs(gl_PointCoord - 0.5);
-    if (c.x + c.y * 1.6 > 0.5) discard;
-    gl_FragColor = vec4(vTint, vAlpha);
+    vec2 c = gl_PointCoord - 0.5;
+    float s = sin(vShard.z), k = cos(vShard.z);
+    c = mat2(k, s, -s, k) * c;
+    // Keping pipih yang berguling: lebarnya menyempit saat miring terhadap mata.
+    float tilt = sin(vShard.z * 1.7 + vShard.x * 9.0);
+    c.y /= 0.22 + 0.78 * abs(tilt);
+    float edge = max(dot(c, vec2(0.92, 0.38)) - 0.1 - 0.2 * vShard.x, dot(c, vec2(-0.55, 0.83)) - 0.1 - 0.18 * vShard.y);
+    edge = max(edge, max(dot(c, vec2(-0.7, -0.71)) - 0.13 - 0.15 * vShard.y, dot(c, vec2(0.45, -0.89)) - 0.2 - 0.15 * vShard.x));
+    if (edge > 0.0 || vShard.w < 0.9) discard;
+    gl_FragColor = vec4(vTint * (0.8 + 0.7 * tilt * tilt) + pow(abs(tilt), 12.0) * 0.22, vAlpha);
   }
 `;
 

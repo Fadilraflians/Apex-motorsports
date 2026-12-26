@@ -22,7 +22,7 @@ const LOOKS: Record<string, Look> = {
     exposure: 1.02, clouds: 0.8, glow: 0.35, rain: false,
   },
   HUJAN: {
-    top: 0xa3abb4, horizon: 0xc6ccd1, fog: [90, 1150], dir: [0.3, 1, 0.2], shade: 0,
+    top: 0xa3abb4, horizon: 0xc6ccd1, fog: [60, 900], dir: [0.3, 1, 0.2], shade: 0,
     sun: 0xdfe6ee, sunIntensity: 0.7, sky: 0xdde3e9, ground: 0x45464a, ambient: 1.35, environment: 0.8,
     exposure: 1.02, clouds: 0.95, glow: 0.06, rain: true,
   },

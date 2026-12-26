@@ -161,6 +161,16 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
   }
 
   return {
+    /** Titik sentuh ban ke aspal pada koordinat `group` (x samping, z maju); perkiraan umum bila datanya tidak ada. */
+    contacts(group: any) {
+      group.updateMatrixWorld(true);
+      const found = pivots.map(({ pivot, front }) => {
+        const at = group.worldToLocal(pivot.getWorldPosition(new THREE.Vector3()));
+        return { x: at.x as number, z: at.z as number, front };
+      });
+      const side = [-1, 1];
+      return found.length >= 4 ? found : side.flatMap(x => [{ x: x * 0.8, z: 1.35, front: true }, { x: x * 0.82, z: -1.35, front: false }]);
+    },
     /** speed dalam m/detik (negatif = mundur), steer dalam radian (positif = kiri), scale = ukuran mobil di arena. */
     update(speed: number, steer: number, scale: number, dt: number) {
       let fastest = 0;

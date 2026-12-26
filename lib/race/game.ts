@@ -8,6 +8,7 @@ import { loadTrackScene } from '@/lib/load-track';
 import { createArena, createStartLights, lookFor, prepareTrack, type LightColor } from './arena';
 import { createAudio, type ImpactKind } from './audio';
 import { createEffects } from './effects';
+import { createRain, LENS, type Sprayer } from './rain';
 import { engineSoundFor } from './engine-sounds';
 import { CAR_ORDER, createRacingLine, racingLane } from './racing-line';
 import { buildCourse, clamp, loadCourse, speedProfile, wrapAngle } from './course';
@@ -249,6 +250,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let clearGlass: any[] = [];
   let shadowTexture: any = null;
   let disposeCarMaterials = () => {};
+  let disposeRain = () => {};
   let sceneDestroyed = false;
 
   const destroyScene = () => {
@@ -265,6 +267,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     clearGlass.forEach(material => material.dispose());
     raceModels.forEach(model => model.dispose());
     shadowTexture?.dispose();
+    disposeRain();
     world.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
@@ -388,6 +391,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     if (!m?.transparent || !(m.opacity < 0.97 || /glass|window|windscreen|windshield|vitre/i.test(m.name))) return;
     const clear = m.clone();
     clear.opacity = Math.min(m.opacity, 0.1);
+    clear.depthWrite = false;
     povGlass.push({ part, normal: m, clear });
   });
   clearGlass = povGlass.map(item => item.clear);
@@ -407,6 +411,18 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const lineLane = racingLane(course);
   const racingLine = createRacingLine(THREE, world.scene, course, lineLane, playerProfile, showLine);
   const effects = createEffects(THREE, world.scene);
+  // Hujan: tetes, cipratan, dan air yang dilempar ban tiap mobil.
+  const rain = rainy ? createRain(THREE, world.scene, arena.surface.noise, world.scene.fog.color) : null;
+  const sprayers: Sprayer[] = bodies.map(({ group, wheels, height }) => {
+    rain?.lamp(group, CAR_LENGTH, height);
+    return { contacts: wheels.contacts(group), owed: 0, owedDrops: 0 };
+  });
+  const roadUp = new THREE.Vector3();
+  disposeRain = () => rain?.dispose();
+  if (rain && playerDriverModel) {
+    playerDriverModel.eye(roadUp);
+    rain.windscreen(bodies[bodies.length - 1].group, roadUp);
+  }
   // Serpihan cat ikut warna mobil.
   const paintOf = (color: string | null): [number, number, number] | undefined => {
     if (!color) return undefined;
@@ -913,6 +929,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     cameraHeading = player.heading;
     shake = 0;
     effects.clear();
+    rain?.clear();
     phase = 'countdown';
     countdown = 0;
     introReady = false;
@@ -1615,14 +1632,27 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     source: { value: null as any },
     region: { value: new THREE.Vector2(1, 1) },
     limit: { value: new THREE.Vector2(1, 1) },
+    lens: { value: 0 },
+    lensTime: { value: 0 },
+    lensAspect: { value: 1 },
   };
   const blitMaterial = new THREE.ShaderMaterial({
     uniforms: blitUniforms,
     vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
     // `limit` menahan sampel setengah piksel di dalam area yang digambar: tepi kanan/atas tidak tercampur.
-    fragmentShader:
-      'uniform sampler2D source; uniform vec2 region; uniform vec2 limit; varying vec2 vUv;\n' +
-      'void main() { gl_FragColor = vec4(texture2D(source, min(vUv * region, limit)).rgb, 1.0); }',
+    fragmentShader: `uniform sampler2D source; uniform vec2 region; uniform vec2 limit; varying vec2 vUv;
+      ${rainy ? LENS : ''}
+      void main() {
+        vec2 at = vUv;
+        float shine = 0.0;
+        ${rainy ? `if (lens > 0.0) {
+          vec2 q = vec2(vUv.x * lensAspect, vUv.y);
+          vec3 drops = lensLayer(q + 9.1, 34.0, 0.3 * lens, 0.0) + lensLayer(q + 3.7, 19.0, 0.4 * lens * lens, 0.05) + lensLayer(q, 10.0, 0.26 * lens * lens, 0.0);
+          at = clamp(vUv - drops.xy * vec2(1.0 / lensAspect, 1.0) * 1.5, 0.0, 1.0);
+          shine = drops.z * 0.1;
+        }` : ''}
+        gl_FragColor = vec4(texture2D(source, min(at * region, limit)).rgb + shine, 1.0);
+      }`,
     depthTest: false,
     depthWrite: false,
     toneMapped: false,
@@ -1647,13 +1677,17 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     blitUniforms.source.value = copyTexture;
   };
   const draw = () => {
-    if (!scalable || renderScale > 0.999) {
+    // Kamera kap terpasang di luar mobil, jadi lensanya basah. (Dari kursi pengemudi tetesnya ada di kaca depan.)
+    const lens = rainy && cameraMode === 2 && tour <= 0 ? 1 : 0;
+    if (!scalable || (renderScale > 0.999 && lens === 0)) {
       renderer.render(world.scene, camera);
       return;
     }
+    blitUniforms.lens.value = lens;
     const canvas = renderer.domElement;
     if (!copyTexture || copyWidth !== canvas.width || copyHeight !== canvas.height) makeCopyTexture();
     renderer.getSize(cssSize);
+    blitUniforms.lensAspect.value = cssSize.x / Math.max(1, cssSize.y);
     renderer.setViewport(0, 0, cssSize.x * renderScale, cssSize.y * renderScale);
     renderer.render(world.scene, camera);
     // Ukuran area yang benar-benar digambar dalam piksel kanvas (dibulatkan seperti three.js).
@@ -1818,7 +1852,18 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       racingLine.update(player.s, Math.abs(player.v));
       animateCars(dt);
       // Ukuran partikel dihitung terhadap tinggi area yang benar-benar digambar.
-      effects.update(dt, camera, renderer.domElement.height * (scalable ? renderScale : 1));
+      const drawnHeight = renderer.domElement.height * (scalable ? renderScale : 1);
+      effects.update(dt, camera, drawnHeight);
+      if (rain) {
+        racers.forEach((racer, slot) => {
+          const at = racer.body.group.position;
+          rain.spray(sprayers[slot], at, racer.heading, racer.v, at.distanceTo(camera.position), dt);
+        });
+        const group = player.body.group;
+        roadUp.set(0, 1, 0).applyQuaternion(group.quaternion);
+        rain.update(dt, camera, drawnHeight, { position: group.position, up: roadUp }, { inside: pov, speed: Math.abs(player.v) });
+        blitUniforms.lensTime.value += dt;
+      }
     }
     draw();
     // Layar (React) dan peta kecil diperbarui bergantian di bingkai berbeda, tidak menumpuk di satu bingkai.
