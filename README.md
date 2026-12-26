@@ -84,6 +84,7 @@ Menu **Driver** (`/driver`) berisi 5 pembalap fiksi, putra dan putri (`lib/drive
 
 ### Roda dan suara mesin
 
+* `public/models/driver-motion.bin`: gerak driver di menu Driver dan podium, dari rekaman gerak manusia (motion capture) CMU; dibuat dengan `python -I scripts/build_driver_motion.py <folder BVH>` dan diputar oleh `lib/driver-motion.ts`. The data used in this project was obtained from [mocap.cs.cmu.edu](http://mocap.cs.cmu.edu). The database was created with funding from NSF EIA-0196217. (Bebas dipakai untuk produk komersial.)
 * `public/models/wheels.json`: letak keempat roda tiap mobil, dipakai `lib/race/wheels.ts` untuk memutar dan membelokkan roda. Setelah menambah atau mengganti mobil, jalankan `node scripts/build_wheels.mjs` (setelah `compress_cars.mjs`, karena isinya menunjuk nomor segitiga). Poros tiap roda diukur dari bannya, jadi camber dan roda depan yang membelok pada modelnya tetap berputar lurus; kaliper rem diam. `node scripts/level_cars.mjs` meratakan model yang bannya tidak menapak rata.
 * Tampilan arena: `lib/race/arena.ts` (langit, cahaya, kabut tiap cuaca), `lib/race/surface.ts` (aspal, rumput, genangan, bayangan matahari), `lib/race/rain.ts` (tetes hujan, kabut air dari ban, tetes di kaca, lampu hujan), dan `lib/race/effects.ts` (percikan, asap, serpihan tabrakan).
 * `lib/race/engine-sounds.ts`: karakter suara tiap mobil (loop, rentang nada, berat, serak, kecerahan). Ubah angkanya untuk menyetel satu mobil.

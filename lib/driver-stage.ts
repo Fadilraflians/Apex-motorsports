@@ -1,7 +1,7 @@
 /* Panggung 3D halaman Pilih Driver: hanya driver berdiri di atas panggung bundar, tanpa mobil.
  * Cahaya dan lantai sama dengan panggung mobil (lib/car-stage.ts) agar tampilannya satu keluarga. */
 import { createStandingDriver } from './driver-model';
-import { createMotion, motionStyleFor, releaseRig, rigStanding } from './driver-motion';
+import { createMotion, loadMotion, motionStyleFor, releaseRig, rigStanding } from './driver-motion';
 import type { Driver } from './drivers';
 
 export type DriverStage = {
@@ -121,7 +121,7 @@ export async function createDriverStage(host: HTMLElement): Promise<DriverStage>
     last = now;
     motion?.(now / 1000, dt);
     if (current && rise < 1) {
-      rise = Math.min(1, rise + 0.06);
+      rise = Math.min(1, rise + dt / 0.55);
       const ease = 1 - (1 - rise) ** 3;
       current.position.y = -0.25 * (1 - ease);
     }
@@ -142,11 +142,15 @@ export async function createDriverStage(host: HTMLElement): Promise<DriverStage>
   return {
     async setDriver(driver) {
       const id = ++request;
-      const object = await createStandingDriver(THREE, driver, HEIGHT);
+      const [object, clips] = await Promise.all([createStandingDriver(THREE, driver, HEIGHT), loadMotion().catch(() => null)]);
       if (dead || id !== request) {
         release(object);
         return false;
       }
+      // Rangka dipasang dulu, supaya shader yang disiapkan sudah yang bertulang (tidak tersendat saat driver muncul).
+      const rig = rigStanding(THREE, object.children[0]);
+      const move = rig && clips ? createMotion(THREE, rig, clips, motionStyleFor(driver.id)) : null;
+      move?.(0, 0);
       await renderer.compileAsync(object, camera, scene).catch(() => {});
       if (dead || id !== request) {
         release(object);
@@ -157,8 +161,7 @@ export async function createDriverStage(host: HTMLElement): Promise<DriverStage>
         release(current);
       }
       current = object;
-      const rig = rigStanding(THREE, object.children[0]);
-      motion = rig ? createMotion(rig, motionStyleFor(driver.id)) : null;
+      motion = move;
       rise = 0;
       current.position.y = -0.25;
       scene.add(current);

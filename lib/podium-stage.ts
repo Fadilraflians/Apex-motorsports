@@ -1,7 +1,7 @@
 /* Podium akhir balapan: juara 1, 2, dan 3 berdiri di atas podium bertingkat (2 - 1 - 3).
  * Hanya juara 1 yang mengangkat piala; konfeti emas berjatuhan pelan di belakang mereka. */
 import { createStandingDriver } from './driver-model';
-import { createMotion, motionStyleFor, releaseRig, rigStanding, type Action } from './driver-motion';
+import { createMotion, loadMotion, motionStyleFor, releaseRig, rigStanding, type Clip } from './driver-motion';
 import type { Driver } from './drivers';
 import { createTrophy, holdTrophy } from './trophy';
 
@@ -145,17 +145,17 @@ export async function createPodiumStage(host: HTMLElement, podium: Driver[]): Pr
   STEPS.forEach(async ([place, x, height]) => {
     const driver = podium[place - 1];
     if (!driver) return;
-    const object = await createStandingDriver(THREE, driver, HEIGHT).catch(() => null);
+    const [object, clips] = await Promise.all([createStandingDriver(THREE, driver, HEIGHT).catch(() => null), loadMotion().catch(() => null)]);
     if (!object || dead) return;
     object.position.set(x, height, 0.04);
     // Juara 2 dan 3 sedikit menghadap ke tengah.
     object.rotation.y = place === 1 ? 0 : -x * 0.18;
-    // Merayakan di podium: juara 1 memamerkan piala sambil memantul kecil, juara 2 dan 3 bertepuk tangan dan melambai.
+    // Merayakan di podium: juara 1 memamerkan piala, juara 2 dan 3 bertepuk tangan, bersorak, dan melambai.
     const rig = rigStanding(THREE, object.children[0]);
-    if (rig) {
+    if (rig && clips) {
       const own = motionStyleFor(driver.id);
-      const actions: Action[] = place === 1 ? ['cheer', 'look'] : place === 2 ? ['clap', 'wave', 'thumbs'] : ['wave', 'clap', 'pump'];
-      const motion = createMotion(rig, { ...own, actions, rest: 0.5, groove: 0.7, tempo: own.tempo * 1.05 });
+      const acts: Clip[] = place === 1 ? ['gembira'] : place === 2 ? ['tepuk', 'lambai', 'gembira'] : ['lambai', 'tepuk', 'gembira'];
+      const motion = createMotion(THREE, rig, clips, { ...own, acts, rest: place === 1 ? 3 : 1.4 });
       const cup = place === 1 ? createTrophy(THREE, ownThing) : null;
       const hold = cup && holdTrophy(THREE, object, cup, rig);
       if (cup && hold) {
