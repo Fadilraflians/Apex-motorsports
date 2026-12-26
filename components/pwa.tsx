@@ -11,7 +11,7 @@ type Install = {
   mobile: boolean;
   /** Sedang berjalan sebagai aplikasi terpasang. */
   installed: boolean;
-  /** Memasang langsung bila bisa; kalau tidak (iPhone, browser dalam aplikasi lain) membuka panduan bergambar. */
+  /** Memasang langsung bila bisa; kalau tidak (iPhone, browser dalam aplikasi lain) membuka jendela unduh dan panduannya. */
   install: () => void;
 };
 
@@ -23,10 +23,12 @@ function readBrowser(): InstallBrowser {
   const ipad = /ipad/i.test(ua) || (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
   const ios = ipad || /iphone|ipod/i.test(ua);
   const other = /crios|fxios|edgios|opt\/|duckduckgo/i.test(ua);
-  const chat = /FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|TikTok|musical_ly|BytedanceWebview|Snapchat|Twitter|LinkedInApp|; wv\)/i.test(ua);
+  // GSA = aplikasi Google (kotak pencarian): menyebut "Safari/" tetapi bukan browser yang bisa memasang aplikasi.
+  const chat = /GSA\/|FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|TikTok|musical_ly|BytedanceWebview|Snapchat|Twitter|LinkedInApp|; wv\)/i.test(ua);
   return {
     target: ios ? 'ios' : /android/i.test(ua) ? 'android' : 'desktop',
     safari: ios && !other,
+    chrome: ios && /crios/i.test(ua),
     ipad,
     // Tampilan web di dalam aplikasi iPhone tidak menyebut "Safari/" di identitasnya.
     inApp: chat || (ios && !other && !/safari\//i.test(ua)),

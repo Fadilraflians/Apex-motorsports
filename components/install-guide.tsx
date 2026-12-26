@@ -9,6 +9,8 @@ export type InstallBrowser = {
   target: InstallTarget;
   /** iPhone/iPad: peramban selain Safari menaruh tombol Bagikan di tempat lain. */
   safari: boolean;
+  /** Chrome di iPhone/iPad: bisa mengunduh pemasang APEX langsung, sama seperti Safari. */
+  chrome: boolean;
   ipad: boolean;
   /** Dibuka di dalam aplikasi lain (Instagram, TikTok, WhatsApp, ...) yang tidak bisa memasang aplikasi. */
   inApp: boolean;
@@ -20,10 +22,26 @@ const ICONS = {
   done: 'M4.5 12.5 10 18 20 6.5',
   more: 'M12 5v.01M12 12v.01M12 19v.01',
   phone: 'M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM11 18h2',
+  download: 'M12 3.5V15m0 0-4.5-4.5M12 15l4.5-4.5M4.5 19.5h15',
+  gear: 'M12 8.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM12 3.2v2.4m0 12.8v2.4M3.2 12h2.4m12.8 0h2.4M5.8 5.8l1.7 1.7m9 9 1.7 1.7m0-12.4-1.7 1.7m-9 9-1.7 1.7',
   bar: 'M3.5 6h17v12h-17zM3.5 9.5h17M15 14h3m-1.5-1.5v3',
 } as const;
 
 type Step = { icon: keyof typeof ICONS; title: string; text: string };
+
+/** Pemasang iPhone/iPad (app/apex.mobileconfig/route.ts). */
+const IOS_FILE = '/apex.mobileconfig';
+
+/** Setelah tombol "Unduh APEX" ditekan di iPhone/iPad. */
+function downloadSteps(safari: boolean): Step[] {
+  return [
+    safari
+      ? { icon: 'download', title: 'Ketuk “Izinkan”', text: 'Safari bertanya dulu sebelum mengunduh.' }
+      : { icon: 'download', title: 'Ketuk “Lanjutkan”, lalu “Izinkan”', text: 'Chrome bertanya dulu sebelum mengunduh. Setelah itu tutup jendelanya.' },
+    { icon: 'gear', title: 'Buka Pengaturan, ketuk “Profil Diunduh”', text: 'Letaknya di bagian atas. Tidak ada? Unduh lagi, karena Apple menghapusnya setelah 8 menit.' },
+    { icon: 'done', title: 'Ketuk “Instal”', text: 'Masukkan kode sandi HP. Ikon APEX muncul di layar utama dan terbuka layar penuh.' },
+  ];
+}
 
 function stepsFor(browser: InstallBrowser, target: InstallTarget): Step[] {
   if (target === 'ios') {
@@ -94,9 +112,11 @@ export default function InstallGuide({ browser, onInstall, onClose }: {
   const t = (value: string) => translate(language, value) ?? value;
   const address = window.location.host;
   const mine = target === browser.target;
-  const outside = browser.target === 'ios'
-    ? `x-safari-https://${address}/`
-    : `intent://${address}/#Intent;scheme=https;package=com.android.chrome;end`;
+  const ios = browser.target === 'ios';
+  const chromeLink = ios ? `googlechromes://${address}/` : `intent://${address}/#Intent;scheme=https;package=com.android.chrome;end`;
+  // Hanya Chrome dan Safari yang meneruskan pemasang ke Pengaturan iPhone.
+  const direct = mine && ios && !browser.inApp && (browser.chrome || browser.safari);
+  const move = mine && (browser.inApp || (ios && !direct));
 
   const copy = async () => {
     const link = `${window.location.origin}/`;
@@ -117,6 +137,17 @@ export default function InstallGuide({ browser, onInstall, onClose }: {
     window.setTimeout(() => setCopied(false), 2200);
   };
 
+  const steps = (list: Step[]) => (
+    <ol className="guide-steps">
+      {list.map((step, index) => (
+        <li key={step.title}>
+          <i aria-hidden="true"><svg viewBox="0 0 24 24"><path d={ICONS[step.icon]} /></svg></i>
+          <span><b>{index + 1}. {t(step.title)}</b><small>{t(step.text)}</small></span>
+        </li>
+      ))}
+    </ol>
+  );
+
   return createPortal(
     <div className="guide" onPointerDown={event => event.target === event.currentTarget && onClose()}>
       <section className="guide-box" role="dialog" aria-modal="true" aria-label={t('Pasang APEX')}>
@@ -134,36 +165,37 @@ export default function InstallGuide({ browser, onInstall, onClose }: {
         </div>
 
         <div className="guide-body">
-          {mine && browser.inApp && (
+          {move && (
             <div className="guide-alert">
-              <b>{t('Buka di browser dulu')}</b>
-              <p>{t(browser.target === 'ios'
-                ? 'Halaman ini terbuka di dalam aplikasi lain, dan dari sini iPhone tidak bisa memasang aplikasi. Buka di Safari.'
-                : 'Halaman ini terbuka di dalam aplikasi lain yang tidak bisa memasang aplikasi. Buka di Chrome.')}</p>
+              <b>{t(browser.inApp ? 'Buka di Chrome dulu' : 'Unduh langsung lewat Chrome')}</b>
+              <p>{t(browser.inApp
+                ? 'Halaman ini terbuka di dalam aplikasi lain yang tidak bisa memasang aplikasi. Buka di Chrome.'
+                : 'Browser ini mungkin tidak bisa mengunduh pemasang APEX. Buka di Chrome, atau pakai langkah di bawah.')}</p>
               <div>
-                <a className="button primary" href={outside}>{t(browser.target === 'ios' ? 'Buka di Safari' : 'Buka di Chrome')}</a>
+                <a className="button primary" href={chromeLink}>{t('Buka di Chrome')}</a>
                 <button type="button" className="button ghost" onClick={copy}>{t(copied ? 'Tautan disalin' : 'Salin tautan')}</button>
               </div>
+              {ios && <p className="guide-alt">{t('Tidak punya Chrome?')} <a href={`x-safari-https://${address}/`}>{t('Buka di Safari')}</a></p>}
             </div>
           )}
-          {mine && onInstall
-            ? <button type="button" className="button primary guide-now" onClick={onInstall}>{t('Pasang sekarang')}</button>
-            : (
-              <ol className="guide-steps">
-                {stepsFor(browser, target).map((step, index) => (
-                  <li key={step.title}>
-                    <i aria-hidden="true"><svg viewBox="0 0 24 24"><path d={ICONS[step.icon]} /></svg></i>
-                    <span><b>{index + 1}. {t(step.title)}</b><small>{t(step.text)}</small></span>
-                  </li>
-                ))}
-              </ol>
-            )}
           {!mine && target !== 'desktop' && (
             <p className="guide-note">
-              {t(target === 'ios' ? 'Buka alamat ini di Safari iPhone:' : 'Buka alamat ini di Chrome HP:')} <button type="button" onClick={copy}>{copied ? t('Tautan disalin') : address}</button>
+              {t(target === 'ios' ? 'Buka alamat ini di Chrome iPhone, lalu ketuk “Pasang”:' : 'Buka alamat ini di Chrome HP:')} <button type="button" onClick={copy}>{copied ? t('Tautan disalin') : address}</button>
             </p>
           )}
-          {target === 'ios' && <p className="guide-note">{t('Apple tidak mengizinkan tombol unduh otomatis di iPhone, jadi cara ini satu-satunya untuk game web.')}</p>}
+          {direct && <a className="button primary guide-now" href={IOS_FILE}>{t('Unduh APEX')}</a>}
+          {mine && onInstall
+            ? <button type="button" className="button primary guide-now" onClick={onInstall}>{t('Pasang sekarang')}</button>
+            : !(move && ios && browser.inApp) && steps(direct || (target === 'ios' && !mine) ? downloadSteps(mine && browser.safari) : stepsFor(browser, target))}
+          {direct && (
+            <>
+              <p className="guide-note">{t('Berkas ini hanya menaruh ikon APEX di layar utama. iPhone menulis “Not Signed” (belum ditandatangani) karena game ini tidak lewat App Store.')}</p>
+              <details className="guide-other">
+                <summary>{t('Cara lain tanpa unduh: 3 ketukan')}</summary>
+                {steps(stepsFor(browser, 'ios'))}
+              </details>
+            </>
+          )}
         </div>
       </section>
     </div>,

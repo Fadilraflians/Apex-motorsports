@@ -34,7 +34,12 @@
 .guide-alert p { margin: 4px 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--soft); }
 .guide-alert div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .guide .button { min-height: 44px; padding: 8px 12px; font-size: 11px; letter-spacing: .1em; white-space: nowrap; }
-.guide-now { width: 100%; }
+.guide-alert .guide-alt { margin: 10px 0 0; font-size: 12px; }
+.guide-alt a { color: var(--gold-hi); text-decoration: underline; text-underline-offset: 3px; }
+.guide-now { flex: none; width: 100%; }
+.guide-other { flex: none; border-top: 1px solid var(--line); }
+.guide-other summary { padding: 12px 0 0; color: var(--gold-hi); font: 600 13px var(--head); cursor: pointer; }
+.guide-other[open] summary { padding-bottom: 12px; }
 
 /* HP mendatar: langkah berjajar ke samping supaya terlihat semua tanpa menggulir. */
 @container guide (max-height: 440px) and (min-width: 560px) {

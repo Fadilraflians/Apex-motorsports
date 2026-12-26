@@ -32,6 +32,8 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || request.headers.has('range')) return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // Unduhan iPhone: biarkan browser menanganinya sendiri.
+  if (url.pathname.endsWith('.mobileconfig')) return;
 
   // Halaman: ambil yang terbaru, pakai salinan tersimpan bila offline.
   if (request.mode === 'navigate') {
