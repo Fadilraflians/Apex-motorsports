@@ -76,15 +76,32 @@
 .hangar[data-mode='smoke'] .hangar-modes button[aria-checked='true']::after { background: var(--paper); box-shadow: 0 0 12px rgba(255, 255, 255, .6); }
 .hangar[data-mode='pressure'] .hangar-modes button[aria-checked='true']::after { background: linear-gradient(90deg, #3b4cc0, #2fe0c0, #f6d33a, #c9221c); box-shadow: none; }
 
-/* Panah: celah tinggi di tepi panggung. */
-.hangar-nav {
-  position: absolute; z-index: 3; top: 50%; display: grid; place-items: center; width: 46px; height: 96px; margin-top: -48px; padding: 0;
-  border: 1px solid var(--hair); background: rgba(5, 5, 7, .35); color: var(--soft); transition: background .35s var(--ease), color .35s, border-color .35s;
+/* Tombol tepi: membuka dan menutup daftar mobil (kiri) dan lembar teknis (kanan). */
+.hangar-edge {
+  position: absolute; z-index: 3; top: 50%; display: grid; place-items: center; width: 28px; height: 96px; margin-top: -48px; padding: 0;
+  border: 1px solid var(--hair); background: rgba(5, 5, 7, .55); color: var(--soft); transition: background .25s var(--ease), color .25s, border-color .25s, width .25s var(--ease);
 }
-.hangar-nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.4; }
-.hangar-nav.prev { left: 0; border-left: 0; }
-.hangar-nav.next { right: 0; border-right: 0; }
-.hangar-nav:hover { background: var(--gold); border-color: var(--gold); color: #15110a; }
+.hangar-edge svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.hangar-edge.left { left: 0; border-left: 0; }
+.hangar-edge.right { right: 0; border-right: 0; }
+.hangar-edge[aria-expanded='false'] { color: var(--gold-hi); border-color: var(--gold-line); }
+.hangar-edge:hover { width: 34px; background: var(--gold); border-color: var(--gold); color: #15110a; }
+.hangar[data-list='closed'] { grid-template-columns: 0 minmax(0, 1fr) clamp(300px, 22vw, 340px); }
+.hangar[data-sheet='closed'] { grid-template-columns: clamp(250px, 19vw, 300px) minmax(0, 1fr) 0; }
+.hangar[data-list='closed'][data-sheet='closed'] { grid-template-columns: 0 minmax(0, 1fr) 0; }
+.hangar[data-list='closed'] .hangar-strip, .hangar[data-sheet='closed'] .hangar-sheet { visibility: hidden; overflow: hidden; border: 0; }
+.hangar-stage:fullscreen .hangar-edge { display: none; }
+
+/* Pindah mobil: panah kiri-kanan dengan nomor urut di tengah bawah panggung. */
+.hangar-steps {
+  position: absolute; z-index: 3; left: 50%; bottom: 80px; display: flex; align-items: center; transform: translateX(-50%);
+  border: 1px solid var(--hair-2); background: rgba(5, 5, 7, .6);
+}
+.hangar-steps button { display: grid; place-items: center; width: 52px; height: 40px; padding: 0; border: 0; background: none; color: var(--soft); transition: background .25s var(--ease), color .25s; }
+.hangar-steps button:hover { background: var(--gold); color: #15110a; }
+.hangar-steps svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.hangar-steps span { min-width: 78px; text-align: center; font: 500 10.5px var(--mono); letter-spacing: .16em; color: var(--muted); }
+.hangar-steps b { font-weight: 600; color: var(--gold-hi); }
 
 /* Legenda mode aerodinamika */
 .hangar-legend {
@@ -250,6 +267,8 @@
 /* ---- Layar sedang ---- */
 @media (max-width: 1180px) {
   .hangar { grid-template-columns: 230px minmax(0, 1fr) 290px; }
+  .hangar[data-list='closed'] { grid-template-columns: 0 minmax(0, 1fr) 290px; }
+  .hangar[data-sheet='closed'] { grid-template-columns: 230px minmax(0, 1fr) 0; }
   .strip-card { grid-template-columns: 74px minmax(0, 1fr); column-gap: 10px; }
   .strip-card img { width: 74px; height: 46px; }
   .hangar-plate { left: 28px; max-width: 54%; }
@@ -259,7 +278,11 @@
   .hangar-tools > * { padding: 8px 10px; }
 }
 @media (max-width: 960px) {
-  .hangar { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: max(520px, 70dvh) auto auto; grid-template-areas: 'stage' 'strip' 'sheet'; }
+  .hangar, .hangar[data-list], .hangar[data-list][data-sheet] { grid-template-columns: minmax(0, 1fr); }
+  .hangar[data-list='closed'] .hangar-strip, .hangar[data-sheet='closed'] .hangar-sheet { visibility: visible; }
+  .hangar-edge { display: none; }
+  .hangar-steps { bottom: 140px; }
+  .hangar { height: auto; grid-template-rows: max(520px, 70dvh) auto auto; grid-template-areas: 'stage' 'strip' 'sheet'; }
   .hangar-sheet { overflow: visible; border-left: 0; border-top: 1px solid var(--hair); }
   .hangar-plate { max-width: calc(100% - 56px); }
   .hangar-modes { top: auto; bottom: 78px; left: 50%; right: auto; transform: translateX(-50%); }
@@ -287,7 +310,8 @@
   .hangar-modes { bottom: 74px; width: calc(100% - 36px); justify-content: space-between; }
   .hangar-modes button { flex: 1; padding: 4px 6px 10px; text-align: center; justify-items: center; }
   .hangar-modes button::after { left: 6px; right: 6px; }
-  .hangar-nav { width: 34px; height: 72px; margin-top: -36px; }
+  .hangar-steps { bottom: 132px; }
+  .hangar-steps button { height: 36px; }
   .hangar-legend { left: 18px; right: 18px; bottom: 136px; width: auto; }
   .hangar-dock { gap: 10px; min-height: 58px; padding: 0 10px 0 18px; }
   .hangar-label { display: none; }
@@ -309,10 +333,15 @@
 @media (orientation: landscape) and (max-height: 500px) {
   .hangar {
     height: calc(100dvh - var(--top)); min-height: 0; border-top: 0;
-    grid-template-columns: clamp(150px, 20vw, 190px) minmax(0, 1fr) clamp(190px, 25vw, 230px); grid-template-rows: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     grid-template-areas: 'strip stage sheet';
     padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right);
   }
+  .hangar[data-list][data-sheet] { grid-template-columns: clamp(150px, 20vw, 190px) minmax(0, 1fr) clamp(190px, 25vw, 230px); }
+  .hangar[data-list='closed'][data-sheet] { grid-template-columns: 0 minmax(0, 1fr) clamp(190px, 25vw, 230px); }
+  .hangar[data-list][data-sheet='closed'] { grid-template-columns: clamp(150px, 20vw, 190px) minmax(0, 1fr) 0; }
+  .hangar[data-list='closed'][data-sheet='closed'] { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .hangar[data-list='closed'] .hangar-strip, .hangar[data-sheet='closed'] .hangar-sheet { visibility: hidden; }
   .hangar-sheet { overflow-y: auto; border-top: 0; border-left: 1px solid var(--hair); }
   .sheet-head, .tune-reset { display: none; }
   .sheet-tune h2 small, .sheet-block h2 small { display: none; }
@@ -327,8 +356,11 @@
   .hangar-modes button { flex: none; padding: 2px 8px 6px; font-size: 10px; gap: 1px; text-align: left; justify-items: start; }
   .hangar-modes button small { font-size: 7px; }
   .hangar-modes button::after { left: 8px; right: 8px; }
-  .hangar-nav { width: 28px; height: 56px; margin-top: -28px; }
-  .hangar-nav svg { width: 16px; height: 16px; }
+  .hangar-edge { display: grid; width: 22px; height: 56px; margin-top: -28px; }
+  .hangar-edge svg { width: 14px; height: 14px; }
+  .hangar-steps { bottom: 44px; }
+  .hangar-steps button { width: 36px; height: 26px; }
+  .hangar-steps span { min-width: 54px; font-size: 8.5px; }
   .hangar-legend { left: 14px; bottom: 46px; width: 180px; gap: 5px; padding-top: 6px; font-size: 7.5px; }
   .hangar-dock { min-height: 38px; padding: 0 6px 0 14px; }
   .hangar-label { display: none; }

@@ -23,7 +23,7 @@ const EN: Record<string, string> = {
   'Kembali ke menu': 'Back to menu', 'Pilihan saat ini': 'Current selection', 'Siap balapan': 'Ready to race', 'Race brief': 'Race brief',
 
   // Pengaturan atas
-  'Musik on': 'Music on', 'Musik off': 'Music off', 'Audio on': 'Audio on', 'Audio off': 'Audio off', 'Komentator on': 'Commentator on', 'Komentator off': 'Commentator off',
+  'Musik on': 'Music on', 'Musik off': 'Music off', 'Audio on': 'Audio on', 'Audio off': 'Audio off',
   'Kemudi': 'Steering', 'Autopilot': 'Autopilot', 'Gas otomatis on': 'Auto throttle on', 'Gas otomatis off': 'Auto throttle off',
   'Kemudi otomatis on': 'Auto steer on', 'Kemudi otomatis off': 'Auto steer off',
   'Tombol gas, rem, dan belok tetap bisa mengambil alih kapan saja.': 'Throttle, brake and steering buttons can take over at any time.',
@@ -47,6 +47,7 @@ const EN: Record<string, string> = {
   // Mobil / garasi
   'Cari mobil': 'Search cars', 'Daftar mobil': 'Car list', 'Filter kelas': 'Class filter', 'Filter merek': 'Brand filter', 'Hapus filter': 'Clear filters',
   'Semua merek': 'All brands', 'Tidak ada mobil yang cocok.': 'No matching cars.', 'Mobil berikutnya': 'Next car', 'Mobil sebelumnya': 'Previous car',
+  'Tutup daftar mobil': 'Close car list', 'Buka daftar mobil': 'Open car list', 'Tutup lembar teknis': 'Close spec sheet', 'Buka lembar teknis': 'Open spec sheet',
   'Mobil kamu': 'Your car', 'Tampilan 3D mobil': '3D car view', 'Lihat mobil layar penuh': 'View car fullscreen', 'Tutup tampilan penuh': 'Close fullscreen view',
   'Lembar teknis': 'Spec sheet', 'Spesifikasi dan tuning': 'Specs and tuning', 'Performa': 'Performance', 'Kecepatan': 'Top speed', 'Akselerasi': 'Acceleration',
   'Handling': 'Handling', 'Rata-rata tiga atribut': 'Average of three attributes', 'Tuning': 'Tuning', 'Tuning performa': 'Performance tuning', 'Reset tuning': 'Reset tuning',
@@ -107,7 +108,7 @@ const EN: Record<string, string> = {
   'Cara mengemudi': 'Steering mode', '(layar sentuh)': '(touchscreen)', 'Bantuan': 'Assists', 'Autopilot gas': 'Auto throttle', 'Gas dan rem otomatis': 'Automatic throttle and brakes',
   'Autopilot kemudi': 'Auto steer', 'Belok mengikuti jalur': 'Steers along the racing line', 'Bantuan kemudi': 'Steering assist', 'Menjaga mobil tetap stabil': 'Keeps the car stable',
   'Jalur hijau': 'Green line', 'Panah garis balap': 'Racing line arrows', 'Suara & layar': 'Sound & display', 'Suara mesin': 'Engine sound', 'Raungan mobil': 'Engine roar',
-  'Komentator': 'Commentator', 'Komentar langsung saat balapan': 'Live race commentary', 'Layar penuh': 'Fullscreen', 'Masuk atau keluar': 'Enter or exit',
+  'Layar penuh': 'Fullscreen', 'Masuk atau keluar': 'Enter or exit',
   'Autopilot tetap bisa diambil alih: tekan Gas/Rem atau belok kapan saja.': 'You can take over from autopilot at any time: press Throttle/Brake or steer.',
   'menyalakan atau mematikan keduanya.': 'toggles both.', 'Tutup pengaturan': 'Close settings', 'Jeda': 'Paused', 'Ulangi balapan': 'Restart race', 'Keluar dari arena': 'Leave the arena',
   'Hasil balapan': 'Race results', 'Balapan lagi': 'Race again', 'Kembali ke grid': 'Back to the grid', 'Finis': 'Finish', 'FINIS': 'FINISH', 'Juara 1!': 'Winner!',

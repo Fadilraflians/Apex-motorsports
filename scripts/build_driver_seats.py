@@ -17,7 +17,7 @@ import re
 
 import numpy as np
 
-from steering_wheel import find_wheel
+from steering_wheel import find_wheel, surface_points
 from track_glb import Track
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,7 +27,7 @@ OUT = ROOT / 'public/models/driver-seats.json'
 
 NOMINAL = 0.33          # satuan dunia per satuan model driver (tinggi berdiri ~1.43)
 OPEN_COCKPIT = ('f1', 'amg_w14', 'amr23', 'sf23', 'mcl35m')
-CENTRE_SEAT = OPEN_COCKPIT + ('mp4-x',)
+CENTRE_SEAT = OPEN_COCKPIT + ('mp4-x', 'gt_vision')
 CHIN = 1.40             # tinggi bawah helm pada model driver duduk (satuan model)
 ARMS = META['arms']
 REACH = 0.88            # jarak bahu-genggaman / panjang lengan yang dituju
@@ -42,13 +42,30 @@ ROAD_HALF = 0.14
 WHEEL_FIX = {
     'one-1': ([0.30, 0.62, 0.40], 0.14, 15.0),
     '600lt': ([0.275, 0.60, 0.35], 0.13, 15.0),
-    'centodieci': ([0.29, 0.58, 0.57], 0.115, 15.0),
     'bolide': ([0.28, 0.555, 0.44], 0.08, 15.0),
     'mp4-x': ([0.0, 0.49, 0.41], 0.12, 15.0),
     'amr23': ([0.0, 0.50, 0.375], 0.085, 20.0),
     'sf23': ([0.0, 0.435, 0.435], 0.08, 20.0),
     'mcl35m': ([0.0, 0.43, 0.37], 0.085, 20.0),
 }
+# Setir dengan material sendiri di mobil tertutup: pola nama material (pusat dan lebarnya dari geometri), kemiringan
+CABIN_WHEEL = {
+    'alpine_a424': (r'^mat_(27|54|55)\.', 12.0), '2023_cadillac': (r'^STEER_(CARBON|DECALS)$', 12.0),
+    '499p': (r'^sw_handles$', 12.0), 'bmw_m_hybrid': (r'^sw_handles$', 12.0), '9x8': (r'^STEER_CARBON$', 12.0),
+    'terzo_millennio': (r'^(Carbone|Material\.029)$', 20.0),
+}
+# Setir yang diukur dari potongan kabin (pusat, setengah lebar genggam, miring). Mazda dan Aston: kursi di sisi -x.
+CABIN_FIX = {
+    'mazda_lm': ([-0.088, 0.50, 0.665], 0.085, 12.0),
+    '2009_aston': ([-0.116, 0.52, 0.535], 0.10, 15.0),
+    'gt_vision': ([0.0, 0.49, 0.62], 0.10, 15.0),
+    'devel': ([0.262, 0.56, 0.475], 0.12, 12.0),
+    'agera_r': ([0.29, 0.67, 0.355], 0.14, 14.0),
+    'centodieci': ([0.29, 0.68, 0.525], 0.12, 18.0),
+    'countach_lpi800': ([0.28, 0.64, 0.215], 0.12, 22.0),
+}
+# Model yang tidak punya setir sama sekali: setir balap dibuatkan di lib/driver-model.ts
+NO_WHEEL = ('amr23', 'sf23', 'gt_vision')
 # Kursi yang hasil profil atapnya meleset jauh: pinggul digeser bebas sampai jangkauan lengan pas (tanpa batas atap)
 FREE_SEAT = ('one-1', 'mp4-x', 'sf90_xx')
 
@@ -89,6 +106,56 @@ def wheel_from_material(t, P_scale, pattern):
     return {'centre': [0.0, float(c[1]), float(c[2])], 'half': float((hi[0] - lo[0]) / 2 - 0.015), 'tilt': 20.0}
 
 
+def cabin_wheel(t, name, to_seat):
+    """Setir mobil tertutup yang letaknya diketahui pasti (material sendiri atau hasil ukur), atau None."""
+    for key, (centre, half, tilt) in CABIN_FIX.items():
+        if key in name:
+            return {'centre': list(centre), 'half': half, 'tilt': tilt}, 'ukur'
+    for key, (pattern, tilt) in CABIN_WHEEL.items():
+        if key not in name:
+            continue
+        ids = [i for i, mat in enumerate(t.materials) if re.search(pattern, mat.get('name', ''))]
+        V = np.concatenate([to_seat(part['POSITION']) for part in t.parts if part['material'] in ids])
+        lo, hi = V.min(0), V.max(0)
+        centre = (lo + hi) / 2
+        # sisi yang menghadap driver (z terkecil) = bidang genggam; poros di belakangnya diabaikan
+        centre[2] = lo[2] + 0.02
+        return {'centre': [float(v) for v in centre], 'half': float((hi[0] - lo[0]) / 2 - 0.012), 'tilt': tilt}, 'material'
+    return None, None
+
+
+def fit_cabin(triangles, wheel):
+    """Duduk di belakang setir `wheel`: pinggul dan ukuran badan yang paling pas di bawah atap pada jangkauan lengan wajar."""
+    hip_raw = np.array(META['hip'])
+    y_min = META['bounds'][0][1]
+    seated = META['headTop'] - y_min
+    cx, cy, cz = wheel['centre']
+    points = surface_points(*triangles, ((cx - 0.09, 0.45, cz - 1.1), (cx + 0.09, 1.4, cz + 0.3)), step=0.02)
+    bottom = 0.09
+    best = None
+    for hip_z in np.arange(cz - 0.6, cz, 0.01):
+        s = NOMINAL
+        for _ in range(4):
+            head_z = hip_z + (META['headTopZ'] - hip_raw[2]) * s
+            near = points[np.abs(points[:, 2] - head_z) < 0.09]
+            if len(near) < 20:
+                s = 0
+                break
+            bins = np.floor((near[:, 2] - head_z) / 0.03).astype(int)
+            roof = min(near[bins == k, 1].max() for k in np.unique(bins))      # atap terendah di atas helm
+            s = min(NOMINAL, (roof - 0.05 - bottom) / seated)
+        if s <= 0.18:
+            continue
+        hip = (cx, bottom + (hip_raw[1] - y_min) * s, hip_z)
+        far = reach(hip, s, (cx + wheel['half'], cy, cz))
+        if not 0.7 <= far <= 1.12:
+            continue
+        score = 2 * s / NOMINAL - 0.8 * abs(far - REACH)
+        if best is None or score > best[0]:
+            best = (score, hip, s, float(roof))
+    return best and best[1:]
+
+
 def seat_for(path):
     t = Track(path)
     a, b, c, m = t.triangles()
@@ -102,6 +169,11 @@ def seat_for(path):
     height = size[1] * scale
     single = any(k in path.stem.lower() for k in OPEN_COCKPIT)
     x = 0.0 if any(k in path.stem.lower() for k in CENTRE_SEAT) else 0.17 * width
+    known, source = cabin_wheel(t, path.stem.lower(), to_seat)
+    placed = known and fit_cabin((to_seat(a), to_seat(b), to_seat(c)), known)
+    if placed:
+        hip, s, roof = placed
+        return result(hip, s, roof, height, known, source)
     # profil atap di atas kursi
     band = P[np.abs(P[:, 0] - x) < 0.14]
     zs = np.arange(-1.3, 0.9, 0.05)
@@ -187,11 +259,17 @@ def seat_for(path):
         while not free and abs(dz) > 1e-6 and not clear(dz):
             dz = dz + step if abs(dz) > 0.01 else 0.0
         hip_z += dz
+    return result((x, hip_y, hip_z), s, roof, height, wheel, source)
+
+
+def result(hip, s, roof, height, wheel, source):
+    cx, cy, cz = wheel['centre']
+    grip_r = (cx + wheel['half'], cy, cz)
     grips = [[round(cx - wheel['half'], 3), round(cy, 3), round(cz, 3)], [round(cx + wheel['half'], 3), round(cy, 3), round(cz, 3)]]
-    return {'x': round(float(x), 3), 'y': round(float(hip_y), 3), 'z': round(float(hip_z), 3), 's': round(float(s), 4),
+    return {'x': round(float(hip[0]), 3), 'y': round(float(hip[1]), 3), 'z': round(float(hip[2]), 3), 's': round(float(s), 4),
             'roof': round(roof, 3), 'height': round(float(height), 3),
             'wheel': {'c': [round(float(v), 3) for v in wheel['centre']], 'grip': grips, 'tilt': round(float(wheel['tilt']), 1),
-                      'src': source, 'reach': round(float(reach((x, hip_y, hip_z), s, grip_r)), 2)}}
+                      'src': source, 'reach': round(float(reach(hip, s, grip_r)), 2)}}
 
 
 def main():
@@ -199,6 +277,8 @@ def main():
     seats = json.loads(OUT.read_text()) if OUT.exists() else {}
     for name in files:
         seats[name] = seat_for(CARS / name)
+        if any(k in name.lower() for k in NO_WHEEL):
+            seats[name]['wheel']['virtual'] = True
         print(name, seats[name], flush=True)
         OUT.write_text(json.dumps(seats, indent=1, sort_keys=True))     # simpan tiap mobil (bisa dilanjutkan)
 

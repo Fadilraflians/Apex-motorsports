@@ -82,10 +82,12 @@ const carOverrides: Record<string, { name: string; year: string; brand: string; 
   '2017_lamborghini_terzo_millennio': { name: 'Lamborghini Terzo Millennio', year: '2017', brand: 'LAMBORGHINI', category: 'HYPERCAR' },
   'lamborghini_gt_vision': { name: 'Lamborghini V12 Vision GT', year: '2019', brand: 'LAMBORGHINI', category: 'TRACK' },
 };
+// Naikkan angka versi setiap kali isi public/thumbs berubah, agar foto lama di browser tidak dipakai.
+export const thumbUrl = (slug: string) => `/thumbs/${slug}.webp?v=2`;
 export const cars = rawCars.map((slug, i) => ({
   slug,
   file: `${slug}.glb`,
-  thumb: `/thumbs/${slug}.webp`,
+  thumb: thumbUrl(slug),
   name: carOverrides[slug]?.name ?? brandName(slug),
   year: carOverrides[slug]?.year ?? slug.slice(0, 4),
   brand: carOverrides[slug]?.brand ?? slug.split('_')[1].toUpperCase(),

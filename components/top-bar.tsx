@@ -19,7 +19,7 @@ const pages = [
 
 export default function TopBar() {
   const path = usePathname();
-  const { sound, music, update, updateMusic, driver, autoGas, autoSteer, steerMode, commentator, language } = useGame();
+  const { sound, music, update, updateMusic, driver, autoGas, autoSteer, steerMode, language } = useGame();
   const { canInstall, ios, android, inApp, installed, install } = useInstall();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
@@ -119,9 +119,6 @@ export default function TopBar() {
         </button>
         <button className="settings-row" onClick={() => update({ sound: !sound })} aria-pressed={sound}>
           <span aria-hidden="true">{sound ? '♪' : '✕'}</span> Audio {sound ? 'on' : 'off'}
-        </button>
-        <button className="settings-row" onClick={() => update({ commentator: !commentator })} aria-pressed={commentator}>
-          <span aria-hidden="true">🎙</span> Komentator {commentator ? 'on' : 'off'}
         </button>
         <b className="settings-title">Kemudi</b>
         <SteerPicker value={steerMode} onChange={mode => update({ steerMode: mode })} compact />

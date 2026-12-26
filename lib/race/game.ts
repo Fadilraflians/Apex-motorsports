@@ -9,7 +9,7 @@ import { createArena, createStartLights, lookFor, prepareTrack, type LightColor 
 import { createAudio, type ImpactKind } from './audio';
 import { createEffects } from './effects';
 import { engineSoundFor } from './engine-sounds';
-import { createRacingLine, racingLane } from './racing-line';
+import { CAR_ORDER, createRacingLine, racingLane } from './racing-line';
 import { buildCourse, clamp, loadCourse, speedProfile, wrapAngle } from './course';
 import { createWheels, loadWheelSpecs } from './wheels';
 
@@ -255,6 +255,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let raceShadows: any[] = [];
   let raceModels: Awaited<ReturnType<typeof createCar>>[] = [];
   const raceWheels: ReturnType<typeof createWheels>[] = [];
+  let clearGlass: any[] = [];
   let shadowTexture: any = null;
   let sceneDestroyed = false;
 
@@ -268,6 +269,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       shadow.material?.dispose();
     });
     raceWheels.forEach(wheels => wheels.dispose());
+    clearGlass.forEach(material => material.dispose());
     raceModels.forEach(model => model.dispose());
     shadowTexture?.dispose();
     world.dispose();
@@ -373,6 +375,20 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     ? detachSteeringWheel(THREE, bodies[bodies.length - 1].group, models[models.length - 1].object, playerWheel, CAR_LENGTH / 4)
     : null;
   const playerSeated = playerDriverModel?.object ?? null;
+  // Mobil digambar setelah panah garis balap, sehingga panah di aspal tidak pernah menimpa bodi.
+  bodies.forEach(({ group }) => group.traverse((part: any) => {
+    if (part.isMesh && ![part.material].flat().some((m: any) => m?.transparent)) part.renderOrder = CAR_ORDER;
+  }));
+  // Kaca gelap mobil pemain dibuat bening di kamera POV supaya jalan di depan terlihat jelas.
+  const povGlass: { part: any; normal: any; clear: any }[] = [];
+  bodies[bodies.length - 1].group.traverse((part: any) => {
+    const m = part.isMesh && !Array.isArray(part.material) ? part.material : null;
+    if (!m?.transparent || !(m.opacity < 0.97 || /glass|window|windscreen|windshield|vitre/i.test(m.name))) return;
+    const clear = m.clone();
+    clear.opacity = Math.min(m.opacity, 0.1);
+    povGlass.push({ part, normal: m, clear });
+  });
+  clearGlass = povGlass.map(item => item.clear);
   const showDrivers = options.showDrivers === true;
 
   /* ---------- Keadaan pembalap ---------- */
@@ -1050,7 +1066,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     // Kamera POV ada di dalam helm: hanya kepalanya yang disembunyikan, badan dan tangan di setir tetap tampak.
     if (playerSeated) {
       playerSeated.visible = povNow || (showDrivers && (intro || cameraMode !== 2));
-      if (povNow !== pov) playerDriverModel!.setPov(povNow);
+      if (povNow !== pov) {
+        playerDriverModel!.setPov(povNow);
+        povGlass.forEach(({ part, normal, clear }) => { part.material = povNow ? clear : normal; });
+      }
     }
     pov = povNow;
     // Setir dan tangan: kemudi ke kiri (steer positif) = setir berputar berlawanan jarum jam dilihat driver.

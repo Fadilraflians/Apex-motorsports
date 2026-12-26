@@ -1,12 +1,15 @@
 /* Roda mobil: dipisahkan dari mesh gabungan model supaya bisa berputar dan membelok.
-   Letak roda tiap mobil ada di public/models/wheels.json (scripts/build_wheels.py). */
+   Letak roda tiap mobil ada di public/models/wheels.json (scripts/build_wheels.mjs). */
 
-/** Pusat, jari-jari, batas samping, dan primitif yang berputar. Urutan: dua roda depan, lalu dua roda belakang. */
-type WheelSpec = { c: [number, number, number]; r: number; x: [number, number]; parts: number[] };
+/** Segitiga per primitif: deret [lompat, banyak, lompat, banyak, ...]. */
+type Runs = Record<string, number[]>;
+/** Pusat, jari-jari, sisi dalam-luar sepanjang poros, arah poros [camber, toe], segitiga yang
+    berputar, dan segitiga yang hanya ikut membelok (kaliper). Urutan: dua roda depan, lalu dua roda belakang. */
+type WheelSpec = { c: [number, number, number]; r: number; x: [number, number]; a: [number, number]; spin: Runs; hub?: Runs };
 export type WheelSpecs = Record<string, WheelSpec[]>;
 
 export const loadWheelSpecs = (signal?: AbortSignal): Promise<WheelSpecs> =>
-  fetch('/models/wheels.json', { signal })
+  fetch('/models/wheels.json?v=4', { signal })
     .then(response => (response.ok ? response.json() : {}))
     // Tanpa data ini balapan tetap jalan, hanya rodanya diam.
     .catch(() => ({}));
@@ -52,7 +55,8 @@ function blurTexture(THREE: any, rim: any) {
 /** `object` adalah scene GLTF mobil. Geometri aslinya (dipakai bersama cache) tidak diubah. */
 export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undefined) {
   const geometries: any[] = [];
-  const pivots: { pivot: any; radius: number; front: boolean }[] = [];
+  // pivot = membelok; spinner di dalamnya = berputar pada poros roda yang sebenarnya (camber ikut).
+  const pivots: { pivot: any; hub: any; spinner: any; radius: number; front: boolean }[] = [];
   const blurs: any[] = [];
   let blurMaterial: any = null;
   if (specs) {
@@ -60,11 +64,22 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
     const toObject = object.matrixWorld.clone().invert();
     const meshes: any[] = [];
     object.traverse((part: any) => { if (part.isMesh) meshes.push(part); });
+    const frames: any[] = [];
     for (const [index, spec] of specs.entries()) {
+      const front = index < 2;
       const pivot = new THREE.Group();
       pivot.position.set(...spec.c);
-      pivot.rotation.order = 'YXZ';
-      pivots.push({ pivot, radius: spec.r, front: index < 2 });
+      const hub = new THREE.Group();
+      // Roda depan yang sedang membelok pada modelnya diluruskan; toe kecil bawaan mobil dipertahankan.
+      const toe = front && Math.abs(spec.a[1]) > 0.035 ? 0 : spec.a[1];
+      hub.rotation.set(0, toe, spec.a[0], 'YZX');
+      const spinner = new THREE.Group();
+      hub.add(spinner);
+      pivot.add(hub);
+      pivots.push({ pivot, hub, spinner, radius: spec.r, front });
+      // ruang mobil -> kerangka roda: pusat di 0, poros di sumbu X
+      const frame = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, spec.a[1], spec.a[0], 'YZX')).invert();
+      frames.push(frame.multiply(new THREE.Matrix4().makeTranslation(-spec.c[0], -spec.c[1], -spec.c[2])));
     }
 
     const subset = (source: any, indices: number[]) => {
@@ -76,45 +91,39 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
       return geometry;
     };
 
-    const point = new THREE.Vector3();
     meshes.forEach((mesh, part) => {
-      const mine = specs.map((spec, wheel) => ({ spec, wheel })).filter(({ spec }) => spec.parts.includes(part));
       const source = mesh.geometry;
+      const mine = specs.flatMap((spec, wheel) => [
+        { wheel, runs: spec.spin[part], group: pivots[wheel].spinner },
+        { wheel, runs: spec.hub?.[part], group: pivots[wheel].hub },
+      ]).filter(({ runs }) => runs?.length);
       if (!mine.length || !source.index) return;
       const matrix = toObject.clone().multiply(mesh.matrixWorld);
-      const position = source.attributes.position;
-      const owner = new Int8Array(position.count).fill(-1);
-      for (let i = 0; i < position.count; i++) {
-        point.fromBufferAttribute(position, i).applyMatrix4(matrix);
-        for (const { spec, wheel } of mine) {
-          if (point.x > spec.x[0] && point.x < spec.x[1] && Math.hypot(point.y - spec.c[1], point.z - spec.c[2]) < spec.r) {
-            owner[i] = wheel;
-            break;
+      const list = source.index.array;
+      const moved = new Uint8Array(list.length / 3);
+      for (const { wheel, runs, group } of mine) {
+        const taken: number[] = [];
+        let t = 0;
+        for (let i = 0; i < runs!.length; i += 2) {
+          t += runs![i];
+          for (const end = Math.min(t + runs![i + 1], moved.length); t < end; t++) {
+            if (moved[t]) continue;
+            moved[t] = 1;
+            taken.push(list[t * 3], list[t * 3 + 1], list[t * 3 + 2]);
           }
         }
-      }
-      const rest: number[] = [];
-      const taken: number[][] = specs.map(() => []);
-      const list = source.index.array;
-      for (let i = 0; i < list.length; i += 3) {
-        const a = list[i], b = list[i + 1], c = list[i + 2];
-        const wheel = owner[a];
-        (wheel >= 0 && wheel === owner[b] && wheel === owner[c] ? taken[wheel] : rest).push(a, b, c);
-      }
-      const inverse = matrix.clone().invert();
-      for (const { spec, wheel } of mine) {
-        if (!taken[wheel].length) continue;
-        const geometry = subset(source, taken[wheel]);
-        geometry.boundingSphere = new THREE.Sphere(
-          new THREE.Vector3(...spec.c),
-          Math.hypot(spec.r, spec.x[1] - spec.x[0]),
-        ).applyMatrix4(inverse);
+        if (!taken.length) continue;
+        const spec = specs[wheel];
+        const geometry = subset(source, taken);
         const copy = new THREE.Mesh(geometry, mesh.material);
         copy.castShadow = mesh.castShadow;
         copy.matrixAutoUpdate = false;
-        copy.matrix.makeTranslation(-spec.c[0], -spec.c[1], -spec.c[2]).multiply(matrix);
-        pivots[wheel].pivot.add(copy);
+        copy.matrix.copy(frames[wheel]).multiply(matrix);
+        geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(spec.r, spec.x[1] - spec.x[0]) * 1.2).applyMatrix4(copy.matrix.clone().invert());
+        group.add(copy);
       }
+      const rest: number[] = [];
+      for (let t = 0; t < moved.length; t++) if (!moved[t]) rest.push(list[t * 3], list[t * 3 + 1], list[t * 3 + 2]);
       mesh.geometry = subset(source, rest);
     });
     pivots.forEach(({ pivot }) => object.add(pivot));
@@ -122,7 +131,7 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
     // Warna pelek: material roda polos (tanpa tekstur) paling terang; pelek bertekstur dianggap perak.
     let rim = new THREE.Color(0x9aa0a8);
     let best = -1;
-    pivots.forEach(({ pivot }) => pivot.traverse((part: any) => {
+    pivots.forEach(({ spinner }) => spinner.traverse((part: any) => {
       [part.material].flat().forEach((material: any) => {
         const color = material?.color;
         if (!color || material.map) return;
@@ -139,14 +148,14 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
     specs.forEach((spec, wheel) => {
       // Cakram di sisi luar roda (menghadap keluar mobil), ikut membelok bersama roda depan.
       const side = spec.c[0] >= 0 ? 1 : -1;
-      const outer = (side > 0 ? spec.x[1] : spec.x[0]) - spec.c[0];
+      const outer = side > 0 ? spec.x[1] : spec.x[0];
       const mesh = new THREE.Mesh(disc, blurMaterial);
       mesh.scale.setScalar(spec.r * 0.985);
       mesh.rotation.y = side * Math.PI / 2;
       mesh.position.x = outer + side * spec.r * 0.01;
       mesh.renderOrder = 2;
       mesh.visible = false;
-      pivots[wheel].pivot.add(mesh);
+      pivots[wheel].hub.add(mesh);
       blurs.push(mesh);
     });
   }
@@ -155,10 +164,10 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
     /** speed dalam m/detik (negatif = mundur), steer dalam radian (positif = kiri), scale = ukuran mobil di arena. */
     update(speed: number, steer: number, scale: number, dt: number) {
       let fastest = 0;
-      for (const { pivot, radius, front } of pivots) {
+      for (const { pivot, spinner, radius, front } of pivots) {
         const spin = speed / (radius * scale);
         fastest = Math.max(fastest, Math.abs(spin));
-        pivot.rotation.x = (pivot.rotation.x + MAX_VISIBLE_SPIN * Math.tanh(spin / MAX_VISIBLE_SPIN) * dt) % (Math.PI * 2);
+        spinner.rotation.x = (spinner.rotation.x + MAX_VISIBLE_SPIN * Math.tanh(spin / MAX_VISIBLE_SPIN) * dt) % (Math.PI * 2);
         if (front) pivot.rotation.y = steer;
       }
       if (blurMaterial) {

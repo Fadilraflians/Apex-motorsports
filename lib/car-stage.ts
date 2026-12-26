@@ -230,7 +230,11 @@ export async function createCarStage(
     if (focus) focusUntil = performance.now() + 1600;
   };
   resize();
-  const observer = new ResizeObserver(resize);
+  // Mengubah ukuran mengosongkan kanvas: gambar lagi saat itu juga agar tidak berkedip satu frame.
+  const observer = new ResizeObserver(() => {
+    resize();
+    if (!dead) renderer.render(scene, camera);
+  });
   observer.observe(host);
 
   let dead = false;
@@ -321,13 +325,28 @@ export async function createCarStage(
   let disposeWhenIdle: (() => void) | null = null;
   const compile = async (object: any) => {
     compiling++;
-    try {
-      await renderer.compileAsync(object, camera, scene);
-    } catch {
-      // Kompilasi gagal: model tetap ditampilkan, shader dikompilasi saat render pertama.
-    } finally {
+    // Gagal atau terlalu lama: model tetap ditampilkan, shader diselesaikan saat render pertama.
+    const done = Promise.resolve(renderer.compileAsync(object, camera, scene)).catch(() => {}).finally(() => {
       compiling--;
       if (compiling === 0 && disposeWhenIdle) disposeWhenIdle();
+    });
+    await Promise.race([done, new Promise(resolve => window.setTimeout(resolve, 2500))]);
+  };
+
+  /** Kirim tekstur ke GPU sedikit demi sedikit, agar putaran mobil lama tidak tersendat saat mobil baru disiapkan. */
+  const upload = async (object: any, cancelled: () => boolean) => {
+    const textures = new Set<any>();
+    object.traverse((mesh: any) => {
+      if (mesh.isMesh) [mesh.material].flat().forEach((material: any) => Object.values(material).forEach((value: any) => value?.isTexture && textures.add(value)));
+    });
+    let started = performance.now();
+    for (const texture of textures) {
+      if (cancelled()) return;
+      renderer.initTexture(texture);
+      if (performance.now() - started < 7) continue;
+      // Jeda satu frame; batas waktu dipakai bila tab tidak sedang terlihat (rAF berhenti).
+      await new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); window.setTimeout(resolve, 60); });
+      started = performance.now();
     }
   };
 
@@ -393,6 +412,7 @@ export async function createCarStage(
       next.setColor(color);
       // Kompilasi shader sebelum model baru ditampilkan agar kemunculan 3D stabil.
       await compile(group);
+      await upload(group, () => dead || id !== request);
       if (dead || id !== request) {
         next.dispose();
         return null;

@@ -15,6 +15,9 @@ const MARGIN = 1.7;
 const MAX_HALF = 8;
 const ERODE = 10;           // tepi aspal diambil yang tersempit dalam ±10 m (data tepi yang melonjak diabaikan)
 
+/** Urutan gambar mobil: setelah lintasan (0) dan panah di aspal. */
+export const CAR_ORDER = 2;
+
 const GREEN = [0.1, 0.95, 0.35];
 const YELLOW = [1.0, 0.8, 0.1];
 const RED = [1.0, 0.15, 0.12];
@@ -180,12 +183,14 @@ export function createRacingLine(THREE: any, scene: any, course: Course, lane: F
   colorAttribute.setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('color', colorAttribute);
   geometry.computeBoundingSphere();
+  // Digambar bersama benda padat, setelah lintasan dan sebelum mobil (CAR_ORDER): bodi mobil selalu menutupi panah,
+  // jadi panah tidak pernah tampak menempel di bemper.
   const material = new THREE.MeshBasicMaterial({
-    vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+    vertexColors: true, blending: THREE.CustomBlending, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, toneMapped: false,
   });
   const mesh = new THREE.Mesh(geometry, material);
-  mesh.renderOrder = 2;
+  mesh.renderOrder = CAR_ORDER - 1;
   mesh.visible = visible;
   mesh.matrixAutoUpdate = false;
   scene.add(mesh);

@@ -9,6 +9,8 @@ Yang dilakukan:
   * membuang data yang tidak dipakai (tangent, UV cadangan, warna vertex putih)
   * memadatkan posisi dan normal (KHR_mesh_quantization)
   * mengganti kaca "transmission" yang berat dengan transparansi biasa
+  * menyamakan arah putar segitiga dengan normalnya (terbalik = cat memantul seperti krom)
+  * membetulkan material yang rusak saat diekspor dari .fbx/.blend (MATERIALS)
 Tekstur disalin apa adanya.
 """
 import json
@@ -29,9 +31,74 @@ DROP = {
     '2022__mercedes-amg_one_livery_thx_1.2k': ('Metal_-_Car', 'Glass_-_Glass', 'Misc'),
     # Pelat lampu bawah (neon) yang lebih besar dari mobil: tampak seperti alas hitam.
     '1994_toyota_supra_mk_iv_bomex_fast__furious': ('Toyota_SupraMKIVF1_1994UnderLightingA',),
+    # Driver bawaan model (helm, baju, sarung tangan, sepatu): bertumpuk dengan driver permainan.
+    'alpine_a424': ('mat_28.', 'mat_51.', 'mat_52.', 'mat_53.'),
 }
 # Model yang depannya menghadap -z diputar 180 derajat agar depan = +z seperti mobil lain (permainan memakai +z).
 TURN = {'2022__mercedes-amg_one_livery_thx_1.2k', '2022_lamborghini_countach_lpi800'}
+
+
+def paint(color, metal=0.0, rough=0.5, alpha=None, glow=None):
+    """Isi material polos: alpha = tembus pandang, glow = warna lampu menyala."""
+    patch = {'pbrMetallicRoughness': {'baseColorFactor': [*color, 1 if alpha is None else alpha],
+                                      'metallicFactor': metal, 'roughnessFactor': rough},
+             'alphaMode': 'OPAQUE' if alpha is None else 'BLEND'}
+    if glow:
+        patch['emissiveFactor'] = list(glow)
+    return patch
+
+
+def solid(metal=0.0, rough=0.4):
+    """Material bertekstur yang saluran alfanya peta kilap, bukan tembus pandang."""
+    return {'keep': True, 'alphaMode': 'OPAQUE', 'pbrMetallicRoughness': {'metallicFactor': metal, 'roughnessFactor': rough}}
+
+
+BLACK_GLOSS = paint((0.012, 0.012, 0.014), 0.1, 0.18)
+CARBON = paint((0.02, 0.02, 0.022), 0.3, 0.35)
+# Material yang rusak saat dikonversi: nama model -> {nama material: isi baru}.
+MATERIALS = {
+    # FBX: alfa tekstur = peta kilap (bodi jadi berbayang), dan bagian tanpa tekstur jadi putih polos.
+    '2023_cadillac_v-series_r': {
+        'CARPAINT': solid(0.0, 0.28), 'EXT_Tyres': solid(0.0, 0.85), 'BRAKE_DISC': solid(0.5, 0.45),
+        'EXT_GRILL': solid(0.0, 0.7), 'mat_153': solid(0.0, 0.3), 'STEER_DISPLAY': solid(0.0, 0.3), 'STEER_BUTTON': solid(0.0, 0.5),
+        'EXT_WINDOWS_BLACK': BLACK_GLOSS, 'mat_154': CARBON, 'mat_137': CARBON, 'mat_152': CARBON, 'mat_155': CARBON,
+        'mat_157': CARBON, 'mat_158': CARBON, 'mat_182': BLACK_GLOSS, 'mat_189': CARBON, 'ALX': CARBON, 'STEER_CARBON': CARBON,
+        'MIRROR': paint((0.85, 0.87, 0.9), 1.0, 0.04), 'DISPLAY_GLASS': paint((0.02, 0.02, 0.02), 0.0, 0.05, alpha=0.15),
+        'LIGHTS_GLASS': paint((0.75, 0.8, 0.85), 0.0, 0.04, alpha=0.16),
+        'LIGHTS_POS': paint((0.9, 0.92, 0.95), 0.0, 0.3, glow=(0.75, 0.8, 0.9)),
+        'LEDGREEN': paint((0.05, 0.6, 0.1), glow=(0.05, 0.6, 0.1)), 'LEDYELLOW': paint((0.8, 0.5, 0.05), glow=(0.7, 0.4, 0.03)),
+        'LEDRED': paint((0.7, 0.03, 0.03), glow=(0.7, 0.03, 0.03)),
+    },
+    # .blend: kaca dan sisipan pelek memakai node yang tidak ikut terekspor, jadinya putih.
+    '2017_lamborghini_terzo_millennio': {
+        'Vitres': paint((0.015, 0.018, 0.024), 0.0, 0.04, alpha=0.62),
+        'Material.026': BLACK_GLOSS, 'Material.049': paint((0.03, 0.03, 0.034), 0.7, 0.3),
+    },
+    # Kanopi hitam pekat: pandangan driver tertutup.
+    'lamborghini_gt_vision': {'Material.004': paint((0.004, 0.005, 0.012), 0.0, 0.03, alpha=0.6)},
+}
+
+
+def fix_materials(materials, stem):
+    """Terapkan MATERIALS ke material model `stem`."""
+    table = MATERIALS.get(stem)
+    if not table:
+        return
+    for material in materials:
+        # specularFactor 0 (bawaan konversi FBX) menghilangkan semua kilap cat dan kaca.
+        specular = material.get('extensions', {}).get('KHR_materials_specular')
+        if specular and specular.get('specularFactor') == 0:
+            del material['extensions']['KHR_materials_specular']
+        patch = table.get(material.get('name'))
+        if not patch:
+            continue
+        pbr = dict(patch['pbrMetallicRoughness'])
+        if patch.get('keep'):
+            pbr = {**material.get('pbrMetallicRoughness', {}), **pbr}
+        material['pbrMetallicRoughness'] = pbr
+        material['alphaMode'] = patch['alphaMode']
+        if 'emissiveFactor' in patch:
+            material['emissiveFactor'] = patch['emissiveFactor']
 
 
 def read_glb(path):
@@ -108,6 +175,7 @@ def simplify_glass(material):
 def optimize(source, target):
     document, binary = read_glb(source)
     materials = document.get('materials', [])
+    fix_materials(materials, Path(source).stem)
 
     # Material yang isinya persis sama digabung.
     unique, remap, seen = [], {}, {}
@@ -171,6 +239,14 @@ def optimize(source, target):
         indices = indices[:len(indices) // 3 * 3]
         if np.linalg.det(matrix[:3, :3]) < 0:  # cermin: balik arah segitiga
             indices = indices.reshape(-1, 3)[:, ::-1].reshape(-1)
+
+        if 'NORMAL' in part and len(indices):
+            # Permukaan yang arah putarnya berlawanan dengan normal diterangi dari sisi salah: samakan.
+            faces = indices.reshape(-1, 3)
+            corner = position[faces]
+            facing = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
+            wrong = (facing * part['NORMAL'][faces].sum(1)).sum(1) < 0
+            indices = np.where(wrong[:, None], faces[:, ::-1], faces).reshape(-1)
 
         key = (material_index, tuple(sorted(part)))
         groups.setdefault(key, []).append((part, indices))

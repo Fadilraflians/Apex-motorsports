@@ -18,6 +18,7 @@ const MODES: { id: Mode; label: string; note: string }[] = [
 ];
 
 const SEGMENTS = 20;
+const PANELS_KEY = 'apex-garage-panels';
 
 const Chevron = ({ flip = false }: { flip?: boolean }) => (
   <svg viewBox="0 0 24 24" aria-hidden="true" style={flip ? { transform: 'scaleX(-1)' } : undefined}><path d="M15 4 7 12l8 8" /></svg>
@@ -31,6 +32,8 @@ export default function Garage() {
   const [paintable, setPaintable] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const [mode, setMode] = useState<Mode>('studio');
+  // Panel kiri (daftar mobil) dan kanan (lembar teknis) bisa ditutup agar mobil tampil lebih lebar.
+  const [panels, setPanels] = useState({ list: true, sheet: true });
   const list = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLElement>(null);
 
@@ -39,6 +42,25 @@ export default function Garage() {
     document.addEventListener('fullscreenchange', syncFullscreen);
     return () => document.removeEventListener('fullscreenchange', syncFullscreen);
   }, []);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(PANELS_KEY) ?? 'null');
+      if (saved) setPanels({ list: saved.list !== false, sheet: saved.sheet !== false });
+    } catch {
+      // Penyimpanan tidak tersedia: panel terbuka seperti biasa.
+    }
+  }, []);
+
+  const togglePanel = (key: 'list' | 'sheet') => {
+    const next = { ...panels, [key]: !panels[key] };
+    setPanels(next);
+    try {
+      window.localStorage.setItem(PANELS_KEY, JSON.stringify(next));
+    } catch {
+      // Pilihan tetap berlaku sampai halaman ditutup.
+    }
+  };
 
   const toggleFullscreen = async () => {
     const element = stage.current;
@@ -65,8 +87,8 @@ export default function Garage() {
     if (!ready) return;
     const index = cars.findIndex(item => item.slug === car.slug);
     const timer = window.setTimeout(() => {
-      [1, cars.length - 1].forEach(offset => prefetchCar(cars[(index + offset) % cars.length].file));
-    }, 1200);
+      [1, cars.length - 1, 2].forEach(offset => prefetchCar(cars[(index + offset) % cars.length].file));
+    }, 500);
     return () => window.clearTimeout(timer);
   }, [car.slug, ready]);
   useEffect(() => setPaintable(true), [car.slug]);
@@ -113,7 +135,7 @@ export default function Garage() {
   const ring = 2 * Math.PI * 34;
 
   return (
-    <main className="page hangar" data-mode={mode}>
+    <main className="page hangar" data-mode={mode} data-list={panels.list ? 'open' : 'closed'} data-sheet={panels.sheet ? 'open' : 'closed'}>
       <section className="hangar-stage" aria-label="Tampilan 3D mobil" ref={stage}>
         <div className="hangar-tunnel" aria-hidden="true" />
         <span className="hangar-ghost" aria-hidden="true">{number}</span>
@@ -137,8 +159,14 @@ export default function Garage() {
           <CarViewer file={car.file} color={color} onPaintable={onPaintable} showDriver={showDriver} driver={driver} aero={mode === 'studio' ? null : mode} />
         )}
 
-        <button className="hangar-nav prev" onClick={() => step(-1)} aria-label="Mobil sebelumnya"><Chevron /></button>
-        <button className="hangar-nav next" onClick={() => step(1)} aria-label="Mobil berikutnya"><Chevron flip /></button>
+        <button className="hangar-edge left" onClick={() => togglePanel('list')} aria-expanded={panels.list} aria-label={panels.list ? 'Tutup daftar mobil' : 'Buka daftar mobil'} title={panels.list ? 'Tutup daftar mobil' : 'Buka daftar mobil'}><Chevron flip={!panels.list} /></button>
+        <button className="hangar-edge right" onClick={() => togglePanel('sheet')} aria-expanded={panels.sheet} aria-label={panels.sheet ? 'Tutup lembar teknis' : 'Buka lembar teknis'} title={panels.sheet ? 'Tutup lembar teknis' : 'Buka lembar teknis'}><Chevron flip={panels.sheet} /></button>
+
+        <div className="hangar-steps">
+          <button onClick={() => step(-1)} aria-label="Mobil sebelumnya"><Chevron /></button>
+          <span aria-hidden="true"><b>{number}</b> / {cars.length}</span>
+          <button onClick={() => step(1)} aria-label="Mobil berikutnya"><Chevron flip /></button>
+        </div>
 
         {mode === 'pressure' && (
           <div className="hangar-legend" role="note">

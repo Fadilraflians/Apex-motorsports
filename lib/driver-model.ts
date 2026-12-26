@@ -4,9 +4,9 @@
 import type { Driver } from './drivers';
 
 /** Setir mobil (ruang kursi): pusat, titik genggam kiri (x kecil) dan kanan (x besar), kemiringan (derajat). */
-export type Wheel = { c: number[]; grip: number[][]; tilt: number };
+export type Wheel = { c: number[]; grip: number[][]; tilt: number; /** Model mobil tanpa setir: dibuatkan. */ virtual?: boolean };
 /** Kursi per mobil dalam ruang mobil yang dipusatkan: roda di y=0, sisi terpanjang 4, depan +z. */
-export type Seat = { x: number; y: number; z: number; s: number; wheel?: Wheel };
+export type Seat = { x: number; y: number; z: number; s: number; wheel?: Wheel; /** Titik mata kamera POV: jalan di depan terlihat, tidak tertutup atap atau dasbor. */ eye?: [number, number, number] };
 type Joints = { shoulder: number[]; elbow: number[]; wrist?: number[]; grip: number[] };
 type Kit = { scene: any; hip: number[]; arms: Record<'left' | 'right', Joints>; seats: Record<string, Seat> };
 
@@ -24,7 +24,7 @@ export function loadDriverKit(): Promise<Kit> {
   kit ??= Promise.all([
     import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-seated.glb?v=1')),
     fetch('/models/race-driver-seated.json?v=3').then(r => r.json()),
-    fetch('/models/driver-seats.json?v=5').then(r => r.json()),
+    fetch('/models/driver-seats.json?v=7').then(r => r.json()),
   ]).then(([gltf, meta, seats]) => ({ scene: gltf.scene, hip: meta.hip as number[], arms: meta.arms, seats: seats as Record<string, Seat> }));
   kit.catch(() => { kit = null; });
   return kit;
@@ -185,9 +185,43 @@ function rigArm(THREE: any, object: any, joints: Joints, parts: { upper: string;
   };
 }
 
+/** Setir balap persegi (satuan: setengah lebar genggam = 1) untuk mobil yang modelnya tidak punya setir; muka ke -z. */
+async function raceWheel(THREE: any) {
+  const [{ mergeGeometries }, { RoundedBoxGeometry }] = await Promise.all([
+    import('three/addons/utils/BufferGeometryUtils.js'),
+    import('three/addons/geometries/RoundedBoxGeometry.js'),
+  ]);
+  const parts: any[] = [];
+  const add = (geometry: any, color: number, x: number, y: number, z: number, turn = 0) => {
+    const part = geometry.index ? geometry.toNonIndexed() : geometry;
+    if (turn) part.rotateZ(turn);
+    part.translate(x, y, z);
+    const tint = new THREE.Color(color).toArray();
+    const colors = new Float32Array(part.attributes.position.count * 3).map((_, i) => tint[i % 3]);
+    part.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    parts.push(part);
+  };
+  add(new RoundedBoxGeometry(1.7, 1.02, 0.16, 3, 0.07), 0x15161a, 0, 0, 0);
+  for (const side of [-1, 1]) {
+    add(new THREE.CapsuleGeometry(0.15, 0.78, 5, 12), 0x0b0b0d, side * 0.98, 0, -0.02, side * 0.1);
+    [0xd21f2b, 0x2f7de0, 0xe8b423].forEach((color, i) => add(new THREE.SphereGeometry(0.055, 10, 8), color, side * 0.62, 0.3 - i * 0.24, -0.09));
+    add(new THREE.CylinderGeometry(0.09, 0.09, 0.08, 14).rotateX(Math.PI / 2), 0x9aa0a8, side * 0.3, -0.34, -0.09);
+  }
+  add(new THREE.BoxGeometry(0.86, 0.46, 0.02), 0x0e3a4a, 0, 0.12, -0.085);
+  add(new THREE.BoxGeometry(0.3, 0.2, 0.02), 0xbfeaf5, 0, 0.14, -0.097);
+  for (let i = 0; i < 9; i++) add(new THREE.SphereGeometry(0.026, 8, 6), i < 4 ? 0x33d06a : i < 7 ? 0xe03030 : 0x3a6cff, (i - 4) * 0.1, 0.42, -0.085);
+  add(new THREE.CylinderGeometry(0.13, 0.13, 1.1, 14).rotateX(Math.PI / 2), 0x101114, 0, 0, 0.6);
+  const geometry = mergeGeometries(parts);
+  parts.forEach(part => part.dispose());
+  return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15 }));
+}
+
 /** Salinan model driver dengan livery, kuncir, dan postur driver itu. */
 export async function createDriverModel(THREE: any, driver: Driver) {
   const { scene, hip, arms, seats } = await loadDriverKit();
+  // Setir buatan untuk mobil yang modelnya tidak punya setir; dipasang di seat() bila diperlukan.
+  const wheelMesh = await raceWheel(THREE);
+  let mount: any = null;
   const swap = driver.textures ? await liveryMaterials(THREE, scene, driver) : null;
   const object = scene.clone(true);
   object.name = `driver-${driver.id}`;
@@ -202,6 +236,7 @@ export async function createDriverModel(THREE: any, driver: Driver) {
   // Setir mobil tempat driver duduk (ruang kursi), untuk memutar tangan bersama setir.
   let wheel: { c: any; grips: any[]; axis: any; toModel: (p: number[]) => any } | null = null;
   let turned = 0;
+  let sight: number[] | null = null;
   const spun = new THREE.Vector3();
 
   /** Taruh di kursi mobil `file`; unit = satuan induk per satuan kursi (sisi terpanjang mobil = 4). */
@@ -227,12 +262,26 @@ export async function createDriverModel(THREE: any, driver: Driver) {
       toModel,
     } : null;
     turned = 0;
+    sight = place.eye?.map(n => n * unit) ?? null;
+    if (mount) object.remove(mount);
+    mount = null;
+    if (place.wheel?.virtual) {
+      const half = ((place.wheel.grip[1][0] - place.wheel.grip[0][0]) / 2) * unit;
+      mount = new THREE.Group();
+      mount.position.copy(toModel(place.wheel.c));
+      mount.scale.set(half / sx, half / sy, half / sy);
+      mount.rotation.x = (place.wheel.tilt * Math.PI) / 180;
+      wheelMesh.rotation.z = 0;
+      mount.add(wheelMesh);
+      object.add(mount);
+    }
     return place;
   };
   /** Putar setir `angle` radian (positif = searah jarum jam dilihat driver): kedua tangan ikut berputar. */
   const steer = (angle: number) => {
     if (!wheel || !reach || Math.abs(angle - turned) < 0.004) return;
     turned = angle;
+    wheelMesh.rotation.z = angle;
     const sides = [reach.left, reach.right];
     wheel.grips.forEach((g: any, i: number) => {
       spun.copy(g).sub(wheel!.c).applyAxisAngle(wheel!.axis, angle).add(wheel!.c);
@@ -244,6 +293,7 @@ export async function createDriverModel(THREE: any, driver: Driver) {
   const setPov = (on: boolean) => head.forEach((part: any) => { part.visible = !on; });
   /** Titik mata dalam koordinat induk model (mis. grup mobil), setelah seat(). */
   const eye = (target: any) => {
+    if (sight) return target.set(sight[0], sight[1], sight[2]);
     object.updateMatrix();
     return target.set(EYE[0], EYE[1], EYE[2]).applyMatrix4(object.matrix);
   };

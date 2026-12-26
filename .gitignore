@@ -15,6 +15,6 @@ public/_debug/*.json
 # Foto stok tanpa lisensi (hanya untuk dipakai lokal) dan halaman unduhan Google Images
 Track/albert-park-shutterstock.jpg
 Track/imgres.htm
-# Kunci API lokal (mis. ELEVENLABS_API_KEY untuk scripts/generate_commentary.mjs): jangan di-commit
+# Kunci API lokal: jangan di-commit
 .env
 .env*.local

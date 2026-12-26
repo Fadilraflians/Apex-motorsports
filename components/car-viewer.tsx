@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { carUrl, prefetchCar } from '@/lib/car-loader';
+import { thumbUrl } from '@/lib/game-data';
 import { createCarStage, type CarStage } from '@/lib/car-stage';
 import type { Driver } from '@/lib/drivers';
 import type { AeroMode } from '@/lib/car-aero';
@@ -26,7 +27,9 @@ export default function CarViewer({ file, color, zoom = true, onPaintable, showD
   const host = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<CarStage | null>(null);
   const [load, setLoad] = useState<Load>({ state: 'loading', progress: 0 });
-  const [hasShownModel, setHasShownModel] = useState(false);
+  // Mobil yang sudah tampil di panggung. Selama mobil pilihan belum siap, panggung menampilkan fotonya, bukan mobil lama.
+  const [shown, setShown] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(true);
 
   useEffect(() => {
     prefetchCar(file);
@@ -77,24 +80,35 @@ export default function CarViewer({ file, color, zoom = true, onPaintable, showD
     if (!stage) return;
     let stale = false;
     setLoad({ state: 'loading', progress: 0 });
-    stage
-      .setCar(carUrl(file), progress => !stale && setLoad({ state: 'loading', progress }))
-      .then(info => {
-        if (stale || !info) return;
-        setLoad({ state: 'ready', progress: 100 });
-        setHasShownModel(true);
-        onPaintable?.(info.paintable);
-      })
-      .catch(() => !stale && setLoad({ state: 'error', progress: 0 }));
+    // Mobil yang sudah pernah dibuka siap hampir seketika: foto baru dipasang bila perlu menunggu.
+    const poster = window.setTimeout(() => setWaiting(true), 90);
+    // Ditunda sebentar agar menekan panah berkali-kali tidak mengolah semua mobil yang dilewati.
+    const start = window.setTimeout(() => {
+      stage
+        .setCar(carUrl(file), progress => !stale && setLoad({ state: 'loading', progress }))
+        .then(info => {
+          if (stale || !info) return;
+          window.clearTimeout(poster);
+          setLoad({ state: 'ready', progress: 100 });
+          setShown(file);
+          setWaiting(false);
+          onPaintable?.(info.paintable);
+        })
+        .catch(() => !stale && setLoad({ state: 'error', progress: 0 }));
+    }, 60);
     return () => {
       stale = true;
+      window.clearTimeout(poster);
+      window.clearTimeout(start);
     };
   }, [stage, file, onPaintable]);
 
   return (
     <div className="car-viewer">
-      <div className={`car-viewer-canvas ${hasShownModel ? 'is-ready' : ''}`} ref={host} />
-      {load.state !== 'ready' && (
+      <div className={`car-viewer-canvas ${shown && !waiting ? 'is-ready' : ''}`} ref={host} />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className={`car-viewer-poster ${waiting ? 'is-shown' : ''}`} src={thumbUrl(file.replace(/\.glb$/, ''))} alt="" aria-hidden="true" />
+      {load.state !== 'ready' && waiting && (
         <div className="viewer-status" role="status">
           {load.state === 'loading' ? (
             <>

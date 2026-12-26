@@ -63,7 +63,7 @@ Game bisa dipasang seperti aplikasi: `app/manifest.ts` (nama, ikon di `public/ic
 
 Project Vercel terhubung ke repo GitHub; setiap push ke `master` membuat deploy produksi. Model 3D disimpan dengan Git LFS, jadi **Git LFS harus dinyalakan** di Vercel (Project → Settings → Git → Git Large File Storage) lalu deploy ulang; tanpa itu yang ter-deploy hanya berkas penunjuk LFS (±130 byte) dan mobil/sirkuit gagal dimuat. `.lfsconfig` membuat Vercel (dan clone baru) tidak mengunduh model asli di `Track/` dan `Mobil Sport/` (±1,9 GB) supaya kuota bandwidth LFS GitHub tidak cepat habis; `.vercelignore` membuang folder sumber dan alat debug dari build.
 
-Gambar daftar mobil ada di `public/thumbs` (nama file sama dengan model di `public/cars`, webp 480×270 berlatar transparan, sudut 3/4 depan). Saat menambah mobil baru, tambahkan juga gambarnya; bisa dibuat dengan `createCarStage(el, { thumbnail: true })` lalu `snapshot()`. Model yang depannya menghadap −z diputar lewat `TURN` di `scripts/optimize_cars.py`; setelah membangun ulang mobil, naikkan versinya di `CAR_VERSIONS` (`lib/car-loader.ts`) karena `/cars` disimpan browser sehari. Nilai kecepatan, akselerasi, dan handling adalah angka permainan, bukan data pabrikan.
+Gambar daftar mobil ada di `public/thumbs` (nama file sama dengan model di `public/cars`, webp 480×270 berlatar transparan, sudut 3/4 depan). Saat menambah mobil baru, tambahkan juga gambarnya; bisa dibuat dengan `createCarStage(el, { thumbnail: true })` lalu `snapshot()`. Model yang depannya menghadap −z diputar lewat `TURN` di `scripts/optimize_cars.py`; setelah membangun ulang mobil, naikkan `CARS_VERSION` (`lib/car-loader.ts`) karena `/cars` disimpan browser sehari, dan versi foto di `thumbUrl` (`lib/game-data.ts`) bila fotonya berubah. Urutan membuat mobil: `optimize_cars.py` → `build_driver_seats.py` → `compress_cars.mjs` (tekstur WebP seukuran kebutuhan + geometri meshopt; skrip Python hanya bisa membaca model yang belum dipadatkan) → `build_wheels.mjs` → `level_cars.mjs`. Cat pabrikan untuk model yang polos ada di `FACTORY` (`lib/car-loader.ts`), dan titik mata kamera POV di `eye` pada `driver-seats.json`. Nilai kecepatan, akselerasi, dan handling adalah angka permainan, bukan data pabrikan.
 
 HTML lama tetap tersedia di `Lamborghini Aventador Racing.html` sebagai sumber gameplay Three.js yang perlu dipakai saat porting tahap berikutnya. Tampilan sebelumnya dicadangkan di `_backup-tampilan-lama`.
 
@@ -73,7 +73,7 @@ Menu **Driver** (`/driver`) berisi 5 pembalap fiksi, putra dan putri (`lib/drive
 
 ### Roda dan suara mesin
 
-* `public/models/wheels.json`: letak keempat roda tiap mobil, dipakai `lib/race/wheels.ts` untuk memutar dan membelokkan roda. Setelah menambah atau mengganti mobil, jalankan `python scripts/build_wheels.py` (numpy dan scipy).
+* `public/models/wheels.json`: letak keempat roda tiap mobil, dipakai `lib/race/wheels.ts` untuk memutar dan membelokkan roda. Setelah menambah atau mengganti mobil, jalankan `node scripts/build_wheels.mjs` (setelah `compress_cars.mjs`, karena isinya menunjuk nomor segitiga). Poros tiap roda diukur dari bannya, jadi camber dan roda depan yang membelok pada modelnya tetap berputar lurus; kaliper rem diam. `node scripts/level_cars.mjs` meratakan model yang bannya tidak menapak rata.
 * `lib/race/engine-sounds.ts`: karakter suara tiap mobil (loop, rentang nada, berat, serak, kecerahan). Ubah angkanya untuk menyetel satu mobil.
 * `public/audio/engines`: loop mesin hasil olahan `scripts/build_engine_loops.py`.
 
