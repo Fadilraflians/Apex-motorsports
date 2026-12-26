@@ -68,7 +68,7 @@ Foto sirkuit di menu ada di `public/tracks/*.jpg` (daftarnya di `components/trac
 
 ### Aplikasi HP (PWA)
 
-Game bisa dipasang seperti aplikasi: `app/manifest.ts` (nama, ikon di `public/icons`, layar penuh), `public/sw.js` (service worker: halaman menu dan gambar tetap terbuka saat sinyal putus; model 3D tetap butuh internet), dan `components/pwa.tsx` (pendaftaran service worker hanya di build produksi + tombol **Pasang aplikasi** di menu ⚙). Di Android/Chrome pilih ⚙ → Pasang aplikasi (atau menu browser → Instal aplikasi); di iPhone buka di Safari → Bagikan → Tambah ke Layar Utama. Di HP navigasi pindah ke bilah tab bawah, dan HUD balapan punya tata letak khusus potret dan landscape.
+Game bisa dipasang seperti aplikasi: `app/manifest.ts` (nama, ikon di `public/icons`, layar penuh), `public/sw.js` (service worker: halaman menu dan gambar tetap terbuka saat sinyal putus; model 3D tetap butuh internet), dan `components/pwa.tsx` (pendaftaran service worker hanya di build produksi + tombol **Pasang** di bar atas dan menu ⚙). Di Android/Chrome tombol itu langsung memasang; di iPhone, iPad, dan browser di dalam aplikasi lain tombolnya membuka panduan bergambar (`components/install-guide.tsx`), karena Apple hanya mengizinkan lewat Safari → Bagikan → Tambah ke Layar Utama. Di HP navigasi pindah ke bilah tab bawah, dan HUD balapan punya tata letak khusus potret dan landscape.
 
 ### Deploy (Vercel)
 
@@ -84,6 +84,8 @@ Menu **Driver** (`/driver`) berisi 5 pembalap fiksi, putra dan putri (`lib/drive
 
 ### Roda dan suara mesin
 
+* `public/flags.webp`: bendera pilihan negara driver, dibuat dengan `node scripts/build_flags.mjs <folder flags/4x3>` dari paket [flag-icons](https://github.com/lipis/flag-icons) (MIT, © Panayiotis Lipiridis); daftarnya di `lib/countries.ts`.
+* `public/icons/ios/`: gambar pembuka aplikasi terpasang di iPhone/iPad, dibuat dengan `python scripts/build_ios_splash.py`.
 * `public/models/driver-motion.bin`: gerak driver di menu Driver dan podium, dari rekaman gerak manusia (motion capture) CMU; dibuat dengan `python -I scripts/build_driver_motion.py <folder BVH>` dan diputar oleh `lib/driver-motion.ts`. The data used in this project was obtained from [mocap.cs.cmu.edu](http://mocap.cs.cmu.edu). The database was created with funding from NSF EIA-0196217. (Bebas dipakai untuk produk komersial.)
 * `public/models/wheels.json`: letak keempat roda tiap mobil, dipakai `lib/race/wheels.ts` untuk memutar dan membelokkan roda. Setelah menambah atau mengganti mobil, jalankan `node scripts/build_wheels.mjs` (setelah `compress_cars.mjs`, karena isinya menunjuk nomor segitiga). Poros tiap roda diukur dari bannya, jadi camber dan roda depan yang membelok pada modelnya tetap berputar lurus; kaliper rem diam. `node scripts/level_cars.mjs` meratakan model yang bannya tidak menapak rata.
 * Tampilan arena: `lib/race/arena.ts` (langit, cahaya, kabut tiap cuaca), `lib/race/surface.ts` (aspal, rumput, genangan, bayangan matahari), `lib/race/rain.ts` (tetes hujan, kabut air dari ban, tetes di kaca, lampu hujan), dan `lib/race/effects.ts` (percikan, asap, serpihan tabrakan).

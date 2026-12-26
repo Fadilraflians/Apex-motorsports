@@ -336,7 +336,7 @@
     height: calc(100dvh - var(--top)); min-height: 0; border-top: 0;
     grid-template-rows: minmax(0, 1fr);
     grid-template-areas: 'strip stage sheet';
-    padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right);
+    padding-left: var(--safe-left); padding-right: var(--safe-right);
   }
   .hangar[data-list][data-sheet] { grid-template-columns: clamp(150px, 20vw, 190px) minmax(0, 1fr) clamp(190px, 25vw, 230px); }
   .hangar[data-list='closed'][data-sheet] { grid-template-columns: 0 minmax(0, 1fr) clamp(190px, 25vw, 230px); }

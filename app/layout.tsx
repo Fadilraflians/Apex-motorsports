@@ -8,12 +8,28 @@ import { PwaProvider } from '@/components/pwa';
 import TopBar from '@/components/top-bar';
 import './globals.css';
 import './sheet.css';
+import '@/components/install-guide.css';
+
+/** Ukuran layar iPhone dan iPad (titik) dan kerapatan pikselnya. */
+const IOS_SCREENS = [
+  [375, 667, 2], [414, 736, 3], [375, 812, 3], [414, 896, 2], [414, 896, 3], [390, 844, 3], [393, 852, 3], [402, 874, 3], [420, 912, 3],
+  [428, 926, 3], [430, 932, 3], [440, 956, 3], [768, 1024, 2], [810, 1080, 2], [820, 1180, 2], [834, 1194, 2], [1024, 1366, 2],
+] as const;
 
 export const metadata: Metadata = {
   title: { default: 'APEX — Motorsport', template: '%s · APEX Motorsport' },
   description: 'Pilih mobil impianmu dan bersiaplah untuk balapan.',
   applicationName: 'APEX Motorsport',
-  appleWebApp: { capable: true, title: 'APEX', statusBarStyle: 'black-translucent' },
+  appleWebApp: {
+    capable: true, title: 'APEX', statusBarStyle: 'black-translucent',
+    // Gambar saat aplikasi dibuka di iPhone/iPad; tanpa ini layarnya putih sebentar. Dibuat scripts/build_ios_splash.py.
+    startupImage: IOS_SCREENS.map(([width, height, ratio]) => ({
+      url: `/icons/ios/${width * ratio}x${height * ratio}.png`,
+      media: `screen and (device-width: ${width}px) and (device-height: ${height}px) and (-webkit-device-pixel-ratio: ${ratio}) and (orientation: portrait)`,
+    })),
+  },
+  // iPhone dengan iOS lama hanya mengenal nama lama ini; tanpa ini ikonnya membuka Safari biasa, bukan layar penuh.
+  other: { 'apple-mobile-web-app-capable': 'yes' },
   icons: { apple: '/icons/apple-touch-icon.png' },
   formatDetection: { telephone: false },
 };

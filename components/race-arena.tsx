@@ -503,7 +503,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
               {hud.results.map((result, i) => (
                 <li key={`${result.driver}-${result.car}`} className={result.you ? 'you' : ''}>
                   <b>{i + 1}</b>
-                  <span><bdi data-no-translate>{result.driver}</bdi>{result.you && ' · Kamu'}<small>{result.car}</small></span>
+                  <span><i className="result-name"><bdi data-no-translate>{result.driver}</bdi>{result.you && ' · Kamu'}</i><small>{result.car}</small></span>
                   <time>{clock(result.time)}</time>
                 </li>
               ))}

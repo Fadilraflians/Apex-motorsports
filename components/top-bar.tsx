@@ -20,9 +20,8 @@ const pages = [
 export default function TopBar() {
   const path = usePathname();
   const { sound, music, update, updateMusic, driver, autoGas, autoSteer, steerMode, language } = useGame();
-  const { canInstall, ios, android, inApp, installed, install } = useInstall();
+  const { canInstall, mobile, installed, install } = useInstall();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [installHelp, setInstallHelp] = useState(false);
   // Tombol mode landscape: hanya HP di browser yang punya layar penuh (Android). iPhone sudah diputar otomatis.
   const [canLandscape, setCanLandscape] = useState(false);
   const [landscapeOn, setLandscapeOn] = useState(false);
@@ -92,6 +91,13 @@ export default function TopBar() {
         ))}
       </nav>
       <div className="top-tools" ref={settings}>
+        {/* HP: selalu ada (iPhone tidak pernah menawarkan sendiri). Laptop: bila browser bisa memasang langsung. */}
+        {!installed && (mobile || canInstall) && (
+          <button className="install-pill" onClick={install} aria-label="Pasang aplikasi">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" /></svg>
+            <span>Pasang</span>
+          </button>
+        )}
         <button
           className="settings-toggle"
           aria-label="Pengaturan"
@@ -150,29 +156,9 @@ export default function TopBar() {
         {!installed && (
           <>
             <b className="settings-title">Aplikasi</b>
-            <button
-              className="settings-row install"
-              aria-expanded={canInstall ? undefined : installHelp}
-              onClick={() => {
-                if (canInstall) {
-                  setSettingsOpen(false);
-                  install();
-                } else setInstallHelp(open => !open);
-              }}
-            >
+            <button className="settings-row install" onClick={() => { setSettingsOpen(false); install(); }}>
               <span aria-hidden="true">⤓</span> Pasang aplikasi
             </button>
-            {!canInstall && installHelp && (
-              <p className="settings-note">
-                {inApp
-                  ? 'Buka halaman ini di Chrome atau Safari untuk memasang aplikasinya (browser bawaan aplikasi chat tidak bisa memasang).'
-                  : ios
-                    ? 'Di iPhone/iPad: buka di Safari, ketuk Bagikan lalu “Tambah ke Layar Utama”.'
-                    : android
-                      ? 'Di Android: buka menu browser (⋮) lalu pilih “Instal aplikasi” atau “Tambahkan ke layar utama”.'
-                      : 'Di Chrome atau Edge: klik ikon pasang di ujung kanan bilah alamat, atau menu (⋮) → “Instal APEX”.'}
-              </p>
-            )}
           </>
         )}
         </div>

@@ -1,41 +1,52 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import InstallGuide, { type InstallBrowser } from './install-guide';
 
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> };
 type Install = {
-  /** Browser menawarkan tombol pasang (Chrome/Edge/Samsung Internet di Android dan desktop). */
+  /** Browser menawarkan pemasangan langsung (Chrome/Edge/Samsung Internet di Android dan desktop). */
   canInstall: boolean;
-  /** iPhone/iPad di Safari: dipasang lewat Bagikan → Tambah ke Layar Utama. */
-  ios: boolean;
-  /** HP Android tanpa tawaran otomatis: pasang lewat menu browser (⋮ → Instal aplikasi). */
-  android: boolean;
-  /** Dibuka di browser bawaan aplikasi lain (WhatsApp, Instagram, dll.) yang tidak bisa memasang aplikasi. */
-  inApp: boolean;
+  /** HP atau tablet: tombol pasang selalu ditampilkan. */
+  mobile: boolean;
   /** Sedang berjalan sebagai aplikasi terpasang. */
   installed: boolean;
-  install: () => Promise<void>;
+  /** Memasang langsung bila bisa; kalau tidak (iPhone, browser dalam aplikasi lain) membuka panduan bergambar. */
+  install: () => void;
 };
 
-const InstallContext = createContext<Install>({ canInstall: false, ios: false, android: false, inApp: false, installed: false, install: async () => {} });
+const InstallContext = createContext<Install>({ canInstall: false, mobile: false, installed: false, install: () => {} });
 
-/** Mendaftarkan service worker (hanya build produksi) dan menangkap tawaran pasang aplikasi. */
+function readBrowser(): InstallBrowser {
+  const ua = navigator.userAgent;
+  // iPadOS mengaku sebagai Mac; bedanya layar sentuh.
+  const ipad = /ipad/i.test(ua) || (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  const ios = ipad || /iphone|ipod/i.test(ua);
+  const other = /crios|fxios|edgios|opt\/|duckduckgo/i.test(ua);
+  const chat = /FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|TikTok|musical_ly|BytedanceWebview|Snapchat|Twitter|LinkedInApp|; wv\)/i.test(ua);
+  return {
+    target: ios ? 'ios' : /android/i.test(ua) ? 'android' : 'desktop',
+    safari: ios && !other,
+    ipad,
+    // Tampilan web di dalam aplikasi iPhone tidak menyebut "Safari/" di identitasnya.
+    inApp: chat || (ios && !other && !/safari\//i.test(ua)),
+  };
+}
+
+/** Mendaftarkan service worker (hanya build produksi), menangkap tawaran pasang, dan menampilkan panduan pasang. */
 export function PwaProvider({ children }: { children: React.ReactNode }) {
   const [prompt, setPrompt] = useState<InstallPrompt | null>(null);
   const [installed, setInstalled] = useState(false);
-  const [ios, setIos] = useState(false);
-  const [android, setAndroid] = useState(false);
-  const [inApp, setInApp] = useState(false);
+  const [browser, setBrowser] = useState<InstallBrowser | null>(null);
+  const [guide, setGuide] = useState(false);
 
   useEffect(() => {
-    const standalone = window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches
+    // Layar penuh biasa (tombol layar penuh saat balapan) juga cocok dengan display-mode: fullscreen.
+    const standalone = window.matchMedia('(display-mode: standalone)').matches
+      || (window.matchMedia('(display-mode: fullscreen)').matches && !document.fullscreenElement)
       || (navigator as Navigator & { standalone?: boolean }).standalone === true;
     setInstalled(standalone);
-    const ua = navigator.userAgent;
-    const embedded = /FBAN|FBAV|Instagram|Line\/|WhatsApp|TikTok|musical_ly|; wv\)/i.test(ua);
-    setInApp(!standalone && embedded);
-    setIos(!standalone && !embedded && /iphone|ipad|ipod/i.test(ua) && !/crios|fxios|edgios/i.test(ua));
-    setAndroid(!standalone && !embedded && /android/i.test(ua));
+    setBrowser(readBrowser());
 
     const early = () => {
       const caught = (window as Window & { __apexInstall?: InstallPrompt }).__apexInstall;
@@ -49,6 +60,7 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     const done = () => {
       setInstalled(true);
       setPrompt(null);
+      setGuide(false);
     };
     window.addEventListener('beforeinstallprompt', offer);
     window.addEventListener('appinstalled', done);
@@ -64,18 +76,29 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const install = useCallback(async () => {
+  const ask = useCallback(async () => {
     if (!prompt) return;
-    await prompt.prompt();
-    const choice = await prompt.userChoice.catch(() => null);
-    if (choice?.outcome === 'accepted') setInstalled(true);
+    try {
+      await prompt.prompt();
+      const choice = await prompt.userChoice;
+      if (choice.outcome === 'accepted') setInstalled(true);
+    } catch {
+      // Tawaran sudah pernah dipakai: panduan tetap bisa dibuka.
+      setGuide(true);
+    }
     setPrompt(null);
     (window as Window & { __apexInstall?: InstallPrompt }).__apexInstall = undefined;
   }, [prompt]);
+  const install = useCallback(() => {
+    if (prompt) void ask();
+    else setGuide(true);
+  }, [prompt, ask]);
+  const closeGuide = useCallback(() => setGuide(false), []);
 
   return (
-    <InstallContext.Provider value={{ canInstall: prompt !== null && !installed, ios, android: android && prompt === null && !installed, inApp, installed, install }}>
+    <InstallContext.Provider value={{ canInstall: prompt !== null && !installed, mobile: browser !== null && browser.target !== 'desktop', installed, install }}>
       {children}
+      {guide && browser && <InstallGuide browser={browser} onInstall={prompt ? () => void ask() : null} onClose={closeGuide} />}
     </InstallContext.Provider>
   );
 }

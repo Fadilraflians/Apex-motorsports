@@ -1,0 +1,71 @@
+/* Panduan pasang aplikasi. Berada di luar <body> (lihat install-guide.tsx): huruf dan warna diatur ulang di sini,
+   dan ukuran memakai container query karena @media ditulis ulang oleh force-landscape.tsx. */
+.guide {
+  position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; container: guide / size; overflow: hidden;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: rgba(3, 3, 5, .78); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); animation: sheet-fade .28s ease both;
+  color: var(--text); font: 14px/1.55 var(--sans); -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%;
+}
+.guide-box {
+  display: grid; grid-template-rows: auto auto minmax(0, 1fr); width: min(460px, 100%); max-height: 100%; overflow: hidden; border: 1px solid var(--line-2); border-radius: 22px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .04), transparent 40%), var(--surface); box-shadow: 0 50px 120px rgba(0, 0, 0, .7); animation: sheet-rise .45s var(--ease) both;
+}
+.guide-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 18px 18px 14px; }
+.guide-head img { border-radius: 13px; box-shadow: 0 0 0 1px var(--line-2), 0 10px 26px rgba(0, 0, 0, .5); }
+.guide-head div { display: grid; gap: 4px; }
+.guide-head b { font: 700 17px/1.2 var(--display); text-transform: uppercase; }
+.guide-head small { font-size: 12px; color: var(--muted); }
+.guide-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 0 18px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: rgba(0, 0, 0, .35); }
+.guide-tabs button { min-height: 36px; padding: 6px 4px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: 600 12px var(--head); letter-spacing: .04em; cursor: pointer; }
+.guide-tabs button[aria-selected="true"] { background: rgba(215, 180, 114, .16); color: var(--gold-hi); }
+.guide-body { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 16px 18px 20px; overflow-y: auto; overscroll-behavior: contain; }
+.guide-steps { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.guide-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .022); }
+.guide-steps i { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 13px; background: #f3f3f6; color: #0a7aff; }
+.guide-steps svg path[d^="M12 5v"] { stroke-width: 3.6; }
+.guide-steps svg { width: 27px; height: 27px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.guide-steps span { display: grid; gap: 3px; }
+.guide-steps b { font: 600 15px/1.3 var(--head); }
+.guide-steps small { font-size: 12.5px; line-height: 1.45; color: var(--soft); }
+.guide-note { margin: 0; font-size: 12px; color: var(--muted); }
+.guide-note button { padding: 0; border: 0; background: none; color: var(--gold-hi); font: 600 13px var(--head); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.guide-alert { padding: 14px; border: 1px solid var(--gold-line); border-radius: 14px; background: rgba(215, 180, 114, .08); }
+.guide-alert b { font: 600 15px var(--head); color: var(--gold-hi); }
+.guide-alert p { margin: 4px 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--soft); }
+.guide-alert div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.guide .button { min-height: 44px; padding: 8px 12px; font-size: 11px; letter-spacing: .1em; white-space: nowrap; }
+.guide-now { width: 100%; }
+
+/* HP mendatar: langkah berjajar ke samping supaya terlihat semua tanpa menggulir. */
+@container guide (max-height: 440px) and (min-width: 560px) {
+  .guide-box { width: min(760px, 100%); border-radius: 16px; }
+  .guide-head { padding: 10px 14px 8px; gap: 10px; }
+  .guide-head img { width: 34px; height: 34px; border-radius: 9px; }
+  .guide-head b { font-size: 13px; }
+  .guide-tabs { margin: 0 14px; }
+  .guide-tabs button { min-height: 28px; padding: 3px; }
+  .guide-body { gap: 9px; padding: 10px 14px 12px; }
+  .guide-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .guide-steps li { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; padding: 10px; }
+  .guide-steps i { width: 34px; height: 34px; border-radius: 10px; }
+  .guide-steps svg { width: 20px; height: 20px; }
+  .guide-steps b { font-size: 13px; }
+  .guide-steps small { font-size: 11px; }
+}
+@media (prefers-reduced-motion: reduce) { .guide, .guide-box { animation: none; } }
+
+/* ---------- Tombol pasang di bar atas ---------- */
+.install-pill {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 15px 6px 11px; border: 1px solid var(--gold-line); border-radius: 999px; background: rgba(215, 180, 114, .08);
+  color: var(--gold-hi); font: 600 11px var(--head); letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; cursor: pointer; transition: background .25s, border-color .25s;
+}
+.install-pill:hover { border-color: var(--gold); background: rgba(215, 180, 114, .16); }
+.install-pill svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 1000px) { .top-tools .install-pill { padding: 6px 9px; } .install-pill span { display: none; } }
+@media (max-width: 760px) { .top-tools .install-pill { padding: 6px 13px 6px 10px; } .install-pill span { display: inline; } }
+@media (max-height: 500px) {
+  .top-tools .install-pill { gap: 6px; min-height: 30px; padding: 4px 10px 4px 8px; font-size: 9px; letter-spacing: .08em; }
+  .install-pill span { display: inline; }
+  .install-pill svg { width: 14px; height: 14px; }
+}
+@media (max-height: 500px) and (max-width: 640px) { .install-pill span { display: none; } }

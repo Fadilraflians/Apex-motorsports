@@ -35,6 +35,11 @@
   --cond: 'Saira Condensed', 'Saira', sans-serif;
   --sans: 'Manrope', 'Inter', Arial, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, monospace;
+  /* Tepi layar yang tertutup poni atau garis beranda iPhone. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
   color-scheme: dark;
 }
 
@@ -457,7 +462,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .showroom:fullscreen .showroom-title h2 { font-size: clamp(28px, 3.6vw, 60px); }
 .showroom:fullscreen .showroom-controls { top: 32px; right: 4vw; }
 .showroom:fullscreen .showroom-hint { bottom: 100px; }
-.showroom:fullscreen .showroom-bar { left: 4vw; right: 4vw; bottom: max(26px, env(safe-area-inset-bottom)); }
+.showroom:fullscreen .showroom-bar { left: 4vw; right: 4vw; bottom: max(26px, var(--safe-bottom)); }
 
 /* ---------- Halaman sirkuit ---------- */
 .circuits {
@@ -780,7 +785,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .loading-keys kbd { padding: 1px 7px; border-radius: 6px; border: 1px solid var(--line-2); font: 500 10px var(--mono); color: var(--gold-hi); }
 
 /* Panel jeda & hasil */
-.arena-panel { place-items: start center; padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); background: radial-gradient(ellipse at center, rgba(5, 5, 7, .55), rgba(5, 5, 7, .88)); backdrop-filter: blur(14px) saturate(120%); -webkit-backdrop-filter: blur(14px) saturate(120%); animation: fade-in .35s var(--ease); }
+.arena-panel { place-items: start center; padding: max(20px, var(--safe-top)) max(20px, var(--safe-right)) max(20px, var(--safe-bottom)) max(20px, var(--safe-left)); background: radial-gradient(ellipse at center, rgba(5, 5, 7, .55), rgba(5, 5, 7, .88)); backdrop-filter: blur(14px) saturate(120%); -webkit-backdrop-filter: blur(14px) saturate(120%); animation: fade-in .35s var(--ease); }
 @keyframes fade-in { from { opacity: 0; } }
 .arena-panel > div {
   position: relative; width: min(460px, 100%); display: grid; gap: 10px; margin-block: auto; padding: 34px 32px 30px; border-radius: 24px;
@@ -869,29 +874,29 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 /* ---------- HUD balapan di HP ---------- */
 /* Potret: tombol sentuh di bawah, kamera/AUTO/jeda di atas tombol kemudi, spidometer di atas Gas/Rem. */
 @media (pointer: coarse) and (max-width: 640px) and (orientation: portrait) {
-  .hud-place { top: calc(10px + env(safe-area-inset-top)); }
-  .hud-right { top: calc(10px + env(safe-area-inset-top)); }
-  .hud-touch { left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); }
+  .hud-place { top: calc(10px + var(--safe-top)); }
+  .hud-right { top: calc(10px + var(--safe-top)); }
+  .hud-touch { left: 12px; right: 12px; bottom: calc(14px + var(--safe-bottom)); }
   .hud-touch div { gap: 8px; }
   .hud-touch button { width: 70px; height: 70px; font-size: 11px; }
-  .hud-tools { left: 12px; bottom: calc(96px + env(safe-area-inset-bottom)); transform: none; gap: 6px; }
+  .hud-tools { left: 12px; bottom: calc(96px + var(--safe-bottom)); transform: none; gap: 6px; }
   .hud-tool-touch { min-width: 42px; height: 42px; }
-  .hud-speed { right: 10px; bottom: calc(94px + env(safe-area-inset-bottom)); width: 128px; }
+  .hud-speed { right: 10px; bottom: calc(94px + var(--safe-bottom)); width: 128px; }
   .hud-shift { display: none; }
-  .hud-autopilot { left: 10px; top: calc(74px + env(safe-area-inset-top)); transform: none; padding: 4px 10px; font-size: 8px; letter-spacing: .2em; }
+  .hud-autopilot { left: 10px; top: calc(74px + var(--safe-top)); transform: none; padding: 4px 10px; font-size: 8px; letter-spacing: .2em; }
   .hud-camera { top: 42%; bottom: auto; }
   .hud-go { font-size: 76px; }
 }
 /* Landscape (cara utama main di HP): semua dipadatkan; spidometer di kanan atas pedal agar mobil tidak tertutup. */
 @media (max-height: 500px) and (orientation: landscape) {
-  .hud-place { top: 8px; left: max(10px, env(safe-area-inset-left)); border-radius: 12px; }
+  .hud-place { top: 8px; left: max(10px, var(--safe-left)); border-radius: 12px; }
   .hud-pos, .hud-lap { min-width: 0; padding: 5px 12px 6px; }
   .hud-pos::before { top: 8px; bottom: 8px; }
   .hud-place b { font-size: 26px; }
   .hud-lap b { font-size: 20px; }
   .hud-place small { font-size: 12px; }
   .hud-lap-bar { margin-top: 4px; }
-  .hud-right { top: 8px; right: max(10px, env(safe-area-inset-right)); gap: 6px; }
+  .hud-right { top: 8px; right: max(10px, var(--safe-right)); gap: 6px; }
   .hud-times { width: 148px; padding: 2px 0; border-radius: 12px; }
   .hud-times > div { padding: 2px 10px; }
   .hud-times dd { font-size: 12px; }
@@ -902,7 +907,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .hud-minimap figcaption { display: none; }
   .hud-shift { top: auto; bottom: 12px; padding: 5px 9px; gap: 4px; }
   .hud-shift i { width: 7px; height: 7px; }
-  .hud-speed { width: 108px; right: max(12px, env(safe-area-inset-right)); bottom: 10px; }
+  .hud-speed { width: 108px; right: max(12px, var(--safe-right)); bottom: 10px; }
   .hud-kmh b { font-size: 36px; }
   .hud-kmh span { display: none; }
   .hud-gear { width: 30px; height: 30px; }
@@ -921,7 +926,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .arena-panel > div:not(.results > div) { width: min(660px, 100%); }
   .arena-settings { grid-template-columns: 1fr 1fr; }
   .arena-settings button { padding: 10px 14px; }
-  .arena-loading > div { gap: 8px; padding: 20px max(24px, env(safe-area-inset-left)) 18px; }
+  .arena-loading > div { gap: 8px; padding: 20px max(24px, var(--safe-left)) 18px; }
   .results > div { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; padding: 14px 16px; width: min(900px, 100%); }
   .podium-view { min-height: 0; height: calc(100dvh - 48px); max-height: 360px; }
   .results-info { gap: 6px; }
@@ -942,11 +947,11 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .loading-keys { display: none; }
 }
 @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
-  .hud-touch { left: max(14px, env(safe-area-inset-left)); right: max(14px, env(safe-area-inset-right)); bottom: 12px; }
+  .hud-touch { left: max(14px, var(--safe-left)); right: max(14px, var(--safe-right)); bottom: 12px; }
   .hud-touch div { gap: 10px; }
   .hud-touch button { width: 70px; height: 70px; font-size: 11px; }
   .hud-tools { top: 8px; bottom: auto; gap: 6px; }
-  .hud-speed { width: 100px; right: max(30px, env(safe-area-inset-right)); bottom: 90px; }
+  .hud-speed { width: 100px; right: max(30px, var(--safe-right)); bottom: 90px; }
   .hud-tool-touch { min-width: 38px; height: 38px; padding: 0 10px; }
 }
 
@@ -981,11 +986,11 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 /* ---------- Ponsel ---------- */
 @media (max-width: 640px) {
   /* Bar atas tipis + bilah tab di bawah (mudah dijangkau jempol, seperti aplikasi). */
-  :root { --top: calc(60px + env(safe-area-inset-top)); --tabs: calc(62px + env(safe-area-inset-bottom)); --gap: 10px; --radius: 16px; }
+  :root { --top: calc(60px + var(--safe-top)); --tabs: calc(62px + var(--safe-bottom)); --gap: 10px; --radius: 16px; }
   body { padding-bottom: var(--tabs); }
   .page { min-height: calc(100dvh - var(--top) - var(--tabs)); }
   .topbar {
-    grid-template-columns: 1fr auto; gap: 0; padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+    grid-template-columns: 1fr auto; gap: 0; padding: var(--safe-top) max(16px, var(--safe-right)) 0 max(16px, var(--safe-left));
     background: rgba(5, 5, 7, .96); backdrop-filter: none; -webkit-backdrop-filter: none;
   }
   .brand { gap: 10px; }
@@ -997,7 +1002,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .profile-avatar { width: 34px; height: 34px; }
   .top-nav {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; justify-self: stretch; height: var(--tabs); gap: 0;
-    padding: 0 max(6px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px, env(safe-area-inset-left));
+    padding: 0 max(6px, var(--safe-right)) var(--safe-bottom) max(6px, var(--safe-left));
     border-top: 1px solid var(--line); background: linear-gradient(180deg, rgba(12, 12, 16, .97), rgba(5, 5, 7, .99));
     box-shadow: 0 -18px 40px rgba(0, 0, 0, .5);
   }
@@ -1243,7 +1248,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   }
   .app-splash-name span { display: block; margin-top: 10px; font: 500 clamp(9px, 1.6vmin, 12px) var(--mono); letter-spacing: .62em; color: var(--gold); }
   .app-splash-foot {
-    position: absolute; left: 50%; bottom: max(28px, calc(env(safe-area-inset-bottom) + 18px)); translate: -50% 0;
+    position: absolute; left: 50%; bottom: max(28px, calc(var(--safe-bottom) + 18px)); translate: -50% 0;
     width: min(520px, 70vw); animation: splash-rise 1s .4s var(--ease) both;
   }
   .app-splash-bar { position: relative; height: 4px; background: rgba(255, 255, 255, .07); border-radius: 4px; overflow: hidden; }
@@ -1299,7 +1304,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 
 /* ===== HP mendatar (landscape): setiap halaman pas satu layar, tanpa gulir halaman ===== */
 @media (orientation: landscape) and (max-height: 500px) {
-  :root { --top: 46px; --tabs: 0px; --gap: 8px; --radius: 14px; --side: max(10px, env(safe-area-inset-left)); --side-r: max(10px, env(safe-area-inset-right)); }
+  :root { --top: 46px; --tabs: 0px; --gap: 8px; --radius: 14px; --side: max(10px, var(--safe-left)); --side-r: max(10px, var(--safe-right)); }
   html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
   body { padding-bottom: 0; }
   .page { height: calc(100dvh - var(--top)); min-height: 0; overflow: hidden; }
@@ -1338,7 +1343,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
       linear-gradient(90deg, #050507 6%, rgba(5, 5, 7, .9) 34%, rgba(5, 5, 7, .45) 60%, rgba(5, 5, 7, .2) 100%),
       linear-gradient(0deg, #050507 2%, transparent 40%, rgba(5, 5, 7, .55) 100%);
   }
-  .home-menu { justify-content: center; max-width: none; padding: 8px 0 8px var(--side); padding-left: max(18px, env(safe-area-inset-left)); }
+  .home-menu { justify-content: center; max-width: none; padding: 8px 0 8px var(--side); padding-left: max(18px, var(--safe-left)); }
   .home h1 { margin: 8px 0 4px; font-size: clamp(22px, 7.4vh, 34px); }
   .lead, .home-count { display: none; }
   .menu-list { margin: 6px 0 0; gap: 0; }
@@ -1569,7 +1574,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 
 /* Layar muat balapan di HP tegak: judul sirkuit tidak memenuhi layar. */
 @media (max-width: 640px) and (orientation: portrait) {
-  .arena-loading > div { gap: 10px; padding: 24px 22px calc(28px + env(safe-area-inset-bottom)); }
+  .arena-loading > div { gap: 10px; padding: 24px 22px calc(28px + var(--safe-bottom)); }
   .arena-loading h2 { font-size: clamp(20px, 6.4vw, 26px); line-height: 1.1; }
   .arena-loading .eyebrow { font-size: 8.5px; letter-spacing: .2em; }
   .arena-loading [role="status"] { font-size: 9px; letter-spacing: .2em; }
@@ -1709,12 +1714,12 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .gyro-steer.missing { max-width: 150px; padding: 10px 12px; font: 500 10px var(--mono); line-height: 1.4; }
 
 @media (max-width: 720px), (max-height: 500px) and (orientation: landscape) {
-  .hud-gaps { top: 64px; left: max(10px, env(safe-area-inset-left)); width: 176px; gap: 4px; }
+  .hud-gaps { top: 64px; left: max(10px, var(--safe-left)); width: 176px; gap: 4px; }
   .hud-gap { padding: 4px 9px 5px 11px; border-radius: 9px; column-gap: 8px; }
   .hud-gap em { font-size: 6.5px; letter-spacing: .18em; }
   .hud-gap span { font-size: 11px !important; }
   .hud-gap b { font-size: 15px; }
-  .hud-standings { top: 150px; left: max(10px, env(safe-area-inset-left)); }
+  .hud-standings { top: 150px; left: max(10px, var(--safe-left)); }
   .hud-standings-panel { width: 196px; max-height: calc(100vh - 306px); max-height: calc(100dvh - 306px); border-radius: 11px; }
   .hud-standings-panel header { padding: 6px 10px 5px; font-size: 7.5px; }
   .hud-standings-panel li { grid-template-columns: 19px 3px minmax(0, 1fr) auto; gap: 6px; padding: 2px 9px 2px 7px; }
@@ -1729,10 +1734,10 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .screen-wheel { width: 138px; height: 131px; }
 }
 @media (pointer: coarse) and (max-width: 640px) and (orientation: portrait) {
-  .hud-gaps { top: calc(70px + env(safe-area-inset-top)); }
-  .hud-standings { top: calc(156px + env(safe-area-inset-top)); }
+  .hud-gaps { top: calc(70px + var(--safe-top)); }
+  .hud-standings { top: calc(156px + var(--safe-top)); }
   .hud-standings-panel { max-height: calc(100vh - 360px); max-height: calc(100dvh - 360px); }
-  .hud-autopilot { top: auto; bottom: calc(150px + env(safe-area-inset-bottom)); }
+  .hud-autopilot { top: auto; bottom: calc(150px + var(--safe-bottom)); }
 }
 
 /* ===== HP dipegang tegak: halaman diputar 90° agar tetap mendatar (lihat components/force-landscape.tsx) ===== */
@@ -1743,10 +1748,15 @@ html.force-landscape body {
   transform-origin: 0 0; transform: translateY(var(--landscape-w, 100vh)) rotate(-90deg);
 }
 html.force-landscape .app-rotate { display: none !important; }
+/* Halaman diputar: poni iPhone (atas layar) jatuh di sisi kanan halaman, garis beranda di sisi kiri. */
+html.force-landscape {
+  --safe-top: env(safe-area-inset-left, 0px); --safe-right: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-right, 0px); --safe-left: env(safe-area-inset-bottom, 0px);
+}
 @media (max-height: 500px) {
   .app-splash-core { margin-top: -40px; }
   .app-splash-gauge { width: clamp(130px, 40vmin, 180px); }
-  .app-splash-foot { bottom: max(14px, calc(env(safe-area-inset-bottom) + 10px)); }
+  .app-splash-foot { bottom: max(14px, calc(var(--safe-bottom) + 10px)); }
   .app-splash-tip { margin-top: 8px; }
 }
 
