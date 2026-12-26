@@ -114,6 +114,15 @@ function refine(THREE: any, source: any, limit: number) {
   return geometry;
 }
 
+/* Kepala dan leher (koordinat model). Aslinya helm melayang di atas kerah tanpa leher sama sekali. */
+// Helm diturunkan sampai bibir bawahnya menutup kerah.
+const HEAD_DROP = 0.1;
+// Poros kepala: tengah leher, di dalam kerah (bukan di belakang leher, supaya dagu tidak terangkat saat menoleh).
+const NECK = { y: 1.5, z: 0.2 };
+/* Bahu: lebar daerah lentur dan tinggi ketiak (koordinat model). */
+const SHOULDER = 0.19;
+const ARMPIT = 1.0;
+
 /** Rangka sederhana pada model berdiri; `model` = scene GLB berdiri (anak object dari createStandingDriver). */
 export function rigStanding(THREE: any, model: any) {
   // Matriks dunia induk (posisi di podium) ikut diperbarui: attach() memakainya untuk memindah potongan.
@@ -165,7 +174,7 @@ export function rigStanding(THREE: any, model: any) {
   // Sambungan antar-potongan. planar: titik di sekitar bidang sendi (sepanjang arah u) dibagi dua tulang
   // secara halus; radial: titik badan di sekitar bahu/pinggul ikut sedikit ke lengan/paha. Hasilnya kulit
   // menyatu: siku, bahu, pinggang, dan lutut menekuk tanpa celah antar-potongan.
-  type Planar = { a: any; b: any; at: any; u: any; w: number; childOnly?: boolean; parentOnly?: boolean };
+  type Planar = { a: any; b: any; at: any; u: any; w: number; childOnly?: boolean; parentOnly?: boolean; most?: number; floor?: number };
   type Radial = { owner: any; other: any; at: any; r: number };
   const planars: Planar[] = [];
   const radials: Radial[] = [];
@@ -174,8 +183,8 @@ export function rigStanding(THREE: any, model: any) {
   const width = (length: number) => Math.min(0.26, Math.max(0.07, length * 0.24));
 
   const spineAt = joint(PARTS.torso, PARTS.pelvis);
-  const neckAt = joint('Object_8', PARTS.hans);
-  if (!spineAt || !neckAt) return null;
+  if (!spineAt || !pointsOf('Object_8').length) return null;
+  const neckAt = new THREE.Vector3(0, NECK.y, NECK.z);
   const pelvisAt = spineAt.clone().setY(spineAt.y - 0.25);
   const pelvis = pivot('pelvis', model, pelvisAt);
   const spine = pivot('spine', pelvis, spineAt);
@@ -187,8 +196,8 @@ export function rigStanding(THREE: any, model: any) {
   for (const name of PARTS.head) owners.push([name, neck]);
   planars.push({ a: pelvis, b: spine, at: spineAt, u: up, w: 0.24 });
   planars.push({ a: spine, b: chest, at: chestAt, u: up, w: 0.3 });
-  // Leher: hanya kerah (badan) yang melentur ke kepala; helm tetap kaku utuh, tidak ikut melintir.
-  planars.push({ a: chest, b: neck, at: neckAt, u: up, w: 0.12, parentOnly: true });
+  // Leher: kerah dan sandaran HANS ikut melentur separuh ke kepala; helm tetap kaku utuh, tidak ikut melintir.
+  planars.push({ a: chest, b: neck, at: neckAt, u: up, w: 0.12, parentOnly: true, most: 0.45 });
 
   const arm = (key: string, [upper, lower, hand]: string[]): Arm | null => {
     const s = joint(upper, PARTS.chest) ?? joint(upper, PARTS.torso);
@@ -201,9 +210,10 @@ export function rigStanding(THREE: any, model: any) {
     owners.push([upper, shoulder], [lower, elbow], [hand, wrist]);
     const upperLength = s.distanceTo(e);
     const lowerLength = e.distanceTo(w);
-    // Bahu: hanya lengan yang dibagi ke badan; badan cukup ikut sedikit di sekitar sendi (radial).
-    planars.push({ a: chest, b: shoulder, at: s, u: e.clone().sub(s).normalize(), w: width(upperLength), childOnly: true });
-    radials.push({ owner: chest, other: shoulder, at: s, r: upperLength * 0.22 });
+    // Bahu: pangkal lengan berada di dalam bahu baju. Keduanya memakai pembagian yang sama persis menurut letak titik
+    // (dari leher ke luar-bawah), jadi bergerak bersama seperti satu kain: lengan tidak pernah menembus bahu.
+    const seam = new THREE.Vector3(Math.sign(s.x) * 0.78, -0.62, 0).normalize();
+    planars.push({ a: chest, b: shoulder, at: s, u: seam, w: SHOULDER, floor: ARMPIT });
     planars.push({ a: shoulder, b: elbow, at: e, u: w.clone().sub(e).normalize(), w: width(upperLength) });
     planars.push({ a: elbow, b: wrist, at: w, u: w.clone().sub(e).normalize(), w: width(lowerLength) * 0.6 });
     // Tengah lubang genggaman (tangan model mengepal): dari kotak batas tangan, diukur dari sisi badan.
@@ -231,6 +241,16 @@ export function rigStanding(THREE: any, model: any) {
   const arms = { P: arm('P', PARTS.armP), N: arm('N', PARTS.armN) };
   const legs = { P: leg('P', PARTS.legP), N: leg('N', PARTS.legN) };
 
+  // Ujung atas lengan aslinya menembus kain bahu di beberapa titik: dikecilkan ke arah sendi supaya selalu di dalam.
+  const tuckArm = (geometry: any, center: any) => {
+    const position = geometry.attributes.position;
+    for (let i = 0; i < position.count; i++) {
+      const share = ease((position.getY(i) - (center.y - 0.06)) / 0.14);
+      if (share <= 0) continue;
+      const shrink = 1 - 0.3 * share;
+      position.setXYZ(i, center.x + (position.getX(i) - center.x) * shrink, center.y + (position.getY(i) - center.y) * shrink, center.z + (position.getZ(i) - center.z) * shrink);
+    }
+  };
   // Pangkal paha aslinya terpotong datar dan lebih lebar dari pinggul (sudut kotak menonjol):
   // ujung atasnya dikecilkan ke sumbu paha dan dinaikkan sedikit, jadi terselip di dalam pinggul.
   const tuckThigh = (geometry: any) => {
@@ -257,9 +277,16 @@ export function rigStanding(THREE: any, model: any) {
     if (!mesh?.geometry?.attributes?.position || mesh.isSkinnedMesh) continue;
     const rigid = owner === neck;
     const moved = mesh.geometry.clone().applyMatrix4(toModel.clone().multiply(mesh.matrixWorld));
+    if (rigid) {
+      // Dagu dan leher bawah wajah dipotong datar di balik bantalan helm.
+      const face = moved.attributes.position;
+      if (name === PARTS.head[0]) for (let i = 0; i < face.count; i++) face.setY(i, Math.max(face.getY(i), 1.63));
+      moved.translate(0, -HEAD_DROP, 0);
+    }
     const geometry = rigid ? moved : refine(THREE, moved, 0.13);
     const position = geometry.attributes.position;
     if (name === PARTS.legP[0] || name === PARTS.legN[0]) tuckThigh(geometry);
+    if (name === PARTS.armP[0] || name === PARTS.armN[0]) tuckArm(geometry, owner.userData.at);
     const skinIndex = new Uint16Array(position.count * 4);
     const skinWeight = new Float32Array(position.count * 4);
     for (let i = 0; i < position.count; i++) {
@@ -269,7 +296,9 @@ export function rigStanding(THREE: any, model: any) {
         const sign = j.a === owner && !j.childOnly ? 1 : j.b === owner && !j.parentOnly ? -1 : 0;
         if (!sign) continue;
         const t = (((x - j.at.x) * j.u.x + (y - j.at.y) * j.u.y + (z - j.at.z) * j.u.z) * sign) / j.w;
-        const share = ease((t + 1) / 2);
+        let share = ease((t + 1) / 2) * (j.most ?? 1);
+        // Sisi badan di bawah ketiak tidak ikut terangkat bersama lengan.
+        if (j.floor !== undefined && sign > 0) share *= ease((y - j.floor) / 0.16);
         if (share > 0.001) parts.push([sign > 0 ? j.b : j.a, share]);
       }
       for (const j of radials) {
@@ -303,11 +332,58 @@ export function rigStanding(THREE: any, model: any) {
     model.add(body);
     skinned.push(body);
   }
+  // Leher: balaklava hitam dari dalam kerah sampai ke dalam helm, melentur bersama kepala; bantalan menutup dasar helm.
+  const cloth = new THREE.MeshStandardMaterial({ color: 0x17181c, roughness: 0.92, metalness: 0 });
+  const RINGS = 9, SIDES = 28, LOW = 1.3, HIGH = 1.66;
+  const tube: number[] = [], tubeIndex: number[] = [], tubeBones: number[] = [], tubeWeights: number[] = [];
+  for (let ring = 0; ring <= RINGS; ring++) {
+    const y = LOW + ((HIGH - LOW) * ring) / RINGS;
+    const share = ease((y - 1.38) / 0.2);
+    for (let side = 0; side <= SIDES; side++) {
+      const angle = (side / SIDES) * Math.PI * 2;
+      // Lebih ramping di dalam kerah supaya tidak menembus ritsletingnya.
+      const wide = ease((y - 1.42) / 0.16);
+      tube.push(Math.sin(angle) * (0.1 + 0.04 * wide), y, NECK.z - 0.035 * (1 - wide) + Math.cos(angle) * (0.095 + 0.055 * wide));
+      tubeBones.push(index.get(chest)!, index.get(neck)!, 0, 0);
+      tubeWeights.push(1 - share, share, 0, 0);
+      if (ring < RINGS && side < SIDES) {
+        const a = ring * (SIDES + 1) + side, b = a + SIDES + 1;
+        tubeIndex.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+    }
+  }
+  const padAt = tube.length / 3, padY = 1.605 - HEAD_DROP;
+  tube.push(0, padY + 0.02, 0.31);
+  for (let side = 0; side <= SIDES; side++) {
+    const angle = (side / SIDES) * Math.PI * 2;
+    tube.push(Math.sin(angle) * 0.262, padY, 0.31 + Math.cos(angle) * 0.29);
+    if (side < SIDES) tubeIndex.push(padAt, padAt + 2 + side, padAt + 1 + side);
+  }
+  for (let i = padAt; i < tube.length / 3; i++) {
+    tubeBones.push(index.get(neck)!, 0, 0, 0);
+    tubeWeights.push(1, 0, 0, 0);
+  }
+  const throat = new THREE.BufferGeometry();
+  throat.setAttribute('position', new THREE.Float32BufferAttribute(tube, 3));
+  throat.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(tubeBones, 4));
+  throat.setAttribute('skinWeight', new THREE.Float32BufferAttribute(tubeWeights, 4));
+  throat.setIndex(tubeIndex);
+  throat.computeVertexNormals();
+  const throatMesh = new THREE.SkinnedMesh(throat, cloth);
+  throatMesh.name = 'neck';
+  throatMesh.castShadow = throatMesh.receiveShadow = true;
+  throatMesh.frustumCulled = false;
+  model.add(throatMesh);
+  skinned.push(throatMesh);
+
   model.updateWorldMatrix(true, true);
   const skeleton = new THREE.Skeleton(bones);
   for (const body of skinned) body.bind(skeleton, body.matrixWorld);
   const tail = model.getObjectByName('ponytail');
-  if (tail) neck.attach(tail);
+  if (tail) {
+    neck.attach(tail);
+    tail.position.y -= HEAD_DROP;
+  }
   return { pelvis, spine, chest, neck, arms, legs, nodes };
 }
 
@@ -317,6 +393,7 @@ export function releaseRig(root: any) {
     if (!part.isSkinnedMesh) return;
     part.geometry.dispose();
     part.skeleton?.dispose();
+    if (part.name === 'neck') part.material.dispose();
   });
 }
 
@@ -453,6 +530,18 @@ export function createMotion(THREE: any, rig: StandingRig, clips: Clips, style: 
     }
   };
 
+  /* Badan tegap: orang yang direkam sering membungkuk dan bertumpu miring di satu kaki. Arah hadap (putaran di sumbu
+     tegak) dipakai penuh, kemiringannya hanya sebagian, dan pinggul ditahan lebih dekat ke tengah kedua kaki. */
+  const twist = Q(), tilt = Q(), still = Q();
+  const upright = (q: any, keep: number) => {
+    twist.set(0, q.y, 0, q.w);
+    if (twist.lengthSq() < 1e-8) twist.identity();
+    twist.normalize();
+    tilt.copy(q).multiply(half.copy(twist).invert());
+    if (tilt.w < 0) tilt.set(-tilt.x, -tilt.y, -tilt.z, -tilt.w);
+    q.copy(still.identity()).slerp(tilt, keep).multiply(twist);
+  };
+
   /* Pemasangan ke rangka. Semua rotasi dalam koordinat model; tulang menyimpan selisihnya terhadap induk. */
   const world = new Map<any, any>();
   const inverse = Q();
@@ -487,11 +576,32 @@ export function createMotion(THREE: any, rig: StandingRig, clips: Clips, style: 
       now.points.forEach((p, i) => p.lerpVectors(before.points[i], p, share));
     }
     const { turns, points } = now;
+    upright(turns[HIPS], 0.3);
+    upright(turns[WAIST], 0.3);
+    upright(turns[CHEST], 0.28);
+    upright(turns[HEAD], 0.55);
+    const middleX = (points[1].x + points[2].x) / 2, middleZ = (points[1].z + points[2].z) / 2;
+    points[0].x = middleX + (points[0].x - middleX) * 0.25;
+    points[0].z = middleZ + (points[0].z - middleZ) * 0.6;
 
     // Badan: pinggul, pinggang, dada, kepala (helm menoleh sedikit lebih kecil daripada rekaman, kerahnya tebal).
     apply(rig.pelvis, null, turns[HIPS]);
     offset.copy(hipsAt).sub(at(rig.pelvis)).applyQuaternion(turns[HIPS]);
-    rig.pelvis.position.set(hipsAt.x + points[0].x * size, ankleY + points[0].y * size, hipsAt.z + points[0].z * size).sub(offset);
+    // Lutut hampir lurus: pinggul dinaikkan sampai kaki yang menapak terentang (orang yang direkam berdiri agak menekuk).
+    let height = points[0].y;
+    if (legs.length === 2) {
+      const stretch = legs.map(({ leg, point, thigh, shin }) => {
+        hip.copy(at(leg.hip)).sub(hipsAt).applyQuaternion(turns[HIPS]);
+        const x = hip.x + (points[0].x - points[point].x) * size, z = hip.z + (points[0].z - points[point].z) * size;
+        const full = (thigh + shin) * 0.998;
+        return points[point].y + (Math.sqrt(Math.max(0, full * full - x * x - z * z)) - hip.y) / size;
+      });
+      // Batas bawah yang halus dari kedua kaki (tidak meloncat saat tumpuan berpindah).
+      const [a, b] = stretch, gap = Math.abs(a - b), soft = 0.02;
+      const reach = Math.min(a, b) - (gap < soft ? (soft - gap) ** 2 / (4 * soft) : 0);
+      height += (reach - height) * 0.95;
+    }
+    rig.pelvis.position.set(hipsAt.x + points[0].x * size, ankleY + height * size, hipsAt.z + points[0].z * size).sub(offset);
     apply(rig.spine, rig.pelvis, turns[WAIST]);
     apply(rig.chest, rig.spine, turns[CHEST]);
     apply(rig.neck, rig.chest, goal.copy(turns[CHEST]).slerp(turns[HEAD], 0.88));

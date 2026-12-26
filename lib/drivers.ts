@@ -32,7 +32,7 @@ export const drivers: Driver[] = [
     id: 'rosso', name: 'Marco Valen', short: 'M. Valen', gender: 'putra', nation: 'ITA', number: 16,
     livery: 'Rosso Corsa', style: 'Agresif di pengereman',
     bio: 'Juara karting Eropa yang dikenal berani menyalip di ujung pengereman.',
-    suit: '#d0121f', accent: '#f4f4f4', glove: '#1b2c6b', build: { width: 1, height: 1 }, textures: null,
+    suit: '#d0121f', accent: '#f4f4f4', glove: '#1b2c6b', build: { width: 1, height: 1 }, textures: 'rosso',
   },
   {
     id: 'azzurro', name: 'Sienna Hart', short: 'S. Hart', gender: 'putri', nation: 'GBR', number: 7,

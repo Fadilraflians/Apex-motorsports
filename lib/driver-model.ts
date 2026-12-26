@@ -66,7 +66,7 @@ function liveryMaterials(THREE: any, base: any, driver: Driver) {
         const slot = SLOTS[material.name];
         if (!slot) return;
         const copy = material.clone();
-        copy.map = await loadTexture(THREE, `/models/drivers/${name}-${slot}.webp?v=1`);
+        copy.map = await loadTexture(THREE, `/models/drivers/${name}-${slot}.webp?v=2`);
         swap.set(material, copy);
       }));
       return swap;
