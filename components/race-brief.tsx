@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DIFFICULTIES, LAP_CHOICES, RACER_CHOICES, WEATHERS, weatherIcon } from '@/lib/game-data';
+import { onSavingGpu } from '@/lib/weak-gpu';
 import CarViewer from './car-viewer';
 import Flag from './flag';
 import { useGame } from './game-state';
@@ -12,6 +13,8 @@ import { TrackMap, TrackPhoto } from './track-art';
 export default function RaceBrief() {
   const { ready, car, color, track, driver, laps, weather, customWeather, difficulty, graphics, racers, showDriver, update } = useGame();
   const [race, setRace] = useState(false);
+  const [savingGpu, setSavingGpu] = useState(false);
+  useEffect(() => setSavingGpu(onSavingGpu()), []);
   const distance = (parseFloat(track.length) * laps).toFixed(2);
   const weatherName = (id: string) => WEATHERS.find(item => item.id === id)?.label ?? id.toLowerCase();
   const startRace = () => {
@@ -116,7 +119,8 @@ export default function RaceBrief() {
             <button aria-pressed={graphics === 'STANDAR'} onClick={() => update({ graphics: 'STANDAR' })}>Standar</button>
             <button aria-pressed={graphics === 'ULTRA'} onClick={() => update({ graphics: 'ULTRA' })}>Ultra</button>
           </div>
-          <p className="race-option-note">{graphics === 'ULTRA' ? 'Resolusi lebih tinggi, anti-aliasing, dan pantulan lebih tajam. Butuh GPU kuat.' : 'Ringan dan lancar di semua perangkat.'}</p>
+          <p className="race-option-note">{graphics === 'ULTRA' ? 'Digambar sampai 8K lalu dirapatkan, dengan pantulan lebih tajam. Butuh GPU kuat.' : 'Ringan dan lancar di semua perangkat.'}</p>
+          {savingGpu && <p className="race-option-note gpu-hint">Browser ini memakai kartu grafis hemat daya. Bila laptopmu punya NVIDIA atau AMD: Setelan Windows, Sistem, Layar, Grafis, pilih browser ini, Performa tinggi, lalu buka ulang browser.</p>}
         </div>
 
         <div className="race-option">

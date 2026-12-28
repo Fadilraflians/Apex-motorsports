@@ -19,8 +19,6 @@ const FOLIAGE = /tree|pine|bush|leaf|leaves/i;
 
 export type SurfaceOptions = { sunDir: any; sunColor: any; /** Terang matahari dan warna cakrawala, untuk kilap aspal. */ shine: number; skyColor: any; wet: boolean; night: boolean; /** 0..1: kuat bayangan matahari. */ shade: number;
   /** Foto aspal, noda, rumput, dan cakrawala (lib/race/scenery.ts). */
-  /** Ada MSAA: daun, pagar, dan jaring berujung halus. */
-  smooth?: boolean;
   photos: Pick<Scenery, 'tar' | 'spots' | 'turf'> & { ring: any; ringTurn: number };
   /** Bahan tepi lintasan yang beraspal sama dengan jalurnya: dibuat lebih terang supaya batasnya terbaca. */
   runoff?: RegExp;
@@ -83,7 +81,7 @@ export function createNoise(THREE: any) {
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
   texture.needsUpdate = true;
   return texture;
 }
@@ -149,6 +147,7 @@ uniform sampler2D surfSpots;   // noda dan bekas ban
 uniform sampler2D surfTurf;    // helai rumput
 uniform sampler2D surfRing;    // warna cakrawala keliling
 uniform float surfRingTurn;
+uniform float surfCrisp;       // geseran tingkat mipmap (negatif = lebih rinci)
 uniform float surfPaint;       // 1 = garis cat, 0.4 = lapangan rumput, -1 = pohon
 uniform vec4 surfTone;     // x: penguat aspal, y: penguat rumput, z: cerah rata-rata tekstur, w: penguat dedaunan
 uniform float surfWet;     // 0 kering .. 1 basah kuyup
@@ -168,6 +167,33 @@ vec2 surfRipple(vec2 p, float time) {
   float ring = sin((r - t * 0.42) * 52.0) * smoothstep(0.09, 0.0, abs(r - t * 0.42)) * (1.0 - t);
   return d / max(r, 1e-3) * ring;
 }
+`;
+
+// Tekstur dibaca setingkat lebih rinci dari biasanya: papan, pagar, dan marka di kejauhan tetap tajam. Tekstur dinding dan
+// papan yang membesar dari dekat (aslinya hanya 128-512 piksel) ditegaskan tepinya: tulisan jadi bergaris bersih, bukan kabur.
+const MAP = /* glsl */ `
+#ifdef USE_MAP
+{
+  vec4 surfRead = texture2D(map, vMapUv, surfCrisp);
+  vec2 surfSize = vec2(textureSize(map, 0)), surfAt = vMapUv * surfSize;
+  float surfZoom = 1.0 / max(max(length(dFdx(surfAt)), length(dFdy(surfAt))), 1e-4);
+  vec3 surfWall = cross(dFdx(vSurf), dFdy(vSurf));
+  if (surfZoom > 1.2 && abs(surfWall.y) < 0.6 * length(surfWall)) {
+    vec2 one = floor(surfAt - 0.5) + 0.5, f = surfAt - one, g = 1.0 - f;
+    vec2 w0 = g * g * g / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
+    vec2 low = w0 + w1, high = w2 + w3, a = (one - 1.0 + w1 / low) / surfSize, b = (one + 1.0 + w3 / high) / surfSize;
+    vec4 smoothed = (textureLod(map, a, 0.0) * low.x + textureLod(map, vec2(b.x, a.y), 0.0) * high.x) * low.y
+                  + (textureLod(map, vec2(a.x, b.y), 0.0) * low.x + textureLod(map, b, 0.0) * high.x) * high.y;
+    vec2 t = 1.1 / surfSize;
+    vec4 n = textureLod(map, vMapUv + vec2(0.0, t.y), 0.0), s = textureLod(map, vMapUv - vec2(0.0, t.y), 0.0);
+    vec4 e = textureLod(map, vMapUv + vec2(t.x, 0.0), 0.0), w = textureLod(map, vMapUv - vec2(t.x, 0.0), 0.0);
+    vec4 least = min(min(n, s), min(e, w)), most = max(max(n, s), max(e, w));
+    vec4 middle = (least + most) * 0.5;
+    surfRead = mix(surfRead, clamp(middle + (smoothed - middle) * 2.6, least, most), smoothstep(1.2, 2.4, surfZoom));
+  }
+  diffuseColor *= surfRead;
+}
+#endif
 `;
 
 // Setelah warna tekstur diketahui: kenali permukaan dan perkaya warnanya.
@@ -422,6 +448,7 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
   const { photos } = options;
 
   const uniforms: Record<string, Uniform> = {
+    surfCrisp: { value: 0 },
     surfGrit: { value: photos.tar ?? flat },
     surfSpots: { value: photos.spots ?? flat },
     surfTurf: { value: photos.turf ?? flat },
@@ -526,10 +553,6 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
       });
       material.userData = source.userData;
     }
-    if (options.smooth && material.alphaTest > 0) {
-      material.alphaToCoverage = true;
-      material.alphaTest = Math.min(material.alphaTest, 0.35);
-    }
     patched.set(source, material);
     const [r, g, b] = meanOf(source);
     const lum = Math.max(0.01, 0.2126 * r + 0.7152 * g + 0.0722 * b);
@@ -547,6 +570,7 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}`).replace('#include <project_vertex>', VERTEX);
       shader.fragmentShader = (options.wet ? '#define SURF_WET\n' : '') + (options.night ? '#define SURF_NIGHT\n' : '') + (photos.ring ? '#define SURF_RING\n' : '') + shader.fragmentShader
         .replace('#include <common>', PARS_FRAGMENT)
+        .replace('#include <map_fragment>', MAP)
         .replace('#include <alphatest_fragment>', COLOR)
         .replace('#include <roughnessmap_fragment>', ROUGHNESS)
         .replace('#include <normal_fragment_maps>', NORMAL)
@@ -588,10 +612,6 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
     const copy = material.clone();
     const { carbon, paint } = material.userData;
     const coat = paint && !(material.clearcoat > 0);
-    // Alfa gambar akhir 0 = mobil: tidak ikut diburamkan gerak kamera (lib/race/film.ts). Kaca membiarkan alfa di belakangnya.
-    if (copy.transparent && copy.blending === THREE.NormalBlending) {
-      Object.assign(copy, { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
-    }
     copy.onBeforeCompile = (shader: any) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}`).replace('#include <project_vertex>', VERTEX);
@@ -599,11 +619,10 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
         .replace('#include <common>', `#include <common>\n${SHADE_PARS}\n${MIRROR_PARS}`)
         .replace('#include <envmap_physical_pars_fragment>', mirrored(THREE))
         .replace('#include <lights_fragment_begin>', `float surfLit = surfSunlight(vSurf);\nif (surfCarShade > 0.0) surfLit *= surfCarLight(vSurf + inverseTransformDirection(normal, viewMatrix) * 0.05 + surfSunDir * 0.09);\n${lightsWithShade(THREE, 'surfLit')}`)
-        .replace('#include <opaque_fragment>', COAT)
-        .replace('#include <dithering_fragment>', copy.transparent ? '' : 'gl_FragColor.a = 0.0;');
+        .replace('#include <opaque_fragment>', COAT);
       if (carbon) weaveCarbon(shader, carbon === 'mapped');
     };
-    copy.customProgramCacheKey = () => `surface-car-${carbon ?? ''}-${!!coat}-${copy.transparent}`;
+    copy.customProgramCacheKey = () => `surface-car-${carbon ?? ''}-${!!coat}`;
     return copy;
   };
 

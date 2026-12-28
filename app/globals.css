@@ -584,6 +584,8 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .race-option-head span { font: 500 9.5px var(--mono); letter-spacing: .24em; text-transform: uppercase; color: var(--gold); }
 .race-option-head output { font: 600 12px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--text); }
 .race-option-note { font-size: 12px; line-height: 1.5; color: var(--muted); }
+/* Petunjuk kartu grafis tetap tampil di layar pendek (laptop). */
+.race-option .race-option-note.gpu-hint { display: block; color: var(--soft); }
 .race-segments { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px; border-radius: 14px; border: 1px solid var(--line); background: var(--ink); }
 .race-segments.laps { grid-template-columns: repeat(6, 1fr); }
 .race-segments.racers { grid-template-columns: repeat(7, 1fr); }

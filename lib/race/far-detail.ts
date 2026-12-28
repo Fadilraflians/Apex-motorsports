@@ -10,7 +10,7 @@ const STEPS = 2;
 const LOWEST = -5;
 const BUCKETS = 18;
 
-export function createFarDetail(THREE: any, track: any, options: { /** Ukuran terkecil yang digambar: meter per meter jarak. */ fine: number }) {
+export function createFarDetail(THREE: any, track: any) {
   const parts: { mesh: any; geometry: any; centre: any; radius: number; counts: Uint32Array; shown: number }[] = [];
   const meshes: any[] = [];
   track.traverse((mesh: any) => {
@@ -89,14 +89,14 @@ export function createFarDetail(THREE: any, track: any, options: { /** Ukuran te
   let wait = 0;
   return {
     parts: parts.length,
-    /** Diperiksa beberapa kali per detik. */
-    update(eye: any, dt: number) {
+    /** Diperiksa beberapa kali per detik. fine: ukuran terkecil yang digambar, meter per meter jarak. */
+    update(eye: any, dt: number, fine: number) {
       wait -= dt;
       if (wait > 0 && dt > 0) return;
       wait = 0.12;
       for (const part of parts) {
         const near = Math.max(0, eye.distanceTo(part.centre) - part.radius);
-        const smallest = near * options.fine;
+        const smallest = near * fine;
         const seen = part.radius * 2 > smallest * 1.6;
         if (part.mesh.visible !== seen) part.mesh.visible = seen;
         if (!seen) continue;

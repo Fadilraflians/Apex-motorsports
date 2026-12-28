@@ -224,32 +224,25 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const trackTextures = prepareTrack(THREE, track);
   const rainy = lookFor(options.weather).rain;
 
-  // MSAA hanya di Ultra: di GPU laptop ia memakan sepertiga waktu gambar. Mode Standar menghaluskan tepi di kamera film
-  // (film.ts) dan waktunya dipakai untuk resolusi yang lebih tinggi.
   const ultra = options.graphics === 'ULTRA';
-  const antialias = ultra;
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
   // HP: layarnya 2-3x lebih padat dari piksel CSS. Dulu dirender 1x lalu diperbesar (buram); sekarang sampai
   // 2x (lebih dari itu tidak terlihat bedanya di layar HP). Skala resolusi dinamis di bawah menurunkannya
   // bila GPU tidak sanggup, tapi tidak pernah di bawah 1x piksel CSS.
-  // Ultra di laptop/PC: digambar lebih besar dari layar lalu diperkecil (supersampling), tepi dan tekstur jauh
-  // lebih halus. Skala resolusi dinamis tetap menurunkannya bila GPU tidak sanggup.
+  // Laptop/PC: kanvas sama dengan resolusi asli layar. Adegannya boleh digambar lebih besar dari kanvas (sampai 8K) lalu
+  // dirapatkan, lihat maxScale di bawah.
   // Ultra di HP: sampai 3x (kepadatan layar HP kelas atas); mulainya lebih rendah, lihat startScale di bawah.
-  const pixelRatio = ultra
-    ? touchDevice
-      ? Math.min(window.devicePixelRatio || 1, 3)
-      : Math.min((window.devicePixelRatio || 1) * 1.34, 2)
-    : Math.min(window.devicePixelRatio || 1, touchDevice ? 2 : 1.5);
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, touchDevice ? (ultra ? 3 : 2) : ultra ? 2 : 1.5);
   renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = installFilm(THREE);
   // Jarak pandang sedikit di balik kabut: bagian sirkuit yang lebih jauh tidak digambar sama sekali.
   const camera = new THREE.PerspectiveCamera(62, 1, 0.4, 2200);
   // Sirkuit dipecah per petak, dan segitiga yang lebih kecil dari satu piksel di kejauhan tidak digambar.
-  const farDetail = createFarDetail(THREE, track, { fine: ultra ? 0.0011 : touchDevice ? 0.0026 : 0.0019 });
+  const farDetail = createFarDetail(THREE, track);
   const scenery = await sceneryPromise;
   const arena = createArena(THREE, renderer, track, options.weather, {
-    smooth: antialias, scenery, mirror: touchDevice ? 64 : ultra ? 256 : 128,
+    scenery, mirror: touchDevice ? 64 : ultra ? 256 : 128,
     // Shanghai: area lepas lintasan beraspal sama dengan jalurnya.
     runoff: options.trackId === 5 ? /^Prato/ : undefined,
     // Barcelona: garis putih tepi lintasannya tidak bernama garis.
@@ -466,26 +459,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   everyBody.forEach(({ group }) => group.traverse((part: any) => {
     if (part.isMesh && ![part.material].flat().some((m: any) => m?.transparent)) part.renderOrder = CAR_ORDER;
   }));
-  // Driver dan bagian lain yang bahannya belum ditandai sebagai mobil (alfa 0, lihat film.ts): tidak ikut diburamkan gerak.
-  // Bahannya disalin karena menu dan podium memakai model driver yang sama.
-  const marked = new Map<any, any>();
-  const disposePatched = disposeCarMaterials;
-  disposeCarMaterials = () => { disposePatched(); marked.forEach(copy => copy.dispose()); };
-  const patchedCars = new Set(carMaterials.values());
-  const mark = (material: any) => {
-    if (!material || material.transparent || patchedCars.has(material) || material.blending !== THREE.NormalBlending) return material;
-    if (!marked.has(material)) {
-      const copy = material.clone();
-      copy.onBeforeCompile = material.onBeforeCompile;
-      copy.customProgramCacheKey = material.customProgramCacheKey;
-      Object.assign(copy, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.ZeroFactor });
-      marked.set(material, copy);
-    }
-    return marked.get(material);
-  };
-  everyBody.forEach(({ group }) => group.traverse((part: any) => {
-    if (part.isMesh) part.material = Array.isArray(part.material) ? part.material.map(mark) : mark(part.material);
-  }));
   // Kaca kabin yang gelap atau buram menyembunyikan driver dari luar. Bahannya disalin: menu memakai model yang sama.
   const cabinGlass = new Map<any, any>();
   if (options.showDrivers) everyBody.forEach(({ group }) => group.traverse((part: any) => {
@@ -531,8 +504,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const grass = createGrass(THREE, world.scene, track, course, arena.surface, touchDevice
     ? { most: ultra ? 5000 : 2600, reach: ultra ? 40 : 28, blades: 5 }
     : { most: ultra ? 16000 : 9000, reach: ultra ? 62 : 46, blades: 7 });
+  // Skala gambar terhadap layar (lihat adaptResolution).
+  let renderScale = 1;
   const grow = (dt: number) => {
-    farDetail.update(camera.position, dt);
+    // Kira-kira 1,3 piksel pada resolusi yang sedang dipakai.
+    farDetail.update(camera.position, dt, Math.max(ultra ? 0.0005 : 0.0008, 1.55 / (renderer.domElement.height * Math.min(2, renderScale))));
     const at = player.body.group.position, reach = touchDevice ? 13 : 24;
     grass?.update(dt, at.x + Math.sin(player.heading) * reach, at.y, at.z + Math.cos(player.heading) * reach);
   };
@@ -2020,17 +1996,17 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // (warna dan tone mapping persis sama dengan biasa), area itu disalin ke tekstur, lalu direntangkan ke
   // layar penuh. Pada skala 1 adegan digambar langsung tanpa langkah tambahan.
   const gl = renderer.getContext();
-  let renderScale = 1;
   let scalable = true;
   const film = createFilm(THREE, renderer, {
-    rainy, night: arena.night, grade: arena.grade, samples: antialias ? 4 : 0,
-    shadeTaps: touchDevice ? (ultra ? 6 : 0) : ultra ? 12 : 8, blur: true,
+    rainy, night: arena.night, grade: arena.grade,
+    shadeTaps: touchDevice ? (ultra ? 6 : 0) : ultra ? 12 : 8,
     sunDir: arena.glare.dir, sunColor: arena.glare.color, sunPower: arena.glare.power,
   });
-  const draw = (dt = 0) => {
+  const draw = () => {
     // Kamera kap terpasang di luar mobil, jadi lensanya basah. (Dari kursi pengemudi tetesnya ada di kaca depan.)
     film.lens.value = rainy && cameraMode === 2 && tour <= 0 ? 1 : 0;
-    if (scalable) film.render(world.scene, camera, renderScale, dt);
+    arena.surface.uniforms.surfCrisp.value = -0.35 + Math.log2(Math.min(1, scalable ? renderScale : 1));
+    if (scalable) film.render(world.scene, camera, renderScale);
     else renderer.render(world.scene, camera);
   };
 
@@ -2111,28 +2087,24 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Resolusi menyesuaikan beban GPU, dinilai tiap setengah detik. Perubahan skala tidak mengubah ukuran
   // kanvas (lihat draw), jadi bisa sering dan halus tanpa satu bingkai pun tersendat. Naik dicoba pelan;
   // bila percobaan naik ternyata membuat lambat, skala turun lagi dan percobaan berikutnya ditunda lebih lama.
-  // Skala minimum relatif terhadap pixel ratio: paling buruk tetap 1 piksel per piksel CSS (seperti dulu).
-  const minScale = Math.min(0.6, 1 / pixelRatio);
+  // HP: paling buruk tetap 1 piksel per piksel CSS.
+  const minScale = touchDevice ? Math.max(0.55, Math.min(0.75, 1 / pixelRatio)) : 0.7;
+  // Di GPU kuat adegan digambar lebih besar dari layar: Standar sampai 1,5x, Ultra sampai 8K (7680 piksel).
+  const maxScale = () => {
+    const { width } = renderer.domElement;
+    return touchDevice ? 1 : Math.max(1, Math.min(ultra ? 4 : 1.5, (ultra ? 7680 : 3840) / width, renderer.capabilities.maxTextureSize / width));
+  };
   // HP mulai sedikit di bawah penuh lalu naik sendiri bila GPU sanggup: awal balapan tidak tersendat.
-  if (touchDevice && pixelRatio > 1.25) renderScale = Math.max(minScale, 0.75);
-  // Ultra mulai dari resolusi menengah (sekitar 1,6x piksel CSS) dan hanya naik bila bingkai tetap lancar.
-  // Laptop/PC: mulai tepat di resolusi asli layar; supersampling hanya ditambah bila bingkai tetap lancar.
-  if (ultra && touchDevice && pixelRatio > 1.6) renderScale = Math.max(minScale, Math.min(renderScale, 1.6 / pixelRatio));
-  if (ultra && !touchDevice) renderScale = Math.max(minScale, Math.min(1, (window.devicePixelRatio || 1) / pixelRatio));
-  // Rem darurat: bila resolusi sudah paling rendah tapi masih lambat, MSAA (Ultra) dilepas, lalu bayangan celah dan
-  // rumput 3D, lalu pantulan dibekukan; bila tetap lambat, bayangan
-  // mobil ikut dimatikan.
+  if (touchDevice && pixelRatio > 1.25) renderScale = Math.max(minScale, Math.min(0.75, 1.6 / pixelRatio));
+  // Rem darurat bertahap: bayangan celah, rumput 3D, pantulan dibekukan, bayangan mobil.
   let slowAtFloor = 0;
-  let extras = antialias ? 4 : 3;
+  let extras = 4;
   const dropExtras = () => {
     slowAtFloor = 0;
-    if (--extras === 3) film.plain();
-    if (extras === 2) {
-      film.shading = false;
-      if (grass) grass.mesh.visible = false;
-    }
-    if (extras > 0) return;
-    arena.surface.uniforms.surfCarShade.value = 0;
+    extras--;
+    if (extras === 3) film.shading = false;
+    if (extras === 2 && grass) grass.mesh.visible = false;
+    if (extras === 0) arena.surface.uniforms.surfCarShade.value = 0;
   };
   let perfTime = 0;
   let perfFrames = 0;
@@ -2164,15 +2136,15 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       probing = false;
       if (renderScale <= minScale + 0.001) {
         // Sedikit di bawah 60 tidak apa-apa; yang dihindari adalah balapan yang benar-benar tersendat.
-        slowAtFloor = average > 1 / 38 ? slowAtFloor + 1 : 0;
-        if (slowAtFloor >= (extras === 4 ? 4 : 12) && (extras > 1 || (extras > 0 && average > 1 / 24))) dropExtras();
+        slowAtFloor = average > 1 / 32 ? slowAtFloor + 1 : 0;
+        if (slowAtFloor >= 8 && (extras > 1 || (extras > 0 && average > 1 / 24))) dropExtras();
       } else slowAtFloor = 0;
-      renderScale = Math.max(minScale, renderScale - (average > 1 / 40 ? 0.1 : 0.05));
+      renderScale = Math.max(minScale, renderScale - (renderScale > 1 ? 0.2 : average > 1 / 40 ? 0.1 : 0.05));
     } else if (average < 1 / 58) {
       probing = false;
-      if (++goodWindows >= 4 && upBlock <= 0 && renderScale < 1) {
+      if (++goodWindows >= (backoff > 2 ? 4 : 2) && upBlock <= 0 && renderScale < maxScale()) {
         goodWindows = 0;
-        renderScale = Math.min(1, renderScale + 0.05);
+        renderScale = Math.min(maxScale(), renderScale + (renderScale >= 1 ? 0.1 : 0.05));
         probing = true;
       }
     } else {
@@ -2219,7 +2191,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         film.lensTime.value += dt;
       }
     }
-    draw(paused ? 0 : dt);
+    draw();
     // Layar (React) dan peta kecil diperbarui bergantian di bingkai berbeda, tidak menumpuk di satu bingkai.
     sinceHud += dt;
     sinceMap += dt;

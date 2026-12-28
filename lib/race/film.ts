@@ -1,12 +1,15 @@
 /* Kamera film: gambar arena diolah sekali lagi sebelum tampil, seperti hasil kamera siaran sungguhan.
  *
  *  - teduh sekitar (SSAO): celah, kolong mobil, dan kaki tembok menggelap;
- *  - buram gerak: sekeliling yang melesat cepat sedikit memanjang, mobil tetap tajam;
  *  - pendar cahaya terang dan silau matahari yang tertutup bila ada benda di depannya;
- *  - penajam (terutama saat resolusi diturunkan), kontras dan warna seperti foto, tepi gambar sedikit redup, butiran halus.
+ *  - tepi benda dihaluskan, permukaan dipertajam, kontras dan warna seperti foto, tepi gambar sedikit redup.
+ *  Tidak ada buram gerak: sekeliling tetap tajam saat melaju.
  *
- * Adegan digambar ke tekstur dengan warna dan tone mapping yang persis sama dengan gambar langsung ke kanvas. Alfa 0 di
- * tekstur itu menandai mobil (lihat patchCar di surface.ts). Skala resolusi dinamis hanya mengecilkan area yang dipakai. */
+ * Skala gambar (terhadap layar): di atas 1 adegan digambar lebih besar dari layar (sampai 8K) lalu dirapatkan; di bawah 1
+ * digambar lebih kecil lalu dibesarkan dengan filter tajam (SHARP_UP).
+ *
+ * Adegan digambar ke tekstur dengan warna dan tone mapping yang persis sama dengan gambar langsung ke kanvas. Skala
+ * dinamis hanya mengecilkan area yang dipakai; tekstur dibuat ulang hanya bila skalanya melewati ukuran yang ada. */
 import { LENS } from './rain';
 
 const FULL = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -86,8 +89,8 @@ const SHOW_VERTEX = /* glsl */ `
 const showFragment = (rainy: boolean) => /* glsl */ `
   uniform sampler2D source; uniform sampler2D depthMap; uniform sampler2D aoMap; uniform sampler2D glowA; uniform sampler2D glowB; uniform sampler2D glowC;
   uniform vec2 region; uniform vec2 limit; uniform vec2 texel; uniform vec2 aoTexel; uniform vec2 aoRegion; uniform vec2 aoLimit;
-  uniform mat4 before; uniform float shutter; uniform float ao; uniform float glow; uniform float sharp; uniform float time; uniform float grade;
-  uniform vec3 sunAt; uniform vec3 sunColor; uniform vec2 span; uniform vec2 planes;
+  uniform vec2 wide; uniform float ao; uniform float glow; uniform float sharp; uniform float grade;
+  uniform vec3 sunAt; uniform vec3 sunColor; uniform vec2 span;
   varying vec2 vUv; varying float vSun;
   ${rainy ? LENS : ''}
   float dimAt(vec2 uv) { return texture2D(aoMap, min(uv * aoRegion, aoLimit)).r; }
@@ -101,8 +104,9 @@ const showFragment = (rainy: boolean) => /* glsl */ `
       at = clamp(vUv - drops.xy * vec2(1.0 / lensAspect, 1.0) * 1.5, 0.0, 1.0);
       shine = drops.z * 0.1;
     }` : ''}
-    vec4 here = take(at);
-    vec3 c = here.rgb;
+    vec3 c = take(at).rgb;
+    // Gambar jauh lebih besar dari layar: rata-rata empat contoh supaya semua pikselnya terpakai.
+    if (wide.x > 0.0) c = (take(at + wide).rgb + take(at - wide).rgb + take(at + vec2(wide.x, -wide.y)).rgb + take(at + vec2(-wide.x, wide.y)).rgb) * 0.25;
 
     // Penajam yang mengikuti kontras setempat (tidak membuat pinggiran putih).
     vec3 u = take(at + vec2(0.0, texel.y)).rgb, d = take(at - vec2(0.0, texel.y)).rgb;
@@ -128,24 +132,6 @@ const showFragment = (rainy: boolean) => /* glsl */ `
     } else c = clamp((c + (u + d + l + r) * k) / (1.0 + 4.0 * k), 0.0, 1.0);
 
     #ifdef DEPTH
-    float z = texture2D(depthMap, min(at * region, limit)).r;
-    if (shutter > 0.0) {
-      vec4 was = before * vec4(vec3(at, z) * 2.0 - 1.0, 1.0);
-      vec2 move = (at - (was.xy / was.w * 0.5 + 0.5)) * shutter * smoothstep(0.35, 0.95, here.a);
-      // Yang sangat dekat (dasbor, setir, lengan driver) bergerak bersama kamera.
-      move *= smoothstep(1.3, 2.2, planes.x * planes.y / (planes.y - z * (planes.y - planes.x)));
-      float size = length(move * vec2(span.x / span.y, 1.0));
-      move *= min(1.0, 0.018 / max(size, 1e-5));
-      if (size > 0.0012) {
-        float shake = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
-        vec4 sum = vec4(c, 1.0);
-        for (int i = 0; i < 6; i++) {
-          vec4 s = take(clamp(at + move * ((float(i) + 0.5 + shake * 0.8) / 6.0 - 0.5), 0.0, 1.0));
-          sum += vec4(s.rgb, 1.0) * smoothstep(0.35, 0.95, s.a);
-        }
-        c = mix(c, sum.rgb / sum.a, smoothstep(0.0012, 0.004, size));
-      }
-    }
     if (ao > 0.0) {
       float dim = (dimAt(at + aoTexel) + dimAt(at - aoTexel) + dimAt(at + vec2(aoTexel.x, -aoTexel.y)) + dimAt(at + vec2(-aoTexel.x, aoTexel.y))) * 0.25;
       float lum = dot(c, vec3(0.299, 0.587, 0.114));
@@ -166,26 +152,37 @@ const showFragment = (rainy: boolean) => /* glsl */ `
     c = mix(vec3(lum), c, 1.0 + 0.1 * grade * (1.0 - smoothstep(0.35, 0.9, max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)))));
     c += grade * (vec3(-0.006, 0.0, 0.012) * (1.0 - smoothstep(0.0, 0.45, lum)) + vec3(0.014, 0.006, -0.012) * smoothstep(0.45, 0.95, lum));
     vec2 edge = vUv - 0.5;
-    c *= 1.0 - dot(edge, edge) * 0.42 * grade;
-    float grain = fract(sin(dot(gl_FragCoord.xy + fract(time) * 91.7, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-    c += grain * 0.016 * (1.0 - lum * 0.6);
+    c *= 1.0 - dot(edge, edge) * 0.16 * grade;
     gl_FragColor = vec4(c + shine, 1.0);
+  }`;
+
+/* Pembesar tajam (Catmull-Rom): garis dan tepi tetap tegas saat gambar dibesarkan ke layar. Lima contoh berfilter. */
+const SHARP_UP = /* glsl */ `
+  uniform sampler2D source; uniform vec2 used; uniform vec2 room; uniform vec2 screen;
+  vec3 pick(vec2 p) { return texture2D(source, clamp(p, vec2(0.5), used - 0.5) / room).rgb; }
+  void main() {
+    vec2 at = gl_FragCoord.xy * used / screen, one = floor(at - 0.5) + 0.5, f = at - one;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
+    vec2 p0 = one - 1.0, p3 = one + 2.0, p12 = one + w2 / w12;
+    vec4 c = vec4(pick(p12), 1.0) * w12.x * w12.y;
+    c += vec4(pick(vec2(p12.x, p0.y)), 1.0) * w12.x * w0.y + vec4(pick(vec2(p0.x, p12.y)), 1.0) * w0.x * w12.y;
+    c += vec4(pick(vec2(p3.x, p12.y)), 1.0) * w3.x * w12.y + vec4(pick(vec2(p12.x, p3.y)), 1.0) * w12.x * w3.y;
+    gl_FragColor = vec4(clamp(c.rgb / c.a, 0.0, 1.0), 1.0);
   }`;
 
 export type FilmOptions = {
   rainy: boolean; night: boolean;
   /** Kuat kontras dan warna foto 0..1. */ grade: number;
-  /** Titik MSAA (0 = tanpa). */ samples: number;
   /** Contoh teduh sekitar; 0 = dimatikan. */ shadeTaps: number;
-  blur: boolean;
   sunDir: any; sunColor: any; sunPower: number;
 };
 
 export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
-  const canvasSize = new THREE.Vector2();
-  const needsDepth = options.shadeTaps > 0 || options.blur || options.sunPower > 0;
+  const needsDepth = options.shadeTaps > 0 || options.sunPower > 0;
   const small = (w: number, h: number) => new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-  let main: any = null, shade: any = null, glows: any[] = [];
+  let main: any = null, mid: any = null, shade: any = null, glows: any[] = [];
+  let room = 1; // ukuran tekstur adegan terhadap kanvas
 
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   quad.frustumCulled = false;
@@ -201,26 +198,28 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
   const brightPass = pass({ source, region, limit, size: { value: new THREE.Vector2(1, 1) } }, BRIGHT_FRAGMENT);
   const softPass = pass({ source: { value: null }, size: { value: new THREE.Vector2(1, 1) } }, SOFT_FRAGMENT);
   const show = {
-    planes: aoPass.uniforms.planes, source, depthMap, region, limit, span,
+    source, depthMap, region, limit, span,
     aoMap: { value: null as any }, glowA: { value: null as any }, glowB: { value: null as any }, glowC: { value: null as any },
     texel: { value: new THREE.Vector2() }, aoTexel: { value: new THREE.Vector2() }, aoRegion: { value: new THREE.Vector2(1, 1) }, aoLimit: { value: new THREE.Vector2(1, 1) },
-    before: { value: new THREE.Matrix4() }, shutter: { value: 0 }, ao: { value: 0 }, glow: { value: options.night ? 0.95 : 0.75 }, sharp: { value: 0.1 },
-    time: { value: 0 }, grade: { value: options.grade },
+    wide: { value: new THREE.Vector2() }, ao: { value: 0 }, glow: { value: options.night ? 0.95 : 0.75 }, sharp: { value: 0.1 },
+    grade: { value: options.grade },
     sunAt: { value: new THREE.Vector3() }, sunColor: { value: options.sunColor },
     lens: { value: 0 }, lensTime: { value: 0 }, lensAspect: { value: 1 },
   };
   const showPass = pass(show, showFragment(options.rainy), SHOW_VERTEX, needsDepth ? { DEPTH: 1 } : {});
 
-  let samples = options.samples;
+  const upPass = pass({ source: { value: null }, used: { value: new THREE.Vector2(1, 1) }, room: { value: new THREE.Vector2(1, 1) }, screen: { value: new THREE.Vector2(1, 1) } }, SHARP_UP);
+
   const free = () => {
     main?.depthTexture?.dispose();
-    [main, shade, ...glows].forEach(target => target?.dispose());
-    main = shade = null;
+    [main, mid, shade, ...glows].forEach(target => target?.dispose());
+    main = mid = shade = null;
     glows = [];
   };
-  const make = (width: number, height: number) => {
+  const make = (wide: number, tall: number) => {
     free();
-    main = new THREE.WebGLRenderTarget(width, height, { samples, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    const width = Math.ceil(wide * room), height = Math.ceil(tall * room);
+    main = new THREE.WebGLRenderTarget(width, height, { generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     // Digambar seperti ke kanvas: tone mapping dan sRGB dihitung di bahan, jadi programnya sama dan warnanya tidak berubah.
     main.texture.colorSpace = THREE.SRGBColorSpace;
     main.texture.internalFormat = 'RGBA8';
@@ -230,8 +229,9 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
       main.depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedIntType);
       main.depthTexture.minFilter = main.depthTexture.magFilter = THREE.NearestFilter;
     }
-    if (options.shadeTaps) shade = small(Math.ceil(width / 2), Math.ceil(height / 2));
-    glows = [4, 8, 16, 32].map(k => small(Math.max(2, Math.ceil(width / k)), Math.max(2, Math.ceil(height / k))));
+    mid = small(wide, tall);
+    if (options.shadeTaps) shade = small(Math.ceil(wide / 2), Math.ceil(tall / 2));
+    glows = [4, 8, 16, 32].map(k => small(Math.max(2, Math.ceil(wide / k)), Math.max(2, Math.ceil(tall / k))));
     source.value = main.texture;
     depthMap.value = main.depthTexture ?? main.texture;
     show.aoMap.value = shade?.texture ?? main.texture;
@@ -243,23 +243,21 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     renderer.render(stage, eye);
   };
 
-  const now = new THREE.Matrix4(), last = new THREE.Matrix4(), back = new THREE.Matrix4();
-  const sun = new THREE.Vector3();
-  const lastAt = new THREE.Vector3();
-  let known = false;
+  const sun = new THREE.Vector3(), lastAt = new THREE.Vector3();
 
   return {
     lens: show.lens, lensTime: show.lensTime,
-    /** GPU kewalahan: lepaskan MSAA, tepi benda cukup dihaluskan di olahan akhir. */
-    plain() { if (samples) { samples = 0; free(); } },
     /** Dimatikan bila GPU tidak sanggup. */
     shading: options.shadeTaps > 0,
-    blurring: options.blur,
-    warm(width: number, height: number) { if (!main || main.width !== width || main.height !== height) make(width, height); },
-    render(scene: any, camera: any, scale: number, dt: number) {
+    render(scene: any, camera: any, scale: number) {
       const canvas = renderer.domElement;
-      if (!main || main.width !== canvas.width || main.height !== canvas.height) make(canvas.width, canvas.height);
-      const width = Math.max(2, Math.floor(main.width * scale)), height = Math.max(2, Math.floor(main.height * scale));
+      // Ruang supersampling disiapkan sekali jalan per tingkat (1x, 2x, 4x), bukan tiap skala naik sedikit.
+      const need = scale <= 1 ? 1 : scale <= 2 ? 2 : 4;
+      if (!main || mid.width !== canvas.width || mid.height !== canvas.height || need > room) {
+        room = Math.max(room, need);
+        make(canvas.width, canvas.height);
+      }
+      const width = Math.max(2, Math.floor(canvas.width * scale)), height = Math.max(2, Math.floor(canvas.height * scale));
       main.viewport.set(0, 0, width, height);
       main.scissor.set(0, 0, width, height);
       region.value.set(width / main.width, height / main.height);
@@ -273,7 +271,8 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
       span.value.set(up * camera.aspect, up);
       aoPass.uniforms.planes.value.set(camera.near, camera.far);
       if (shade && this.shading) {
-        const w = Math.max(2, Math.floor(shade.width * scale)), h = Math.max(2, Math.floor(shade.height * scale));
+        const part = Math.min(1, scale);
+        const w = Math.max(2, Math.floor(shade.width * part)), h = Math.max(2, Math.floor(shade.height * part));
         shade.viewport.set(0, 0, w, h);
         show.aoRegion.value.set(w / shade.width, h / shade.height);
         show.aoLimit.value.set((w - 0.5) / shade.width, (h - 0.5) / shade.height);
@@ -289,32 +288,32 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
         run(softPass, glows[i]);
       }
 
-      // Gerak kamera sejak bingkai lalu. Kamera yang berpindah tempat (ganti sudut, kembali ke lintasan) tidak diburamkan.
-      now.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      back.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
-      show.before.value.multiplyMatrices(last, back);
-      const at = sun.setFromMatrixPosition(camera.matrixWorld);
-      const jumped = !known || dt <= 0 || at.distanceTo(lastAt) > 130 * dt + 0.5;
-      show.shutter.value = options.blur && this.blurring && !jumped ? Math.min(1, (1 / 150) / Math.max(dt, 1 / 240)) : 0;
-      lastAt.copy(at);
-      last.copy(now);
-      known = true;
-
+      const eyeAt = lastAt.setFromMatrixPosition(camera.matrixWorld);
       show.ao.value = this.shading ? 0.9 : 0;
-      show.sharp.value = 0.07 + 0.1 * Math.min(1, (1 - scale) / 0.4);
-      show.texel.value.set(1 / width, 1 / height);
-      show.time.value = (show.time.value + dt) % 64;
+      const smaller = scale < 0.985;
+      show.sharp.value = smaller ? 0.17 : 0.14;
+      show.texel.value.set(1 / Math.min(width, canvas.width), 1 / Math.min(height, canvas.height));
+      show.wide.value.set(0, 0);
+      if (scale > 1.2) show.wide.value.set(0.25 / canvas.width, 0.25 / canvas.height);
       show.lensAspect.value = camera.aspect;
-      sun.copy(options.sunDir).multiplyScalar(1000).add(lastAt).applyMatrix4(camera.matrixWorldInverse);
+      sun.copy(options.sunDir).multiplyScalar(1000).add(eyeAt).applyMatrix4(camera.matrixWorldInverse);
       const front = sun.z < -1;
       sun.applyMatrix4(camera.projectionMatrix);
       show.sunAt.value.set(sun.x * 0.5 + 0.5, sun.y * 0.5 + 0.5, front ? options.sunPower : 0);
-      run(showPass, null);
+      if (smaller) {
+        mid.viewport.set(0, 0, width, height);
+        run(showPass, mid);
+        upPass.uniforms.source.value = mid.texture;
+        upPass.uniforms.used.value.set(width, height);
+        upPass.uniforms.room.value.set(mid.width, mid.height);
+        upPass.uniforms.screen.value.set(canvas.width, canvas.height);
+        run(upPass, null);
+      } else run(showPass, null);
       renderer.autoClear = autoClear;
     },
     dispose() {
       free();
-      [aoPass, brightPass, softPass, showPass].forEach(material => material.dispose());
+      [aoPass, brightPass, softPass, showPass, upPass].forEach(material => material.dispose());
       quad.geometry.dispose();
     },
   };

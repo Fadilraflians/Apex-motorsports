@@ -142,7 +142,7 @@ const EN: Record<string, string> = {
 
   // Race brief
   'Atur balapan': 'Race setup', 'Jumlah lap': 'Laps', 'Jumlah peserta': 'Racers', 'Grafis': 'Graphics', 'Standar': 'Standard', 'STANDAR': 'STANDARD', 'Ultra': 'Ultra',
-  'Ringan dan lancar di semua perangkat.': 'Light and smooth on every device.', 'Resolusi lebih tinggi, anti-aliasing, dan bayangan matahari. Butuh GPU kuat.': 'Higher resolution, anti-aliasing and sun shadows. Needs a strong GPU.',
+  'Ringan dan lancar di semua perangkat.': 'Light and smooth on every device.', 'Digambar sampai 8K lalu dirapatkan, dengan pantulan lebih tajam. Butuh GPU kuat.': 'Drawn at up to 8K and scaled down, with sharper reflections. Needs a strong GPU.', 'Browser ini memakai kartu grafis hemat daya. Bila laptopmu punya NVIDIA atau AMD: Setelan Windows, Sistem, Layar, Grafis, pilih browser ini, Performa tinggi, lalu buka ulang browser.': 'This browser is using the power-saving graphics card. If your laptop has NVIDIA or AMD graphics: Windows Settings, System, Display, Graphics, choose this browser, High performance, then restart the browser.',
   'Cek grid dan hitung mundur': 'Check the grid and countdown', 'Kontrol': 'Controls', 'Gas · Rem': 'Throttle · Brake', 'gas + kemudi': 'throttle + steering',
 
   // Balapan / HUD
