@@ -94,6 +94,21 @@ function shouldRotate() {
     && Math.min(window.innerWidth, window.innerHeight) <= 540;
 }
 
+/**
+ * Tinggi layar tegak. Di aplikasi iPhone yang dipasang di layar utama, innerHeight sering kurang setinggi bilah
+ * status sehingga ada pita hitam di ujung layar; 100lvh di sana selalu setinggi layar aplikasi yang sebenarnya.
+ */
+function tallSide() {
+  const app = (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  if (!app) return window.innerHeight;
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;top:0;left:0;width:0;height:100vh;height:100lvh;visibility:hidden;pointer-events:none';
+  document.documentElement.append(probe);
+  const height = probe.offsetHeight;
+  probe.remove();
+  return Math.max(window.innerHeight, height);
+}
+
 export default function ForceLandscape() {
   useEffect(() => {
     const root = document.documentElement;
@@ -103,7 +118,7 @@ export default function ForceLandscape() {
       const forced = shouldRotate();
       root.classList.toggle('force-landscape', forced);
       // Ukuran tampilan mendatar: lebar = tinggi layar tegak, tinggi = lebar layar tegak.
-      const width = forced ? window.innerHeight : window.innerWidth;
+      const width = forced ? tallSide() : window.innerWidth;
       const height = forced ? window.innerWidth : window.innerHeight;
       root.style.setProperty('--landscape-w', `${width}px`);
       root.style.setProperty('--landscape-h', `${height}px`);
@@ -119,7 +134,10 @@ export default function ForceLandscape() {
       if (!frame) frame = requestAnimationFrame(apply);
     };
     apply();
+    // iPhone kadang baru melaporkan ukuran yang benar sesaat setelah aplikasi terbuka.
+    const late = [300, 1200].map(wait => window.setTimeout(schedule, wait));
 
+    window.addEventListener('pageshow', schedule);
     window.addEventListener('resize', schedule);
     window.addEventListener('orientationchange', schedule);
     window.visualViewport?.addEventListener('resize', schedule);
@@ -143,6 +161,8 @@ export default function ForceLandscape() {
 
     return () => {
       if (frame) cancelAnimationFrame(frame);
+      late.forEach(timer => window.clearTimeout(timer));
+      window.removeEventListener('pageshow', schedule);
       window.removeEventListener('resize', schedule);
       window.removeEventListener('orientationchange', schedule);
       window.visualViewport?.removeEventListener('resize', schedule);

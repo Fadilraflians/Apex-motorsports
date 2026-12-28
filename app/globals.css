@@ -657,6 +657,15 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .arena-view::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 55%, transparent 58%, rgba(0, 0, 0, .42) 100%); }
 .hud { position: absolute; inset: 0; pointer-events: none; color: var(--text); text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
 .hud-hidden { visibility: hidden; }
+/* iPhone: bagian HUD tanpa lapisan sendiri bisa tergambar di belakang kanvas 3D saat halaman diputar, sehingga
+   tombol, waktu, dan selisih hilang. Tiap bagian di sini diberi lapisan sendiri di atas kanvas. */
+@media (pointer: coarse) {
+  .arena-view { z-index: 0; }
+  .hud { z-index: 1; will-change: transform; }
+  .hud-place, .hud-gaps, .hud-standings, .hud-standings-tab, .hud-standings-tab em, .hud-times, .hud-minimap, .hud-shift,
+  .hud-center > *, .hud-tools, .hud-tool-touch, .hud-autopilot, .hud-camera, .hud-touch > div, .hud-touch button { will-change: transform; }
+  .arena-loading, .arena-panel { z-index: 2; }
+}
 /* Kartu HUD tanpa backdrop-filter: memburamkan kanvas WebGL tiap bingkai membuat game berat. */
 .hud-card {
   margin: 0; border-radius: 16px; border: 1px solid rgba(255, 255, 255, .1);
@@ -1734,16 +1743,19 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .hud-standings-tab em { font-size: 7.5px; letter-spacing: .18em; }
   .screen-wheel { width: 138px; height: 131px; }
 }
-/* HP mendatar: kartu selisih waktu jadi dua baris ringkas di samping kartu posisi, sehingga klasemen mulai lebih
-   atas dan memuat sedikitnya 4 pembalap tanpa menutupi setir di pojok kiri bawah. */
+/* HP mendatar: selisih waktu di tepi bawah, mengapit lampu gigi (depan di kiri, belakang di kanan), di antara tombol
+   kemudi dan pedal. Klasemen mulai lebih atas dan memuat 6 pembalap tanpa menutupi setir di pojok kiri bawah. */
 @media (max-height: 500px) and (orientation: landscape) {
-  .hud-gaps { top: 8px; left: calc(max(10px, var(--safe-left)) + 144px); width: min(204px, calc(50vw - 232px - max(0px, var(--safe-left) - 10px))); gap: 3px; }
-  .hud-gap { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: 24px; align-items: center; padding: 0 9px 0 11px; column-gap: 7px; }
-  .hud-gap em { grid-column: 1; letter-spacing: .06em; white-space: nowrap; }
-  .hud-gap span { grid-column: 2; }
-  .hud-gap b { grid-column: 3; grid-row: 1; font-size: 13.5px; }
+  .hud-gaps {
+    top: auto; bottom: 9px; left: calc(max(14px, var(--safe-left), var(--safe-right)) + 160px); right: calc(max(14px, var(--safe-left), var(--safe-right)) + 160px);
+    width: auto; display: flex; justify-content: space-between; gap: 0;
+  }
+  .hud-gap { flex: none; width: min(176px, calc(50% - 82px)); padding: 4px 9px 5px 11px; column-gap: 7px; }
+  .hud-gap.behind { margin-left: auto; }
+  .hud-gap em { letter-spacing: .06em; white-space: nowrap; }
+  .hud-gap b { font-size: 13.5px; }
   .hud-standings { top: 66px; }
-  .hud-standings-panel { width: 218px; max-height: min(172px, calc(100vh - 217px)); max-height: min(172px, calc(100dvh - 217px)); }
+  .hud-standings-panel { width: 218px; max-height: min(192px, calc(100vh - 209px)); max-height: min(192px, calc(100dvh - 209px)); }
   .hud-standings-panel li { grid-template-columns: 21px 3px minmax(0, 1fr) auto; gap: 7px; padding: 3px 10px 3px 8px; }
   .hud-standings-panel li b { width: 21px; height: 19px; font-size: 11px; }
   .hud-standings-panel li > i { height: 15px; }
@@ -1751,7 +1763,9 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .hud-standings-panel li time { font-size: 11px; }
 }
 @media (max-height: 500px) and (max-width: 780px) and (orientation: landscape) {
+  .hud-gap { width: calc(50% - 78px); grid-template-columns: auto auto; justify-content: space-between; padding: 5px 7px 6px 9px; column-gap: 4px; }
   .hud-gap span { display: none; }
+  .hud-gap b { grid-row: 1; }
 }
 @media (max-height: 500px) and (max-width: 720px) and (orientation: landscape) {
   .hud-gap em i { display: none; }
@@ -1765,6 +1779,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 
 /* ===== HP dipegang tegak: halaman diputar 90° agar tetap mendatar (lihat components/force-landscape.tsx) ===== */
 html.force-landscape, html.force-landscape body { overflow: hidden; overscroll-behavior: none; }
+html.force-landscape { height: var(--landscape-w, 100vh); }
 html.force-landscape body {
   position: fixed; top: 0; left: 0; margin: 0;
   width: var(--landscape-w, 100vh); height: var(--landscape-h, 100vw);
