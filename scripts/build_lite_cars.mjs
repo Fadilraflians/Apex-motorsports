@@ -1,11 +1,12 @@
-/* Versi ringan tiap mobil -> public/cars/lite/*.glb, dipakai garasi (lib/car-stage.ts).
+/* Versi garasi tiap mobil -> public/cars/lite/*.glb dan *.tex, satu-satunya yang ditampilkan garasi (lib/car-stage.ts).
 
    Pakai : node scripts/build_lite_cars.mjs [nama-file.glb ...]
    Urutan: paling akhir, setelah compress_cars.mjs, build_wheels.mjs, dan level_cars.mjs.
 
-   Semua versi ringan dimuat di awal, sehingga mobil yang diklik langsung meluncur masuk tanpa menunggu model
-   penuhnya (2-7 MB). Model penuh menggantikannya di tempat yang sama begitu siap. Karena itu letak, nama material,
-   dan batas ukuran (min/max POSITION) dibuat sama persis dengan model penuh. */
+   Semuanya dimuat di awal, sehingga mobil yang diklik langsung meluncur masuk tanpa menunggu model penuhnya (2-7 MB).
+   Mobil ini tidak pernah ditukar dengan model penuh selama terlihat (dulu begitu, dan tampak seperti dua tampilan),
+   jadi bahannya dibuat sama: kilap, relief, dan lapisan beningnya ikut. Letak, nama material, dan batas ukuran
+   (min/max POSITION) juga sama persis dengan model penuh. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,28 +15,28 @@ import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer
 
 const CARS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'cars');
 const OUT = path.join(CARS, 'lite');
-const TRIANGLES = Number(process.env.LITE_TRIANGLES) || 36000;                  // jatah segitiga per mobil
+const TRIANGLES = Number(process.env.LITE_TRIANGLES) || 64000;                  // jatah segitiga per mobil
+const RICH = 105000, COARSE = 0.0016; // mobil rumit yang bentuknya masih meleset segini jauh mendapat jatah lebih
 const SHADING = Number(process.env.LITE_SHADING) || 0.03; // bobot arah pantulan terhadap bentuk: 0 = bodi mengilap jadi belang
 const COLOR = 128, LIVERY = 512, OTHER = 64; // sisi terpanjang tekstur yang selalu dimuat
 /* Dengan tekstur sekecil itu saja mobil tampak buram selama meluncur. Gambar tajamnya disimpan terpisah (.tex) dan baru
    diurai saat mobilnya akan tampil: 47 mobil bertekstur besar sekaligus memakan sekitar 1 GB memori.
    Makin luas bagian mobil yang memakainya, makin besar gambarnya. */
 const SHARP = [[0.04, 1024], [0.006, 512]], SHARPEST = 2048;
+// Peta relief dan peta kasar/logam dipertahankan pada bagian yang luasnya paling sedikit segini; sisanya dirata-ratakan.
+const DETAIL = 0.012;
 const TYPED = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 
 await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready, MeshoptSimplifier.ready]);
 MeshoptSimplifier.useExperimentalFeatures = true; // untuk 'Prune'
 
-/**
- * Buang peta yang tidak terlihat bedanya selama mobil meluncur (normal, lapisan bening, dan sejenisnya). Peta
- * kasar/logam diganti nilai rata-ratanya. Bahan yang seragam membuat semua versi ringan memakai shader yang sama.
- */
-async function trim(material, picture) {
-  delete material.normalTexture;
+/** Buang peta yang tidak terlihat bedanya. Pada bagian kecil, relief dibuang dan peta kasar/logam diganti nilai rata-ratanya. */
+async function trim(material, picture, detailed) {
   delete material.occlusionTexture;
+  if (!detailed) delete material.normalTexture;
   const base = material.pbrMetallicRoughness;
-  if (base?.metallicRoughnessTexture) {
+  if (base?.metallicRoughnessTexture && !detailed) {
     const { channels } = await picturer(picture(base.metallicRoughnessTexture), { limitInputPixels: false }).removeAlpha().toColourspace('srgb').stats();
     base.roughnessFactor = (base.roughnessFactor ?? 1) * (channels[1] ?? channels[0]).mean / 255;
     base.metallicFactor = (base.metallicFactor ?? 1) * (channels[2] ?? channels[0]).mean / 255;
@@ -113,6 +114,88 @@ function visibility(parts, scale) {
   });
 }
 
+function areaOf(position, indices) {
+  let total = 0;
+  for (let t = 0; t < indices.length; t += 3) {
+    const [a, b, c] = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3];
+    const e = [0, 1, 2].map(k => position[b + k] - position[a + k]), f = [0, 1, 2].map(k => position[c + k] - position[a + k]);
+    total += Math.hypot(e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]) / 2;
+  }
+  return total;
+}
+
+/**
+ * Buang segitiga yang tembus: bagian dalam yang di model penuh tertutup, tetapi muncul setelah permukaan di atasnya
+ * disederhanakan. Kedua model digambar dari sekeliling, lalu bahan yang terlihat di tiap titik dibandingkan.
+ */
+function tidy(parts, scale, before, best) {
+  const SIDE = 900, half = Math.max(...scale.half) * 1.08;
+  const depth = [new Float32Array(SIDE * SIDE), new Float32Array(SIDE * SIDE)];
+  const front = [new Int32Array(SIDE * SIDE), new Int32Array(SIDE * SIDE)];
+  const starts = [];
+  let total = 0;
+  best.forEach(indices => { starts.push(total); total += indices.length / 3; });
+  const owner = new Int32Array(total);
+  best.forEach((indices, at) => owner.fill(at, starts[at], starts[at] + indices.length / 3));
+  const good = new Uint32Array(total), bad = new Uint32Array(total);
+  let wrong = 0, all = 0;
+  const points = parts.map(part => new Float32Array(part.position.length));
+  const draw = (lists, deep, first, name) => {
+    deep.fill(-9); first.fill(-1);
+    lists.forEach((indices, at) => {
+      if (parts[at].glass) return;
+      const out = points[at];
+      for (let t = 0; t < indices.length; t += 3) {
+        const A = indices[t] * 3, B = indices[t + 1] * 3, C = indices[t + 2] * 3;
+        const ax = out[A], ay = out[A + 1], bx = out[B], by = out[B + 1], cx = out[C], cy = out[C + 1];
+        const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+        if (Math.abs(area) < 1e-6) continue;
+        const x0 = Math.max(0, Math.ceil(Math.min(ax, bx, cx) - 0.5)), x1 = Math.min(SIDE - 1, Math.floor(Math.max(ax, bx, cx) - 0.5));
+        const y0 = Math.max(0, Math.ceil(Math.min(ay, by, cy) - 0.5)), y1 = Math.min(SIDE - 1, Math.floor(Math.max(ay, by, cy) - 0.5));
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const px = x + 0.5, py = y + 0.5;
+          const u = ((bx - px) * (cy - py) - (cx - px) * (by - py)) / area, v = ((cx - px) * (ay - py) - (ax - px) * (cy - py)) / area;
+          if (u < 0 || v < 0 || u + v > 1) continue;
+          const d = out[A + 2] * u + out[B + 2] * v + out[C + 2] * (1 - u - v), k = y * SIDE + x;
+          if (d > deep[k]) { deep[k] = d; first[k] = name(at, t / 3); }
+        }
+      }
+    });
+  };
+  for (const lift of [4, 26, 48]) for (let turn = 0; turn < 10; turn++) {
+    const a = ((turn + lift / 60) / 10) * Math.PI * 2, e = (lift * Math.PI) / 180;
+    const right = [Math.cos(a), 0, -Math.sin(a)], way = [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)];
+    const up = [way[1] * right[2] - way[2] * right[1], way[2] * right[0] - way[0] * right[2], way[0] * right[1] - way[1] * right[0]];
+    parts.forEach(({ position }, at) => {
+      const out = points[at];
+      for (let i = 0; i < position.length; i += 3) {
+        const x = position[i] - scale.centre[0], y = position[i + 1] - scale.centre[1], z = position[i + 2] - scale.centre[2];
+        out[i] = ((x * right[0] + y * right[1] + z * right[2]) / half / 2.3 + 0.5) * SIDE;
+        out[i + 1] = ((x * up[0] + y * up[1] + z * up[2]) / half / 2.3 + 0.5) * SIDE;
+        out[i + 2] = x * way[0] + y * way[1] + z * way[2];
+      }
+    });
+    draw(before, depth[0], front[0], at => at);
+    draw(best, depth[1], front[1], (at, t) => starts[at] + t);
+    for (let k = 0; k < front[0].length; k++) {
+      const mine = front[1][k];
+      if (mine < 0) continue;
+      all++;
+      // Bahan yang sama satu titik di sampingnya bukan tembus, hanya tepi yang bergeser sedikit.
+      const at = owner[mine], same = o => front[0][o] === at;
+      if (same(k) || same(k - 1) || same(k + 1) || same(k - SIDE) || same(k + SIDE)) good[mine]++;
+      else { bad[mine]++; wrong++; }
+    }
+  }
+  let removed = 0;
+  const kept = best.map((indices, at) => indices.filter((_, i) => {
+    const m = starts[at] + ((i / 3) | 0), drop = bad[m] >= 4 && bad[m] > good[m] * 2;
+    if (drop && i % 3 === 0) removed++;
+    return !drop;
+  }));
+  return { kept, removed, wrong: wrong / all };
+}
+
 async function build(name) {
   const data = fs.readFileSync(path.join(CARS, name));
   const length = data.readUInt32LE(12);
@@ -143,7 +226,17 @@ async function build(name) {
     const from = json.bufferViews[json.images[texture.extensions?.EXT_texture_webp?.source ?? texture.source].bufferView];
     return bin.subarray(from.byteOffset ?? 0, (from.byteOffset ?? 0) + from.byteLength);
   };
-  for (const material of json.materials ?? []) await trim(material, picture);
+  // Luas tiap bahan pada model penuh menentukan mana yang petanya dipertahankan.
+  const spread = new Map();
+  let whole = 0;
+  for (const primitive of primitives) {
+    const at = floats(read(primitive.attributes.POSITION)), index = read(primitive.indices);
+    const list = new TYPED[index.accessor.componentType](index.bytes.buffer, 0, index.accessor.count);
+    const size = areaOf(at, list);
+    spread.set(primitive.material, (spread.get(primitive.material) ?? 0) + size);
+    whole += size;
+  }
+  for (const [at, material] of (json.materials ?? []).entries()) await trim(material, picture, (spread.get(at) ?? 0) > DETAIL * whole);
   const parts = primitives.map(primitive => {
     const used = new Set(textureInfos(json.materials?.[primitive.material]).map(([, info]) => `TEXCOORD_${info.texCoord ?? 0}`));
     const attributes = {};
@@ -238,8 +331,10 @@ async function build(name) {
   }
   const min = [0, 1, 2].map(k => Math.min(...parts.map(part => part.attributes.POSITION.accessor.min[k] / 32767)));
   const max = [0, 1, 2].map(k => Math.max(...parts.map(part => part.attributes.POSITION.accessor.max[k] / 32767)));
-  visibility(parts, { centre: min.map((v, k) => (v + max[k]) / 2), half: min.map((v, k) => (max[k] - v) / 2) });
-  let low = 0.0007, high = 0.05, best = null, used = 0;
+  const scale = { centre: min.map((v, k) => (v + max[k]) / 2), half: min.map((v, k) => (max[k] - v) / 2) };
+  const before = parts.map(part => part.indices);
+  visibility(parts, scale);
+  let low = 0.0007, high = 0.05, best = null, used = 0, budget = TRIANGLES;
   for (let round = 0; round < 8; round++) {
     const error = round ? (low + high) / 2 : 0.004;
     const tried = parts.map(part => {
@@ -249,12 +344,20 @@ async function build(name) {
       return both;
     });
     const total = tried.reduce((sum, indices) => sum + indices.length / 3, 0);
-    if (total <= TRIANGLES) { best = tried; used = error; high = error; if (total > TRIANGLES * 0.9) break; } else {
+    if (total <= budget) {
+      best = tried; used = error; high = error;
+      if (total <= budget * 0.9) continue;
+      if (budget === RICH || error <= COARSE) break;
+      budget = RICH; low = 0.0007; round = 0;
+    } else {
       low = error;
       // Model yang tidak bisa sampai ke jatahnya: pakai hasil paling ringan.
       if (round === 7 && !best) { best = tried; used = error; }
     }
   }
+  const first = tidy(parts, scale, before, best);
+  const second = tidy(parts, scale, before, first.kept);
+  best = second.kept;
 
   const chunks = [];
   let size = 0, raw = 0;
@@ -303,20 +406,14 @@ async function build(name) {
     accessors.push({ bufferView: view(new Uint8Array(list.buffer), short ? 2 : 4, list.length, 34963, 'TRIANGLES'), componentType: short ? 5123 : 5125, count: list.length, type: 'SCALAR' });
     kept.push({ ...part.primitive, attributes, indices: accessors.length - 1 });
     // Luas permukaannya, untuk memilih ukuran teksturnya.
-    let extents = 0;
-    const { position } = part;
-    for (let t = 0; t < best[at].length; t += 3) {
-      const [a, b, c] = [best[at][t] * 3, best[at][t + 1] * 3, best[at][t + 2] * 3];
-      const e = [0, 1, 2].map(k => position[b + k] - position[a + k]), f = [0, 1, 2].map(k => position[c + k] - position[a + k]);
-      extents += Math.hypot(e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]) / 2;
-    }
+    const extents = areaOf(part.position, best[at]);
     extent.set(kept[kept.length - 1], extents);
     surface += extents;
   });
   // Batas ukuran seluruh mobil dititipkan ke bagian pertama: skala dan letaknya di panggung sama persis dengan model penuh.
-  const first = accessors[kept[0].attributes.POSITION];
-  first.min = box.min;
-  first.max = box.max;
+  const bounds = accessors[kept[0].attributes.POSITION];
+  bounds.min = box.min;
+  bounds.max = box.max;
   json.meshes = [{ ...json.meshes[0], primitives: kept }];
 
   // Tekstur kecil; hanya yang masih dipakai.
@@ -326,9 +423,9 @@ async function build(name) {
     const source = json.textures[info.index].extensions?.EXT_texture_webp?.source ?? json.textures[info.index].source;
     const color = /^(baseColor|emissive|diffuse)Texture$/.test(slot);
     kinds.set(source, kinds.get(source) || color);
-    if (color) area.set(source, (area.get(source) ?? 0) + extent.get(primitive));
+    area.set(source, (area.get(source) ?? 0) + extent.get(primitive));
   }));
-  const livery = [...area].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const livery = [...area].filter(([source]) => kinds.get(source)).sort((a, b) => b[1] - a[1])[0]?.[0];
   const sharp = {}, sharpParts = [];
   let sharpSize = 0;
   const images = [], imageAt = new Map();
@@ -344,8 +441,8 @@ async function build(name) {
     const large = source === livery ? SHARPEST : SHARP.find(([share]) => (area.get(source) ?? 0) > share * surface)?.[1] ?? 0;
     const original = bin.subarray(from.byteOffset ?? 0, (from.byteOffset ?? 0) + from.byteLength);
     const { width, height } = await picturer(original, { limitInputPixels: false }).metadata();
-    if (color && large > side && Math.max(width, height) > side) {
-      const fine = await picturer(original, { limitInputPixels: false }).resize({ width: large, height: large, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82, effort: 6 }).toBuffer();
+    if (large > side && Math.max(width, height) > side) {
+      const fine = await picturer(original, { limitInputPixels: false }).resize({ width: large, height: large, fit: 'inside', withoutEnlargement: true }).webp({ quality: color ? 84 : 88, effort: 6 }).toBuffer();
       sharp[id] = [sharpSize, fine.length];
       sharpParts.push(fine);
       sharpSize += fine.length;
@@ -373,7 +470,7 @@ async function build(name) {
   const list = Buffer.from(JSON.stringify(sharp)), size32 = Buffer.alloc(4);
   size32.writeUInt32LE(list.length);
   fs.writeFileSync(path.join(OUT, name.replace(/\.glb$/, '.tex')), Buffer.concat([size32, list, ...sharpParts]));
-  console.log(`${name.slice(0, 44).padEnd(44)} ${String(Math.round(triangles)).padStart(6)} segitiga  selisih ${(used * 100).toFixed(2)}%  ${images.length} gambar  ${Math.round((28 + text.length + size) / 1024)} KB + tajam ${Object.keys(sharp).length} gambar ${Math.round(sharpSize / 1024)} KB`);
+  console.log(`${name.slice(0, 44).padEnd(44)} ${String(Math.round(triangles)).padStart(6)} segitiga  selisih ${(used * 100).toFixed(2)}%  tembus ${(first.wrong * 100).toFixed(2)}% -> ${(second.wrong * 100).toFixed(2)}% (${first.removed + second.removed} dibuang)  ${images.length} gambar  ${Math.round((28 + text.length + size) / 1024)} KB + tajam ${Object.keys(sharp).length} gambar ${Math.round(sharpSize / 1024)} KB`);
 }
 
 const wanted = process.argv.slice(2);

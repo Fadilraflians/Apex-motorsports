@@ -12,7 +12,7 @@ export type CarStage = {
   setCar: (url: string, onProgress?: (percent: number) => void, direction?: 1 | -1) => Promise<CarInfo | null>;
   /** Siapkan mobil lain di GPU di belakang layar, agar pilihan berikutnya muncul seketika. */
   prepare: (url: string) => void;
-  /** Siapkan versi ringan mobil-mobil ini (terdekat dulu), agar yang diklik langsung meluncur masuk. */
+  /** Garasi: tampilkan versi garasi mobil-mobil ini dan siapkan semuanya (terdekat dulu). Dipanggil sebelum setCar. */
   preload: (urls: string[]) => void;
   /** null = warna asli dari model. */
   setColor: (color: string | null) => void;
@@ -144,6 +144,14 @@ export async function warmCarStage(file: string) {
   if (base !== shared) return car.dispose();
   releaseHolds();
   base.holds.push(() => car.dispose());
+  // Garasi memakai versinya sendiri: unduhan dan shader-nya disiapkan juga.
+  void sharpTextures(carUrl(file)).catch(() => {});
+  const stand = await createCar(liteUrl(carUrl(file))).catch(() => null);
+  if (!stand) return;
+  if (base !== shared || base.busy) return stand.dispose();
+  await compileOn(base, stand.object, camera, scene);
+  if (base !== shared) return stand.dispose();
+  base.holds.push(() => stand.dispose());
 }
 
 /** Bebaskan renderer bersama (mis. saat balapan dimulai, agar memori GPU dipakai arena balap). */
@@ -353,7 +361,7 @@ export async function createCarStage(
     shadow: any;
     /** Driver yang duduk di mobil ini; ikut meluncur bersama mobilnya. */
     driver: (Seated & { seat: Seat }) | null;
-    /** Versi ringan: tampil selagi model penuhnya disiapkan, lalu digantikan di tempat yang sama. */
+    /** Versi garasi (public/cars/lite). Tidak pernah ditukar dengan model penuh: mobil yang masuk tampilannya tetap satu. */
     lite: boolean;
     /** Tampilkan lagi setir bawaan mobil yang diganti setir buatan saat driver duduk. */
     ownWheel?: ((on: boolean) => void) | null;
@@ -434,22 +442,19 @@ export async function createCarStage(
   /** Muat, ukur, kompilasi, dan unggah satu mobil tanpa menampilkannya. */
   const assemble = async (url: string, onProgress: (percent: number) => void, cancelled: () => boolean): Promise<Shown | null> => {
     await still(url, cancelled);
-    // Unduhan dimulai saat itu juga; menguraikannya menunggu versi ringannya selesai meluncur.
-    const next = await createCar(url, onProgress, async () => { await landed(url, cancelled); await still(url, cancelled); });
+    const next = await createCar(url, onProgress, () => still(url, cancelled));
     if (cancelled()) {
       next.dispose();
       return null;
     }
     const { group, shade } = arrange(next);
     // Shader dan tekstur siap sebelum mobil ditampilkan: kemunculannya tidak tersendat.
-    await landed(url, cancelled);
     await still(url, cancelled);
     const chosen = () => wanted === url;
     // Panggung sedang kosong menunggu mobil ini: tidak ada gerakan yang bisa tersendat, kerjakan secepatnya.
     const rush = () => chosen() && !slides.length && !active;
     await Promise.all([compile(group), upload(group, () => (rush() ? 60 : 6), cancelled)]);
     keepPrograms(renderer);
-    await landed(url, cancelled);
     await still(url, cancelled);
     if (!thumbnail && !cancelled()) await warm(group, () => (rush() ? 2_000_000 : chosen() ? 150_000 : 50_000), cancelled);
     if (cancelled()) {
@@ -481,8 +486,9 @@ export async function createCarStage(
   }
 
   /*
-   * Versi ringan semua mobil (~20 ribu segitiga, tekstur kecil) disimpan siap pakai. Teksturnya baru dikirim ke GPU
-   * saat akan dipakai, dan hanya beberapa yang terakhir tetap di sana.
+   * Garasi: versi garasi semua mobil (~60 ribu segitiga) disimpan siap pakai. Gambar tajamnya baru diurai dan dikirim
+   * ke GPU saat akan dipakai, dan hanya beberapa yang terakhir tetap di sana. Mobil baru masuk panggung setelah gambar
+   * tajamnya terpasang, jadi yang terlihat selalu tampilan akhirnya.
    */
   const LITES = window.matchMedia('(pointer: coarse)').matches ? 16 : 60;
   const LITES_ON_GPU = window.matchMedia('(pointer: coarse)').matches ? 3 : 5;
@@ -504,7 +510,11 @@ export async function createCarStage(
         keepPrograms(renderer);
         ready.set(url, shown);
         return shown;
-      }).catch(() => null);
+      }).catch(() => {
+        // Gagal diunduh: dicoba lagi bila dipilih lagi.
+        lites.delete(url);
+        return null;
+      });
       lites.set(url, pending);
     }
     return pending;
@@ -513,11 +523,11 @@ export async function createCarStage(
     if (mesh.isMesh) [mesh.material].flat().forEach((material: any) => Object.values(material).forEach((value: any) => value?.isTexture && run(value)));
   });
   // Tekstur tajam yang sedang dipakai tiap versi ringan, dan tempat asal gambar kecilnya.
-  type Fine = { slots: { material: any; key: string; plain: any }[]; textures: any[] };
+  type Fine = { slots: { material: any; key: string; plain: any }[]; textures: any[]; ready: boolean; done: Promise<void> };
   const fine = new Map<Shown, Fine>();
   const gl: WebGL2RenderingContext = renderer.getContext();
-  /** Piksel yang dikirim ke GPU per bingkai: gambar 2048 dikirim bertahap supaya luncuran mobil tidak tersendat. */
-  const PORTION = 750_000;
+  /** Piksel yang dikirim ke GPU per bingkai; mobil yang sedang ditunggu pemain dikirim lebih cepat. */
+  const PORTION = 750_000, HURRY = 1_400_000;
   const soften = (shown: Shown) => {
     const used = fine.get(shown);
     if (!used) return;
@@ -525,29 +535,53 @@ export async function createCarStage(
     used.slots.forEach(({ material, key, plain }) => { material[key] = plain; });
     used.textures.forEach(texture => texture.dispose());
   };
-  /** Ganti gambar kecil dengan yang tajam: selesai selagi mobilnya baru muncul dari tepi layar. */
-  const sharpen = async (shown: Shown) => {
-    if (fine.has(shown)) return;
-    const used: Fine = { slots: [], textures: [] };
+  /** Pasang gambar tajam mobil ini, bertahap supaya mobil yang sedang bergerak tidak tersendat. */
+  const sharpen = (shown: Shown): Fine => {
+    const existing = fine.get(shown);
+    if (existing) return existing;
+    const used: Fine = { slots: [], textures: [], ready: false, done: Promise.resolve() };
     fine.set(shown, used);
-    const images = await sharpTextures(shown.url).catch(() => null);
-    if (!images) return void (fine.get(shown) === used && fine.delete(shown));
+    used.done = dress(shown, used).then(() => { used.ready = true; }, () => {
+      // Gagal diunduh: mobil tetap tampil dengan gambar kecilnya, dan dicoba lagi lain kali.
+      if (fine.get(shown) === used) soften(shown);
+    });
+    return used;
+  };
+  const dress = async (shown: Shown, used: Fine) => {
+    const stopped = () => dead || fine.get(shown) !== used;
+    const images = await sharpTextures(shown.url);
+    if (stopped()) return;
     const spots = new Map<any, { material: any; key: string }[]>();
+    const small = new Set<any>();
     const seen = new Set<any>();
     shown.group.traverse((mesh: any) => {
       if (mesh.isMesh) for (const material of [mesh.material].flat()) {
         if (seen.has(material)) continue;
         seen.add(material);
         for (const [key, value] of Object.entries(material) as [string, any][]) {
-          if (value?.isTexture && images.has(value.name)) spots.set(value, [...(spots.get(value) ?? []), { material, key }]);
+          if (!value?.isTexture) continue;
+          if (images.has(value.name)) spots.set(value, [...(spots.get(value) ?? []), { material, key }]);
+          else small.add(value);
         }
       }
     });
+    const portion = () => (wanted === shown.url && active !== shown ? HURRY : PORTION);
+    let left = portion();
+    const spend = async (pixels: number) => {
+      left -= pixels;
+      if (left > 0) return;
+      await nextFrame();
+      left = portion();
+    };
     // Yang paling besar (cat bodi) paling dulu.
     const order = [...spots.keys()].sort((a, b) => images.get(b.name)!.size - images.get(a.name)!.size);
     const decoded = order.map(texture => createImageBitmap(images.get(texture.name)!, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
     decoded.forEach(image => image.catch(() => {}));
-    const stopped = () => dead || fine.get(shown) !== used;
+    for (const texture of small) {
+      if (stopped()) break;
+      renderer.initTexture(texture);
+      await spend(20_000);
+    }
     for (let i = 0; i < order.length; i++) {
       const image = await decoded[i].catch(() => null);
       if (!image) continue;
@@ -557,23 +591,25 @@ export async function createCarStage(
       }
       const texture = order[i].clone();
       texture.source = new THREE.Source(image);
+      texture.anisotropy = 4;
       // Tempatnya disediakan dulu tanpa isi, lalu diisi per potong.
       texture.source.dataReady = false;
       texture.needsUpdate = true;
       renderer.initTexture(texture);
       used.textures.push(texture);
-      const rows = Math.max(32, Math.floor(PORTION / image.width));
-      for (let y = 0; y < image.height && !stopped(); y += rows) {
+      for (let y = 0; y < image.height && !stopped();) {
+        const rows = Math.min(image.height - y, Math.max(32, Math.floor(left / image.width)));
         renderer.state.bindTexture(gl.TEXTURE_2D, renderer.properties.get(texture).__webglTexture);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
         gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
         gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, image.width, Math.min(rows, image.height - y), gl.RGBA, gl.UNSIGNED_BYTE, image);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, image.width, rows, gl.RGBA, gl.UNSIGNED_BYTE, image);
         gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
-        if (y + rows >= image.height) gl.generateMipmap(gl.TEXTURE_2D);
+        y += rows;
+        if (y >= image.height) gl.generateMipmap(gl.TEXTURE_2D);
         renderer.state.unbindTexture();
-        await nextFrame();
+        await spend(rows * image.width);
       }
       if (!stopped()) for (const { material, key } of spots.get(order[i])!) {
         used.slots.push({ material, key, plain: order[i] });
@@ -584,19 +620,34 @@ export async function createCarStage(
     }
   };
   const toGpu = (shown: Shown) => {
-    if (!onGpu.delete(shown)) {
-      eachTexture(shown, texture => renderer.initTexture(texture));
-    }
+    onGpu.delete(shown);
     onGpu.add(shown);
-    void sharpen(shown).catch(() => {});
     for (const old of [...onGpu]) {
       if (onGpu.size <= LITES_ON_GPU) break;
-      if (old === shown || old === active || slides.some(item => item.shown === old)) continue;
+      if (old === shown || old === active || old.url === wanted || warming.has(old) || slides.some(item => item.shown === old)) continue;
       onGpu.delete(old);
       soften(old);
       eachTexture(old, texture => texture.dispose());
-      old.group.traverse((mesh: any) => { if (mesh.isMesh) mesh.geometry.dispose(); });
+      const clear = () => old.group.traverse((mesh: any) => { if (mesh.isMesh) mesh.geometry.dispose(); });
+      clear();
+      // Mobil dengan setir buatan punya dua geometri kabin (dengan dan tanpa setir bawaan).
+      if (old.ownWheel) {
+        old.ownWheel(true);
+        clear();
+        old.ownWheel(false);
+      }
     }
+    return sharpen(shown);
+  };
+  /** Mobil yang mungkin dipilih berikutnya: gambar dan geometrinya sudah di GPU sebelum diklik. */
+  const warming = new Map<Shown, Promise<void>>();
+  const warmGarage = async (shown: Shown) => {
+    const taken = () => dead || wanted === shown.url || active === shown || slides.some(item => item.shown === shown);
+    await toGpu(shown).done;
+    if (taken() || warming.has(shown) || !onGpu.has(shown)) return;
+    const work = warm(shown.group, () => 60_000, taken).finally(() => warming.delete(shown));
+    warming.set(shown, work);
+    await work;
   };
   const fillLites = async () => {
     const list = litesWanted;
@@ -618,7 +669,7 @@ export async function createCarStage(
       await getLite(list[i]);
       await nextFrame();
     }
-    // Setelah semuanya siap, gambar tajamnya diunduh juga (tetap terkompresi), jadi klik pertama pun langsung tajam.
+    // Setelah semuanya siap, gambar tajamnya diunduh juga (tetap terkompresi), jadi mobil yang diklik tidak menunggu unduhan.
     for (const url of list) {
       while (!dead && list === litesWanted && (slides.length > 0 || loading !== '')) await new Promise<void>(resolve => window.setTimeout(resolve, 90));
       if (dead || list !== litesWanted) return;
@@ -686,10 +737,6 @@ export async function createCarStage(
   /** Mobil yang belum dipilih baru disiapkan saat panggung tenang, supaya tidak mengganggu perpindahan. */
   async function still(url: string, cancelled: () => boolean) {
     while (!cancelled() && wanted !== url && (loading !== '' || slides.length > 0)) await new Promise<void>(resolve => window.setTimeout(resolve, 90));
-  }
-  /** Selama versi ringannya masih meluncur, model penuhnya tidak diurai: animasinya tidak pernah tertahan. */
-  async function landed(url: string, cancelled: () => boolean) {
-    while (!cancelled() && wanted === url && active?.lite && slides.length > 0) await new Promise<void>(resolve => window.setTimeout(resolve, 40));
   }
   const place = ({ shown, x }: Slide) => {
     across.setFromMatrixColumn(camera.matrixWorld, 0).setY(0).normalize();
@@ -813,7 +860,7 @@ export async function createCarStage(
   const putDriver = (shown: Shown, { made, id }: Seated) => {
     const file = decodeURIComponent(shown.url.split('?')[0].split('/').pop() ?? '');
     const seat = made.seat(file, 1 / shown.group.scale.x);
-    if (!shown.lite && shown.ownWheel === undefined) shown.ownWheel = hideSteeringWheel(THREE, shown.group, shown.car.object, seat.wheel, 1 / shown.group.scale.x);
+    if (shown.ownWheel === undefined) shown.ownWheel = hideSteeringWheel(THREE, shown.group, shown.car.object, seat.wheel, 1 / shown.group.scale.x);
     shown.group.add(made.object);
     made.object.visible = driverVisible;
     shown.driver = { made, object: made.object, id, seat };
@@ -832,60 +879,31 @@ export async function createCarStage(
     renderer.render(scene, camera);
   };
 
-  /** Siapkan model penuh lalu tukar dengan versi ringannya, tepat di tempat yang sama. */
-  const upgrade = async (id: number, stand: Shown, entry: Prepared) => {
-    const { url } = stand;
-    loading = url;
-    try {
-      const shown = await entry.shown;
-      await landed(url, () => dead || id !== request);
-      if (dead || id !== request || active !== stand || !shown) return;
-      if (prepared.get(url) === entry) prepared.delete(url);
-      shown.group.position.copy(stand.group.position);
-      shown.group.rotation.y = stand.group.rotation.y;
-      shown.shadow.position.copy(stand.shadow.position);
-      shown.shadow.rotation.z = stand.shadow.rotation.z;
-      const seated = stand.driver;
-      if (seated && shown.driver?.id !== seated.id) {
-        shown.driver?.object.parent?.remove(shown.driver.object);
-        stand.driver = null;
-        putDriver(shown, seated);
-      }
-      if (shown.driver) shown.driver.object.visible = driverVisible;
-      shown.ownWheel?.(!driverVisible);
-      aero?.dispose();
-      aero = null;
-      active = shown;
-      current = shown.group;
-      car = shown.car;
-      car.setColor(color);
-      scene.add(shown.group, shown.shadow);
-      release(stand);
-      if (aeroMode) aero = createAero(THREE, renderer, scene, shown.group, aeroMode);
-      if (!owned) releaseHolds(4000);
-      if (driverVisible && !shown.driver) await refreshDriver();
-    } catch {
-      // Model penuh gagal dimuat: versi ringan tetap tampil.
-    } finally {
-      if (id === request) {
-        loading = '';
-        void fillSpare().catch(() => {});
-      }
+  /** Garasi: mobil lama langsung meluncur pergi, dan yang baru menyusul begitu tampilan akhirnya lengkap. */
+  const enterGarage = async (id: number, stand: Shown, from: number) => {
+    const current = () => !dead && id === request;
+    const dressed = toGpu(stand);
+    if (!dressed.ready || warming.has(stand)) {
+      await Promise.race([Promise.all([dressed.done, warming.get(stand)]), new Promise<void>(resolve => window.setTimeout(resolve, 3000))]);
+      // Driver didudukkan di bingkai berikutnya, supaya pekerjaannya tidak menumpuk.
+      await nextFrame();
+      if (!current()) return null;
     }
-  };
-  /** Versi ringan masuk saat itu juga, lengkap dengan drivernya; model penuh menyusul di belakang layar. */
-  const enterLite = (id: number, stand: Shown, from: number, entry: Prepared) => {
-    toGpu(stand);
     if (driverVisible && stand.driver?.id !== driverChoice.id) {
       takeDriver(stand);
+      // Driver ikut masuk bersama mobilnya (dibatasi waktu, agar tidak menahan mobilnya).
       if (spare?.id === driverChoice.id) {
         const next = spare;
         spare = null;
         putDriver(stand, next);
-      } else void refreshLater(stand);
+      } else await Promise.race([seatDriver(stand).catch(() => {}), new Promise<void>(resolve => window.setTimeout(resolve, 250))]);
+      if (!current()) return null;
     }
+    stand.ownWheel?.(!driverVisible);
+    leave(-from);
     enter(stand, from);
-    void upgrade(id, stand, entry);
+    if (driverVisible) void refreshLater(stand).then(fillSpare).catch(() => {});
+    if (!owned) releaseHolds(4000);
     return { paintable: stand.car.paintable };
   };
   const refreshLater = async (stand: Shown) => {
@@ -931,40 +949,37 @@ export async function createCarStage(
         keep(next);
         return next;
       };
-      if (active?.url === url) {
-        if (active.lite) void upgrade(id, active, pending());
-        return { paintable: active.car.paintable };
-      }
+      if (active?.url === url) return { paintable: active.car.paintable };
       // Mobil yang masih meluncur keluar dipilih lagi: berbalik arah dari tempatnya.
       const returning = slides.find(item => item.leaving && item.shown.url === url);
       if (returning) {
         leave(returning.x > 0 ? -1 : 1);
-        if (returning.shown.lite) return enterLite(id, returning.shown, 0, pending());
         enter(returning.shown, 0);
         if (driverVisible) void refreshDriver();
         return { paintable: returning.shown.car.paintable };
       }
-      const entry = pending();
-      // Model penuh belum siap: versi ringannya meluncur masuk pada bingkai yang sama dengan perginya mobil lama.
-      const light = !entry.ready && litesWanted.length > 0 && (active !== null || slides.length > 0);
-      const stand = light ? ready.get(url) : undefined;
-      if (stand) {
-        leave(-direction);
-        return enterLite(id, stand, direction, entry);
+      // Mobil lama langsung meluncur pergi, tanpa menunggu mobil barunya siap.
+      const before = active;
+      if (!calm) leave(-direction);
+      loading = url;
+      if (litesWanted.length > 0) {
+        try {
+          const stand = ready.get(url) ?? await getLite(url);
+          if (dead || id !== request) return null;
+          // Versi garasinya gagal diunduh: lanjut memakai model penuh di bawah.
+          if (stand) return await enterGarage(id, stand, direction);
+        } finally {
+          if (id === request) loading = '';
+        }
+        loading = url;
       }
+      const entry = pending();
       if (onProgress) {
         entry.listeners.add(onProgress);
         onProgress(entry.percent);
       }
-      // Mobil lama langsung meluncur pergi, tanpa menunggu mobil barunya siap.
-      const before = active;
-      if (!calm) leave(-direction);
       let shown: Shown | null = null;
-      loading = url;
       try {
-        // Baru dibuka dan versi ringannya masih diunduh: pakai mana saja yang lebih dulu siap.
-        const early = light ? await Promise.race([getLite(url), entry.shown.then(() => null)]) : null;
-        if (early && !entry.ready && id === request && !dead) return enterLite(id, early, direction, entry);
         shown = await entry.shown;
         // Driver ikut naik sebelum mobil masuk (dibatasi waktu, agar tidak menahan mobilnya).
         if (shown && driverVisible && id === request) {
@@ -981,7 +996,7 @@ export async function createCarStage(
         }
         throw error;
       } finally {
-        if (id === request && !(active as Shown | null)?.lite) loading = '';
+        if (id === request) loading = '';
         if (onProgress) entry.listeners.delete(onProgress);
       }
       // Sudah digantikan pilihan lain: mobil ini tetap tersimpan di daftar siap.
@@ -1000,8 +1015,7 @@ export async function createCarStage(
     },
     prepare(url) {
       if (dead || url === active?.url || prepared.has(url) || slides.some(item => item.shown.url === url)) return;
-      // Dengan versi ringan, model penuh cukup dimuat setelah mobilnya benar-benar dipilih.
-      if (litesWanted.length) return void getLite(url).then(shown => { if (shown && !dead && ready.get(url) === shown) toGpu(shown); });
+      if (litesWanted.length) return void getLite(url).then(shown => { if (shown && !dead && ready.get(url) === shown) return warmGarage(shown); }).catch(() => {});
       keep(begin(url));
     },
     setColor(next) {

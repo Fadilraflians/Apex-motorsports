@@ -34,7 +34,7 @@ const lites = new Map<string, Entry>();
 const CARS_VERSION = 5;
 export const carUrl = (file: string) => `/cars/${encodeURIComponent(file)}?v=${CARS_VERSION}`;
 // Naikkan setiap kali isi public/cars/lite berubah.
-const LITE_VERSION = 2;
+const LITE_VERSION = 3;
 /** Alamat versi ringan dari sebuah carUrl. */
 export const liteUrl = (url: string) => `${url.split('?')[0].replace('/cars/', '/cars/lite/')}?v=${LITE_VERSION}`;
 const isLite = (url: string) => url.startsWith('/cars/lite/');
@@ -65,29 +65,10 @@ function releaseEntry(entry: Entry) {
   if (entry.users === 0 && entry.disposePending) disposeEntry(entry);
 }
 
-let white: any = null;
-/** Bahan versi ringan disederhanakan ke satu jenis, supaya semuanya memakai segelintir shader yang sama. */
-function plain(THREE: any, scene: any) {
-  white ??= Object.assign(new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1), { colorSpace: THREE.SRGBColorSpace, needsUpdate: true });
-  const made = new Map<any, any>();
+/** Versi garasi hanya menyimpan segitiga yang terlihat dari luar: permukaan padatnya digambar dua sisi supaya tidak berlubang. */
+function bothSides(THREE: any, scene: any) {
   scene.traverse((mesh: any) => {
-    if (!mesh.isMesh) return;
-    const old = mesh.material;
-    if (!made.has(old)) {
-      const clear = old.transmission > 0;
-      const next = new THREE.MeshStandardMaterial({
-        name: old.name, color: old.color, map: old.map ?? white, emissive: old.emissive, emissiveIntensity: old.emissiveIntensity,
-        metalness: old.metalness, 
-        // Permukaan sederhana memantulkan cahaya bergaris bila terlalu mengilap.
-        roughness: Math.max(old.roughness, clear ? 0.1 : 0.28),
-        transparent: old.transparent || clear, opacity: clear ? Math.min(old.opacity, 0.35) : old.opacity,
-        alphaTest: old.alphaTest, depthWrite: old.depthWrite && !clear, side: THREE.DoubleSide,
-      });
-      if (old.emissiveMap) next.emissiveMap = old.emissiveMap;
-      made.set(old, next);
-      old.dispose();
-    }
-    mesh.material = made.get(old);
+    if (mesh.isMesh && !mesh.material.transparent) mesh.material.side = THREE.DoubleSide;
   });
   return scene;
 }
@@ -110,8 +91,7 @@ function load(url: string, gate?: () => Promise<void>): Entry {
           url,
           (data: ArrayBuffer) => {
             void Promise.resolve(gate?.()).then(() => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(data, '', (gltf: any) => {
-              const scene = isLite(url) ? plain(THREE, gltf.scene) : gltf.scene;
-              // Versi ringan ikut berserat karbon: tidak ada yang berubah saat model penuh menggantikannya.
+              const scene = isLite(url) ? bothSides(THREE, gltf.scene) : gltf.scene;
               finishCarbon(scene, decodeURIComponent(url.split('?')[0].split('/').pop() ?? ''));
               resolve(scene);
             }, reject)).catch(reject);
