@@ -654,7 +654,7 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
 .arena-view { position: absolute; inset: 0; }
 .arena-view canvas { display: block; width: 100%; height: 100%; }
 /* Vinyet sinematik tipis di tepi layar. */
-.arena-view::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 55%, transparent 58%, rgba(0, 0, 0, .42) 100%); }
+.arena-view::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 55%, transparent 66%, rgba(0, 0, 0, .2) 100%); }
 .hud { position: absolute; inset: 0; pointer-events: none; color: var(--text); text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
 .hud-hidden { visibility: hidden; }
 /* iPhone: bagian HUD tanpa lapisan sendiri bisa tergambar di belakang kanvas 3D saat halaman diputar, sehingga

@@ -1,5 +1,7 @@
 /* Dunia balap: model sirkuit GLB asli dari folder Track ditambah langit, cahaya, dan cuaca.
  * Tidak ada lagi lintasan atau pemandangan buatan; semua yang terlihat berasal dari model. */
+import { createReflections } from './reflections';
+import type { Scenery } from './scenery';
 import { createSurface, type Surface } from './surface';
 
 type Look = {
@@ -28,8 +30,8 @@ const LOOKS: Record<string, Look> = {
   },
   // Senja: matahari rendah keemasan, langit jingga ke ungu, bayangan panjang.
   SENJA: {
-    top: 0x9297c4, horizon: 0xf9d8ae, fog: [300, 1800], dir: [0.82, 0.3, 0.42], shade: 0.92,
-    sun: 0xffb068, sunIntensity: 4.4, sky: 0xd9ccd6, ground: 0x5a4636, ambient: 0.75, environment: 0.62,
+    top: 0x9297c4, horizon: 0xf9d8ae, fog: [300, 1800], dir: [0.82, 0.24, 0.42], shade: 0.92,
+    sun: 0xffc28a, sunIntensity: 4.2, sky: 0xc9d2e4, ground: 0x544a40, ambient: 0.75, environment: 0.62,
     exposure: 1.02, clouds: 0.5, glow: 1, rain: false,
   },
   // Balapan malam di bawah lampu sorot: langit gelap, lintasan tetap terang dengan cahaya putih hangat dari atas.
@@ -40,8 +42,34 @@ const LOOKS: Record<string, Look> = {
   },
 };
 
-export const lookFor = (weather: string) =>
-  weather.includes('HUJAN') ? LOOKS.HUJAN : weather === 'CERAH' ? LOOKS.CERAH : weather === 'MALAM' ? LOOKS.MALAM : weather === 'SENJA' ? LOOKS.SENJA : LOOKS.BERAWAN;
+/** Kunci LOOKS untuk nama cuaca. */
+export const lookName = (weather: string) => (weather.includes('HUJAN') ? 'HUJAN' : weather in LOOKS ? weather : 'BERAWAN');
+export const lookFor = (weather: string) => LOOKS[lookName(weather)];
+
+/** Kurva warna seperti kamera (Uchimura, dipakai Gran Turismo): bagian tengah apa adanya, terang melandai halus.
+ *  Dipasang sebagai CustomToneMapping three.js, jadi dihitung di tiap bahan tanpa lintasan tambahan. */
+export function installFilm(THREE: any) {
+  const plain = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
+  const chunks = THREE.ShaderChunk;
+  if (chunks.tonemapping_pars_fragment.includes(plain)) {
+    chunks.tonemapping_pars_fragment = chunks.tonemapping_pars_fragment.replace(plain, `
+vec3 filmCurve( vec3 x ) {
+  const float P = 1.0, a = 1.08, m = 0.22, l = 0.4, c = 1.28;
+  const float l0 = ( P - m ) * l / a, S0 = m + l0, S1 = m + a * l0, C2 = a * P / ( P - S1 );
+  vec3 w0 = 1.0 - smoothstep( 0.0, m, x ), w2 = step( m + l0, x ), w1 = 1.0 - w0 - w2;
+  vec3 T = m * pow( x / m, vec3( c ) ), S = P - ( P - S1 ) * exp( - C2 * ( x - S0 ) / P ), L = m + a * ( x - m );
+  return T * w0 + L * w1 + S * w2;
+}
+vec3 CustomToneMapping( vec3 color ) {
+  color = max( color * toneMappingExposure, 0.0 );
+  // Warna sangat terang memudar ke putih, seperti sensor kamera; bukan menjadi warna neon.
+  float peak = max( color.r, max( color.g, color.b ) );
+  color = mix( color, vec3( dot( color, vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.08 + 0.35 * smoothstep( 0.7, 3.0, peak ) );
+  return saturate( filmCurve( color ) );
+}`);
+  }
+  return THREE.CustomToneMapping;
+}
 
 /** Siapkan model sirkuit: statis (tanpa hitung matriks tiap bingkai) dan material yang aman. */
 export function prepareTrack(THREE: any, track: any) {
@@ -115,7 +143,7 @@ const SKY_FRAGMENT = /* glsl */ `
       float star = step(0.9965, hash(cell)) * (0.55 + 0.45 * sin(time * 1.7 + hash(cell + 3.1) * 40.0));
       col += vec3(0.85, 0.9, 1.0) * star * smoothstep(0.04, 0.35, d.y) * 0.8;
       // pendar oranye kota di cakrawala
-      col += vec3(0.32, 0.2, 0.12) * pow(1.0 - h, 6.0) * 0.55;
+      col += vec3(0.13, 0.105, 0.1) * pow(1.0 - h, 6.0) * 0.6;
     }
     // radiance > 0: untuk peta pantulan (cahaya linear); selain itu warna siap tampil.
     // Cahaya langit dibuat lebih netral: teduh di bawah tribun tidak membiru.
@@ -123,11 +151,33 @@ const SKY_FRAGMENT = /* glsl */ `
     gl_FragColor = vec4(col, 1.0);
   }`;
 
-export function createArena(THREE: any, renderer: any, track: any, weather: string) {
+// Langit dari foto (public/scenery): diputar supaya mataharinya tepat di arah cahaya. Titik derau halus mencegah garis gradasi.
+const PHOTO_FRAGMENT = /* glsl */ `
+  uniform sampler2D photo; uniform float turn; uniform float low; uniform float radiance; uniform vec3 sunDir; uniform vec3 sunColor; uniform float sunGlow;
+  varying vec3 vDir;
+  void main(){
+    vec3 d = normalize(vDir);
+    float up = (asin(clamp(d.y, -1.0, 1.0)) * 57.29578 - low) / (90.0 - low);
+    vec3 col = texture2D(photo, vec2(atan(d.z, d.x) * 0.15915494 + turn, clamp(up, 0.002, 0.998))).rgb;
+    float mu = max(dot(d, sunDir), 0.0);
+    if (radiance > 0.0) {
+      col = pow(col, vec3(2.2)) * radiance;
+      col += sunColor * (pow(mu, 24.0) * 0.5 + pow(mu, 900.0) * 14.0) * sunGlow;
+    } else {
+      col += sunColor * (pow(mu, 10.0) * 0.05 + pow(mu, 120.0) * 0.12) * sunGlow * (1.0 - col);
+      col += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+    }
+    gl_FragColor = vec4(col, 1.0);
+  }`;
+
+export type ArenaOptions = { scenery: Scenery; /** Sisi kubus pantulan (piksel). */ mirror: number; /** Lihat SurfaceOptions. */ runoff?: RegExp; painted?: RegExp };
+
+export function createArena(THREE: any, renderer: any, track: any, weather: string, options: ArenaOptions) {
   const look = lookFor(weather);
   const night = look === LOOKS.MALAM;
   const scene = new THREE.Scene();
-  const horizon = new THREE.Color(look.horizon);
+  const photo = options.scenery.sky;
+  const horizon = photo ? new THREE.Color().setRGB(...photo.horizon) : new THREE.Color(look.horizon);
   scene.background = horizon;
   scene.fog = new THREE.Fog(horizon, look.fog[0], look.fog[1]);
   renderer.toneMappingExposure = look.exposure;
@@ -142,11 +192,16 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
   scene.add(bounce);
   const sunDir = sun.position.clone().normalize();
 
+  // Putaran foto langit: mataharinya dibawa ke arah cahaya.
+  const turn = photo ? photo.sun[0] / 360 + 0.5 - Math.atan2(sunDir.z, sunDir.x) / (Math.PI * 2) : 0;
+
   /* Permukaan: aspal, rumput, basah, dan bayangan matahari. */
-  const surface: Surface = createSurface(THREE, renderer, { sunDir, sunColor: new THREE.Color(look.sun), shine: look.sunIntensity * look.glow, skyColor: horizon, wet: look.rain, night, shade: look.shade });
+  const surface: Surface = createSurface(THREE, renderer, { sunDir, sunColor: new THREE.Color(look.sun), shine: look.sunIntensity * look.glow, skyColor: horizon, wet: look.rain, night, shade: look.shade, runoff: options.runoff, painted: options.painted,
+    photos: { ...options.scenery, ring: photo?.ring ?? null, ringTurn: turn },
+  });
   surface.patchTrack(track);
 
-  /* Langit: kubah atmosfer dengan awan dari derau dan pendar matahari. */
+  /* Langit: foto, atau (malam, atau fotonya gagal diunduh) kubah atmosfer dengan awan dari derau dan pendar matahari. */
   const skyMaterial = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -162,9 +217,10 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
       time: { value: 40 },
       radiance: { value: 0 },
       noise: { value: surface.noise },
+      ...(photo ? { photo: { value: photo.texture }, turn: { value: turn }, low: { value: photo.low } } : {}),
     },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }',
-    fragmentShader: SKY_FRAGMENT,
+    fragmentShader: photo ? PHOTO_FRAGMENT : SKY_FRAGMENT,
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 24, 12), skyMaterial);
   sky.frustumCulled = false;
@@ -190,6 +246,21 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
   scene.environment = reflections.texture;
   scene.environmentIntensity = look.environment;
 
+  /* Pantulan sirkuit di sekitar mobil pemain. */
+  const mirrorSky = new THREE.Mesh(sky.geometry, skyMaterial.clone());
+  for (const name of ['photo', 'noise']) if (skyMaterial.uniforms[name]) mirrorSky.material.uniforms[name].value = skyMaterial.uniforms[name].value;
+  mirrorSky.material.uniforms.radiance.value = night ? 1.2 : 1.55;
+  mirrorSky.material.uniforms.sunGlow.value = look.glow * 0.4;
+  mirrorSky.frustumCulled = false;
+  mirrorSky.renderOrder = 50;
+  mirrorSky.matrixAutoUpdate = mirrorSky.matrixWorldAutoUpdate = false;
+  const share = (hex: number, k: number) => new THREE.Color(hex).multiplyScalar(k / Math.PI);
+  const mirrorCube = createReflections(THREE, renderer, track, mirrorSky, {
+    sunDir, sun: share(look.sun, look.sunIntensity * (look.shade > 0 ? 0.8 : 1)), sky: share(look.sky, look.ambient * 1.75), ground: share(look.ground, look.ambient * 1.75),
+    haze: horizon.clone().setRGB(...(horizon.toArray().map((v: number) => v ** 2.2) as [number, number, number])),
+  }, surface.toneOf, options.mirror);
+  surface.uniforms.surfMirror.value = mirrorCube.texture;
+
   // Digambar setelah semua benda padat: piksel langit yang tertutup sirkuit tidak dihitung sama sekali.
   sky.renderOrder = 50;
   scene.add(sky);
@@ -201,6 +272,9 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
     sun,
     surface,
     rain: look.rain,
+    shade: look.shade,
+    /** Gambar pantulan sekitar mobil pemain: satu sisi kubus, atau semuanya (all). */
+    reflect: mirrorCube.update,
     /** at, heading: mobil pemain (peta bayangan matahari mengikutinya). now = siapkan seluruh peta sekarang juga. */
     update(camera: any, dt: number, at?: any, heading = 0, now = false) {
       time += dt;
@@ -210,6 +284,9 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
     },
     dispose() {
       surface.dispose();
+      mirrorCube.dispose();
+      mirrorSky.material.dispose();
+      photo?.texture.dispose();
       reflections.dispose();
       pmrem.dispose();
       scene.traverse((object: any) => {

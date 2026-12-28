@@ -1,4 +1,5 @@
 /* Memuat model mobil sekali saja, lalu memakainya ulang di semua halaman. */
+import { finishCarbon } from './carbon-fiber';
 
 const PAINT = /paint|body|carroceria|exterior|_ext\d*$|^coloured$/i;
 const NOT_PAINT = /caliper|window|glass|light|badge|misc|chassis|black|carbon|rough|trim|nero|interior|wheel|rim/i;
@@ -108,7 +109,10 @@ function load(url: string, gate?: () => Promise<void>): Entry {
         new THREE.FileLoader().setResponseType('arraybuffer').load(
           url,
           (data: ArrayBuffer) => {
-            void Promise.resolve(gate?.()).then(() => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(data, '', (gltf: any) => resolve(isLite(url) ? plain(THREE, gltf.scene) : gltf.scene), reject)).catch(reject);
+            void Promise.resolve(gate?.()).then(() => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(data, '', (gltf: any) => {
+              if (!isLite(url)) finishCarbon(gltf.scene, decodeURIComponent(url.split('?')[0].split('/').pop() ?? ''));
+              resolve(isLite(url) ? plain(THREE, gltf.scene) : gltf.scene);
+            }, reject)).catch(reject);
           },
           (event: ProgressEvent) => {
             if (!event.total) return;
@@ -160,6 +164,10 @@ export async function createCar(url: string, onProgress?: (percent: number) => v
             copy.metalness = factory.metalness;
             copy.roughness = factory.roughness;
           }
+          // Salinan three.js tidak membawa sisipan shader (anyaman karbon).
+          copy.onBeforeCompile = material.onBeforeCompile;
+          copy.customProgramCacheKey = material.customProgramCacheKey;
+          copy.userData.paint = !material.userData.carbon;
           copies.set(material, copy);
           paints.push({ material: copy, original: copy.color.clone() });
         }

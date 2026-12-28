@@ -116,7 +116,7 @@ export default function RaceBrief() {
             <button aria-pressed={graphics === 'STANDAR'} onClick={() => update({ graphics: 'STANDAR' })}>Standar</button>
             <button aria-pressed={graphics === 'ULTRA'} onClick={() => update({ graphics: 'ULTRA' })}>Ultra</button>
           </div>
-          <p className="race-option-note">{graphics === 'ULTRA' ? 'Resolusi lebih tinggi, anti-aliasing, dan bayangan matahari. Butuh GPU kuat.' : 'Ringan dan lancar di semua perangkat.'}</p>
+          <p className="race-option-note">{graphics === 'ULTRA' ? 'Resolusi lebih tinggi, anti-aliasing, dan pantulan lebih tajam. Butuh GPU kuat.' : 'Ringan dan lancar di semua perangkat.'}</p>
         </div>
 
         <div className="race-option">

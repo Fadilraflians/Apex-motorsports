@@ -207,7 +207,9 @@ export async function createDriverModel(THREE: any, driver: Driver) {
     object.updateMatrix();
     return target.set(EYE[0], EYE[1], EYE[2]).applyMatrix4(object.matrix);
   };
-  return { object, seat, setPov, eye, steer };
+  /** Setir dan dasbor buatan (mobil yang modelnya tidak punya), setelah seat(). */
+  const cabin = () => ({ rim: wheel?.virtual ? made[wheel.virtual] : null, dash });
+  return { object, seat, setPov, eye, steer, cabin };
 }
 
 type StandingKit = { scene: any; floor: number; height: number; seatedToStanding: number[] };

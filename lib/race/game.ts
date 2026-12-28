@@ -5,14 +5,17 @@ import { detachSteeringWheel, hideSteeringWheel } from './steering-wheel';
 import { driverById } from '@/lib/drivers';
 import { layouts } from '@/lib/track-layouts';
 import { loadTrackScene } from '@/lib/load-track';
-import { createArena, createStartLights, lookFor, prepareTrack, type LightColor } from './arena';
+import { createArena, createStartLights, installFilm, lookFor, lookName, prepareTrack, type LightColor } from './arena';
 import { createAudio, type ImpactKind } from './audio';
+import { createCarShadows, loadSilhouette } from './car-shadows';
+import { createDashboard } from './dashboard';
 import { createEffects } from './effects';
 import { createFlames, isFormula } from './exhaust';
 import { createRain, LENS, type Sprayer } from './rain';
 import { engineSoundFor } from './engine-sounds';
 import { CAR_ORDER, createRacingLine, racingLane } from './racing-line';
 import { buildCourse, clamp, loadCourse, speedProfile, wrapAngle } from './course';
+import { loadScenery } from './scenery';
 import { createWheels, loadWheelSpecs } from './wheels';
 
 export type Stats = { speed: number; acceleration: number; handling: number };
@@ -23,7 +26,7 @@ export type RaceOptions = {
   title: string;
   laps: number;
   weather: string;
-  /** Kualitas grafis: ULTRA = resolusi lebih tinggi (supersampling), anti-aliasing, dan bayangan matahari. */
+  /** Kualitas grafis: ULTRA = resolusi lebih tinggi (supersampling), anti-aliasing, dan pantulan lebih tajam. */
   graphics?: 'STANDAR' | 'ULTRA';
   /** Tambahan skill lawan dari tingkat kesulitan (negatif = lebih lambat). */
   rivalPace?: number;
@@ -149,6 +152,12 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     report();
   }, options.signal);
   const wheelSpecsPromise = loadWheelSpecs(options.signal);
+  const touchDevice = window.matchMedia('(pointer: coarse)').matches;
+  // Foto langit dan tanah, dan bentuk ringan tiap mobil untuk bayangannya.
+  const sceneryPromise = loadScenery(THREE, lookName(options.weather), touchDevice);
+  const silhouettesPromise = lookFor(options.weather).shade > 0
+    ? carsPromise.then(() => Promise.all(entrants.map(entrant => loadSilhouette(THREE, entrant.file)))).catch(() => [])
+    : Promise.resolve([]);
   // Model driver pemain selalu dimuat: kamera POV memakai mata dan tangannya di setir.
   loadDriverKit().catch(() => {});
   const [courseData, gltf] = await Promise.all([coursePromise, trackPromise]);
@@ -188,7 +197,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const trackTextures = prepareTrack(THREE, track);
   const rainy = lookFor(options.weather).rain;
 
-  const touchDevice = window.matchMedia('(pointer: coarse)').matches;
   // MSAA hanya di layar berkepadatan rendah (1x). Di HP dan laptop ber-DPR 1.5+ pikselnya sudah rapat, sedangkan
   // MSAA pada resolusi itu memakan GPU paling banyak: tanpa MSAA bingkai lambat (>50 ms) tinggal sekitar separuh.
   const ultra = options.graphics === 'ULTRA';
@@ -207,13 +215,17 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     : Math.min(window.devicePixelRatio || 1, touchDevice ? 2 : 1.5);
   renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.shadowMap.enabled = ultra;
-  // PCF biasa: tepi bayangan tetap halus, jauh lebih ringan dari PCFSoft (yang mengambil banyak sampel).
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = installFilm(THREE);
   // Jarak pandang sedikit di balik kabut: bagian sirkuit yang lebih jauh tidak digambar sama sekali.
   const camera = new THREE.PerspectiveCamera(62, 1, 0.4, 2200);
-  const arena = createArena(THREE, renderer, track, options.weather);
+  const scenery = await sceneryPromise;
+  const arena = createArena(THREE, renderer, track, options.weather, {
+    scenery, mirror: touchDevice ? 64 : ultra ? 256 : 128,
+    // Shanghai: area lepas lintasan beraspal sama dengan jalurnya.
+    runoff: options.trackId === 5 ? /^Prato/ : undefined,
+    // Barcelona: garis putih tepi lintasannya tidak bernama garis.
+    painted: options.trackId === 3 ? /^MOTOROLA_63$/ : undefined,
+  });
   // Panel lampu start di gantry model (panel kecil seperti kotak marshal diabaikan).
   const startLights = createStartLights(THREE, arena.scene, (courseData.startLights ?? []).filter(panel => panel.width >= 2.5));
   const world = arena;
@@ -224,25 +236,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     object.matrixWorldAutoUpdate = false;
   });
   world.scene.add(camera);
-  // Ultra: matahari menjatuhkan bayangan mobil sungguhan ke aspal, kerb, dan rumput. Kotak bayangan kecil
-  // mengikuti mobil pemain (lihat followSun), jadi tetap tajam tanpa memetakan seluruh sirkuit.
-  const sun = arena.sun;
-  const sunDir = sun.position.clone().normalize();
-  if (ultra) {
-    track.traverse((object: any) => { if (object.isMesh) object.receiveShadow = true; });
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    const box = sun.shadow.camera;
-    box.left = box.bottom = -22;
-    box.right = box.top = 22;
-    box.near = 1;
-    box.far = 320;
-    box.updateProjectionMatrix();
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.04;
-    sun.shadow.radius = 2;
-    world.scene.add(sun.target);
-  }
+  // Matahari menjatuhkan bayangan mobil sungguhan ke aspal, kerb, rumput, dan mobil lain (lib/race/car-shadows.ts).
+  let carShadows: ReturnType<typeof createCarShadows> | null = null;
+  let dashboard: ReturnType<typeof createDashboard> | null = null;
   let raceGroups: any[] = [];
   let raceShadows: any[] = [];
   let raceModels: Awaited<ReturnType<typeof createCar>>[] = [];
@@ -265,6 +261,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     raceWheels.forEach(wheels => wheels.dispose());
     disposeCarMaterials();
     clearGlass.forEach(material => material.dispose());
+    carShadows?.dispose();
+    dashboard?.dispose();
     raceModels.forEach(model => model.dispose());
     shadowTexture?.dispose();
     disposeRain();
@@ -278,13 +276,17 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const shadowCanvas = document.createElement('canvas');
   shadowCanvas.width = shadowCanvas.height = 128;
   {
+    // Bayangan kontak: gelap di bawah lantai mobil, memudar tepat di luar bodinya.
     const ctx = shadowCanvas.getContext('2d')!;
-    const gradient = ctx.createRadialGradient(64, 64, 8, 64, 64, 64);
-    gradient.addColorStop(0, 'rgba(0,0,0,.8)');
-    gradient.addColorStop(0.6, 'rgba(0,0,0,.55)');
-    gradient.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 128, 128);
+    const pixels = ctx.createImageData(128, 128);
+    for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+      const u = Math.abs(x - 63.5) / 63.5, v = Math.abs(y - 63.5) / 63.5;
+      // Jarak ke kotak bodi bersudut bulat (bodi = 0,66 x 0,8 dari bidang ini).
+      const du = Math.max(0, u - 0.5) / 0.4, dv = Math.max(0, v - 0.7) / 0.26;
+      const d = Math.min(1, Math.hypot(du, dv));
+      pixels.data[(y * 128 + x) * 4 + 3] = 235 * (1 - d) ** 1.7;
+    }
+    ctx.putImageData(pixels, 0, 0);
   }
   shadowTexture = new THREE.CanvasTexture(shadowCanvas);
 
@@ -346,15 +348,16 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       new THREE.MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }),
     );
     shadow.position.y = 0.04;
-    // Ultra: bayangan matahari sudah ada; bayangan lunak di bawah mobil cukup tipis sebagai bayangan kontak.
-    if (ultra) shadow.material.opacity = 0.55;
     group.add(shadow);
     world.scene.add(group);
     raceGroups.push(group);
     raceShadows.push(shadow);
     // Setengah lebar dan panjang bodi (tanpa spion; bumper membulat) untuk tabrakan dengan tembok.
     const half = { x: clamp((size.x * scale) / 2 - 0.08, 0.8, 1.02), z: CAR_LENGTH / 2 - 0.12 };
-    return { group, height: size.y * scale, wheels, scale, details, detailed: true, half };
+    // Letak model di dalam grup: dipakai bentuk ringannya untuk bayangan.
+    holder.updateMatrix();
+    const place = holder.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(-center.x, -bounds.min.y, -center.z));
+    return { group, height: size.y * scale, wheels, scale, details, detailed: true, half, place };
   });
 
   // Driver duduk di tiap mobil: model dibagi bersama, hanya livery dan postur yang berbeda.
@@ -383,6 +386,34 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     ? detachSteeringWheel(THREE, bodies[bodies.length - 1].group, models[models.length - 1].object, playerWheel, CAR_LENGTH / 4)
     : null;
   const playerSeated = playerDriverModel?.object ?? null;
+  // Panel instrumen yang menyala, terlihat di kamera POV.
+  if (playerDriverModel) {
+    const { file } = entrants[entrants.length - 1];
+    const wheel = (await loadDriverKit()).seats[file]?.wheel;
+    if (wheel) {
+      const { group } = bodies[bodies.length - 1];
+      const { rim, dash } = playerDriverModel.cabin();
+      const solid: any[] = [];
+      for (const root of [models[models.length - 1].object, dash]) {
+        root?.traverse((part: any) => {
+          if (part.isMesh && part.visible && ![part.material].flat().some((m: any) => m?.transparent && (m.opacity < 0.97 || /glass|window|windscreen/i.test(m.name)))) solid.push(part);
+        });
+      }
+      const eyes = playerDriverModel.eye(new THREE.Vector3());
+      dashboard = createDashboard(THREE, group, eyes, wheel, rim ?? group.getObjectByName('steering-wheel') ?? null, solid, CAR_LENGTH / 4);
+    }
+  }
+  const silhouettes = await silhouettesPromise;
+  if (cancelled()) {
+    silhouettes.forEach(geometry => geometry?.dispose());
+    destroyScene();
+    return null;
+  }
+  if (silhouettes.some(Boolean)) {
+    const shadows = createCarShadows(THREE, renderer, arena.sun.position.clone().normalize(), arena.surface.uniforms, Math.min(0.94, arena.shade + 0.1));
+    silhouettes.forEach((geometry, index) => geometry && shadows.add(bodies[index].group, geometry.applyMatrix4(bodies[index].place)));
+    carShadows = shadows;
+  }
   // Mobil digambar setelah panah garis balap, sehingga panah di aspal tidak pernah menimpa bodi.
   bodies.forEach(({ group }) => group.traverse((part: any) => {
     if (part.isMesh && ![part.material].flat().some((m: any) => m?.transparent)) part.renderOrder = CAR_ORDER;
@@ -1106,13 +1137,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     camera.near = near;
     camera.updateProjectionMatrix();
   };
-  const followSun = () => {
-    const at = player.body.group.position;
-    sun.target.position.set(at.x, at.y, at.z);
-    sun.position.set(at.x + sunDir.x * 150, at.y + sunDir.y * 150, at.z + sunDir.z * 150);
-    sun.target.updateMatrixWorld();
-  };
-  if (ultra) followSun();
 
   /**
    * Kamera di belakang mobil tidak pernah masuk ke balik tembok: di tikungan rapat (sirkuit jalan raya) ia digeser ke
@@ -1160,6 +1184,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       playerSeated.visible = povNow || (showDrivers && (intro || cameraMode !== 2));
       if (povNow !== pov) {
         playerDriverModel!.setPov(povNow);
+        dashboard?.show(povNow);
+        // Cahaya kabin: interior yang teduh tetap terbaca dari kursi pengemudi.
+        arena.surface.uniforms.surfCabin.value = povNow ? 1 : 0;
         povGlass.forEach(({ part, normal, clear }) => { part.material = povNow ? clear : normal; });
       }
     }
@@ -1593,6 +1620,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const gear = Math.min(GEARS, 1 + Math.floor(speed / gearSize));
     const rpm = phase === 'countdown' ? (input.gas ? 0.75 : 0.12) : Math.min(1, 0.25 + ((speed - (gear - 1) * gearSize) / gearSize) * 0.75);
     const aim = playerProfile[course.indexAt(player.s + speed * 0.55).i];
+    const position = ordered().indexOf(player) + 1;
+    if (pov) {
+      dashboard?.update({
+        speed: speed * 3.6, gear: player.v < -0.5 ? 'R' : speed < 0.5 ? 'N' : String(gear), rpm,
+        lapTime: phase === 'racing' ? raceTime - player.lapStart : 0, lap: player.laps + 1, laps: options.laps, position, total: racers.length,
+        abs: playerBrake > 0.6 && speed > 20, brake: playerBrake > 0.05, slip: tyreSlip > 0.25 || offroad, headlights: rainy || lookName(options.weather) === 'MALAM',
+      });
+    }
     options.onHud({
       phase,
       touring: phase === 'countdown' && tour > 0,
@@ -1601,7 +1636,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       go: phase === 'racing' && raceTime < 1.4,
       lap: clamp(player.laps + 1, 1, options.laps),
       lapProgress: clamp((player.progress - player.laps * course.length) / course.length, 0, 1),
-      position: ordered().indexOf(player) + 1,
+      position,
       total: racers.length,
       speed: Math.round(speed * 3.6),
       gear: player.v < -0.5 ? 'R' : speed < 0.5 ? 'N' : String(gear),
@@ -1857,6 +1892,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   moveCamera(0);
   // Peta bayangan matahari di sekitar grid disiapkan sebelum balapan tampil.
   world.update(camera, 0, player.body.group.position, player.heading, true);
+  carShadows?.update(player.body.group.position, player.heading);
+  world.reflect(player.body.group.position, true);
   options.onProgress('Menyalakan mesin', 92);
   // Unggah semua tekstur dan kompilasi shader sekarang, bukan saat pertama terlihat di tengah balapan (penyebab tersendat).
   options.onProgress('Menyiapkan grafis', 94);
@@ -1917,6 +1954,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let previous = performance.now();
   let sinceHud = 1;
   let sinceMap = 0.03;
+  let sinceMirror = 0;
   // Resolusi menyesuaikan beban GPU, dinilai tiap setengah detik. Perubahan skala tidak mengubah ukuran
   // kanvas (lihat draw), jadi bisa sering dan halus tanpa satu bingkai pun tersendat. Naik dicoba pelan;
   // bila percobaan naik ternyata membuat lambat, skala turun lagi dan percobaan berikutnya ditunda lebih lama.
@@ -1928,14 +1966,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Laptop/PC: mulai tepat di resolusi asli layar; supersampling hanya ditambah bila bingkai tetap lancar.
   if (ultra && touchDevice && pixelRatio > 1.6) renderScale = Math.max(minScale, Math.min(renderScale, 1.6 / pixelRatio));
   if (ultra && !touchDevice) renderScale = Math.max(minScale, Math.min(1, (window.devicePixelRatio || 1) / pixelRatio));
-  // Rem darurat Ultra: bila resolusi sudah paling rendah tapi masih lambat, bayangan matahari dimatikan.
-  // Lewat intensitas + berhenti menggambar peta bayangan, bukan castShadow=false: itu menyusun ulang semua shader
-  // sirkuit sekaligus dan justru membuat satu jeda panjang.
+  // Rem darurat: bila resolusi sudah paling rendah tapi masih lambat, pantulan dibekukan dulu; bila tetap lambat, bayangan
+  // mobil ikut dimatikan.
   let slowAtFloor = 0;
-  const dropShadows = () => {
-    if (!renderer.shadowMap.enabled || !renderer.shadowMap.autoUpdate) return;
-    sun.shadow.intensity = 0;
-    renderer.shadowMap.autoUpdate = false;
+  let extras = 2;
+  const dropExtras = () => {
+    slowAtFloor = 0;
+    if (--extras > 0) return;
+    arena.surface.uniforms.surfCarShade.value = 0;
   };
   let perfTime = 0;
   let perfFrames = 0;
@@ -1966,7 +2004,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       }
       probing = false;
       if (renderScale <= minScale + 0.001) {
-        if (++slowAtFloor >= 2) dropShadows();
+        // Sedikit di bawah 60 tidak apa-apa; yang dihindari adalah balapan yang benar-benar tersendat.
+        slowAtFloor = average > 1 / 38 ? slowAtFloor + 1 : 0;
+        if (slowAtFloor >= 12 && (extras > 1 || (extras > 0 && average > 1 / 24))) dropExtras();
       } else slowAtFloor = 0;
       renderScale = Math.max(minScale, renderScale - (average > 1 / 40 ? 0.1 : 0.05));
     } else if (average < 1 / 58) {
@@ -1992,8 +2032,15 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       step(dt / 2);
       step(dt / 2);
       moveCamera(dt);
-      if (ultra) followSun();
       world.update(camera, dt, player.body.group.position, player.heading);
+      if (extras > 0) {
+        carShadows?.update(player.body.group.position, player.heading);
+        // Pantulan tidak perlu tiap bingkai: laptop sepertiganya, HP seperempatnya.
+        if (extras > 1 && ++sinceMirror >= (touchDevice ? 4 : 3)) {
+          sinceMirror = 0;
+          world.reflect(player.body.group.position);
+        }
+      }
       racingLine.update(player.s, Math.abs(player.v));
       animateCars(dt);
       // Ukuran partikel dihitung terhadap tinggi area yang benar-benar digambar.
