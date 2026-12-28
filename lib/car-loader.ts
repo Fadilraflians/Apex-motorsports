@@ -34,7 +34,7 @@ const lites = new Map<string, Entry>();
 const CARS_VERSION = 5;
 export const carUrl = (file: string) => `/cars/${encodeURIComponent(file)}?v=${CARS_VERSION}`;
 // Naikkan setiap kali isi public/cars/lite berubah.
-const LITE_VERSION = 1;
+const LITE_VERSION = 2;
 /** Alamat versi ringan dari sebuah carUrl. */
 export const liteUrl = (url: string) => `${url.split('?')[0].replace('/cars/', '/cars/lite/')}?v=${LITE_VERSION}`;
 const isLite = (url: string) => url.startsWith('/cars/lite/');
@@ -110,8 +110,10 @@ function load(url: string, gate?: () => Promise<void>): Entry {
           url,
           (data: ArrayBuffer) => {
             void Promise.resolve(gate?.()).then(() => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(data, '', (gltf: any) => {
-              if (!isLite(url)) finishCarbon(gltf.scene, decodeURIComponent(url.split('?')[0].split('/').pop() ?? ''));
-              resolve(isLite(url) ? plain(THREE, gltf.scene) : gltf.scene);
+              const scene = isLite(url) ? plain(THREE, gltf.scene) : gltf.scene;
+              // Versi ringan ikut berserat karbon: tidak ada yang berubah saat model penuh menggantikannya.
+              finishCarbon(scene, decodeURIComponent(url.split('?')[0].split('/').pop() ?? ''));
+              resolve(scene);
             }, reject)).catch(reject);
           },
           (event: ProgressEvent) => {
@@ -226,9 +228,29 @@ export function warmLite(url: string) {
   load(liteUrl(url)).scene.catch(() => {});
 }
 
+const sharps = new Map<string, Promise<Map<string, Blob>>>();
+/** Gambar tajam untuk versi ringan (masih terkompresi), menurut nama teksturnya. */
+export function sharpTextures(url: string): Promise<Map<string, Blob>> {
+  const from = liteUrl(url).replace('.glb?', '.tex?');
+  let pending = sharps.get(from);
+  if (!pending) {
+    pending = fetch(from).then(async response => {
+      if (!response.ok) throw new Error(`${response.status}`);
+      const data = await response.arrayBuffer();
+      const start = 4 + new DataView(data).getUint32(0, true);
+      const list = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, start - 4))) as Record<string, [number, number]>;
+      return new Map(Object.entries(list).map(([name, [at, size]]) => [name, new Blob([new Uint8Array(data, start + at, size)], { type: 'image/webp' })]));
+    });
+    pending.catch(() => sharps.delete(from));
+    sharps.set(from, pending);
+  }
+  return pending;
+}
+
 /** Buang versi ringan yang tidak akan dipilih dalam waktu dekat (HP dengan memori terbatas). */
 export function forgetLite(url: string) {
   const entry = lites.get(liteUrl(url));
   lites.delete(liteUrl(url));
+  sharps.delete(liteUrl(url).replace('.glb?', '.tex?'));
   if (entry) disposeEntry(entry);
 }

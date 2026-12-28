@@ -1,6 +1,6 @@
 /* Panggung 3D untuk menampilkan satu mobil. `three` tidak punya tipe, jadi objeknya bertipe any. */
 import { createAero, type Aero, type AeroMode } from './car-aero';
-import { carUrl, createCar, forgetLite, liteUrl, warmLite } from './car-loader';
+import { carUrl, createCar, forgetLite, liteUrl, sharpTextures, warmLite } from './car-loader';
 import { createDriverModel, type Seat } from './driver-model';
 import { hideSteeringWheel } from './race/steering-wheel';
 import { defaultDriver, type Driver } from './drivers';
@@ -36,9 +36,12 @@ type Shared = { renderer: any; pmrem: any; room: any; environment: any; busy: bo
 let shared: Shared | null = null;
 let holdTimer = 0;
 
+/** Layar HP 2-3x lebih padat dari piksel CSS: di bawah 2x mobilnya tampak buram. */
+const sharpness = () => Math.min(window.devicePixelRatio || 1, window.matchMedia('(pointer: coarse)').matches ? 2 : 1.5);
+
 function makeBase(THREE: any, RoomEnvironment: any) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.35));
+  renderer.setPixelRatio(sharpness());
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -247,7 +250,7 @@ export async function createCarStage(
     const width = Math.max(1, host.clientWidth);
     const height = Math.max(1, host.clientHeight);
     const fullscreen = host.closest('.showroom, .hangar-stage')?.matches(':fullscreen') ?? false;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, fullscreen ? 2 : 1.35));
+    renderer.setPixelRatio(fullscreen ? Math.min(window.devicePixelRatio, 2) : sharpness());
     renderer.setSize(width, height);
     // Kanvas boleh melebar ke kiri di luar bingkainya ([data-stage-frame], mis. menu utama) agar lantai
     // panggung tidak terpotong garis lurus. Bidikan kamera tetap seperti kanvas seukuran bingkai: area tambahan
@@ -482,7 +485,7 @@ export async function createCarStage(
    * saat akan dipakai, dan hanya beberapa yang terakhir tetap di sana.
    */
   const LITES = window.matchMedia('(pointer: coarse)').matches ? 16 : 60;
-  const LITES_ON_GPU = 8;
+  const LITES_ON_GPU = window.matchMedia('(pointer: coarse)').matches ? 3 : 5;
   const lites = new Map<string, Promise<Shown | null>>();
   const ready = new Map<string, Shown>();
   const onGpu = new Set<Shown>();
@@ -509,13 +512,88 @@ export async function createCarStage(
   const eachTexture = (shown: Shown, run: (texture: any) => void) => shown.group.traverse((mesh: any) => {
     if (mesh.isMesh) [mesh.material].flat().forEach((material: any) => Object.values(material).forEach((value: any) => value?.isTexture && run(value)));
   });
+  // Tekstur tajam yang sedang dipakai tiap versi ringan, dan tempat asal gambar kecilnya.
+  type Fine = { slots: { material: any; key: string; plain: any }[]; textures: any[] };
+  const fine = new Map<Shown, Fine>();
+  const gl: WebGL2RenderingContext = renderer.getContext();
+  /** Piksel yang dikirim ke GPU per bingkai: gambar 2048 dikirim bertahap supaya luncuran mobil tidak tersendat. */
+  const PORTION = 750_000;
+  const soften = (shown: Shown) => {
+    const used = fine.get(shown);
+    if (!used) return;
+    fine.delete(shown);
+    used.slots.forEach(({ material, key, plain }) => { material[key] = plain; });
+    used.textures.forEach(texture => texture.dispose());
+  };
+  /** Ganti gambar kecil dengan yang tajam: selesai selagi mobilnya baru muncul dari tepi layar. */
+  const sharpen = async (shown: Shown) => {
+    if (fine.has(shown)) return;
+    const used: Fine = { slots: [], textures: [] };
+    fine.set(shown, used);
+    const images = await sharpTextures(shown.url).catch(() => null);
+    if (!images) return void (fine.get(shown) === used && fine.delete(shown));
+    const spots = new Map<any, { material: any; key: string }[]>();
+    const seen = new Set<any>();
+    shown.group.traverse((mesh: any) => {
+      if (mesh.isMesh) for (const material of [mesh.material].flat()) {
+        if (seen.has(material)) continue;
+        seen.add(material);
+        for (const [key, value] of Object.entries(material) as [string, any][]) {
+          if (value?.isTexture && images.has(value.name)) spots.set(value, [...(spots.get(value) ?? []), { material, key }]);
+        }
+      }
+    });
+    // Yang paling besar (cat bodi) paling dulu.
+    const order = [...spots.keys()].sort((a, b) => images.get(b.name)!.size - images.get(a.name)!.size);
+    const decoded = order.map(texture => createImageBitmap(images.get(texture.name)!, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
+    decoded.forEach(image => image.catch(() => {}));
+    const stopped = () => dead || fine.get(shown) !== used;
+    for (let i = 0; i < order.length; i++) {
+      const image = await decoded[i].catch(() => null);
+      if (!image) continue;
+      if (stopped()) {
+        image.close();
+        continue;
+      }
+      const texture = order[i].clone();
+      texture.source = new THREE.Source(image);
+      // Tempatnya disediakan dulu tanpa isi, lalu diisi per potong.
+      texture.source.dataReady = false;
+      texture.needsUpdate = true;
+      renderer.initTexture(texture);
+      used.textures.push(texture);
+      const rows = Math.max(32, Math.floor(PORTION / image.width));
+      for (let y = 0; y < image.height && !stopped(); y += rows) {
+        renderer.state.bindTexture(gl.TEXTURE_2D, renderer.properties.get(texture).__webglTexture);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, image.width, Math.min(rows, image.height - y), gl.RGBA, gl.UNSIGNED_BYTE, image);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+        if (y + rows >= image.height) gl.generateMipmap(gl.TEXTURE_2D);
+        renderer.state.unbindTexture();
+        await nextFrame();
+      }
+      if (!stopped()) for (const { material, key } of spots.get(order[i])!) {
+        used.slots.push({ material, key, plain: order[i] });
+        material[key] = texture;
+      }
+      // Sudah di GPU: salinan besarnya di memori tidak diperlukan lagi.
+      image.close();
+    }
+  };
   const toGpu = (shown: Shown) => {
-    if (!onGpu.delete(shown)) eachTexture(shown, texture => renderer.initTexture(texture));
+    if (!onGpu.delete(shown)) {
+      eachTexture(shown, texture => renderer.initTexture(texture));
+    }
     onGpu.add(shown);
+    void sharpen(shown).catch(() => {});
     for (const old of [...onGpu]) {
       if (onGpu.size <= LITES_ON_GPU) break;
       if (old === shown || old === active || slides.some(item => item.shown === old)) continue;
       onGpu.delete(old);
+      soften(old);
       eachTexture(old, texture => texture.dispose());
       old.group.traverse((mesh: any) => { if (mesh.isMesh) mesh.geometry.dispose(); });
     }
@@ -539,6 +617,12 @@ export async function createCarStage(
       list.slice(i + 1, i + 5).forEach(url => lites.has(url) || warmLite(url));
       await getLite(list[i]);
       await nextFrame();
+    }
+    // Setelah semuanya siap, gambar tajamnya diunduh juga (tetap terkompresi), jadi klik pertama pun langsung tajam.
+    for (const url of list) {
+      while (!dead && list === litesWanted && (slides.length > 0 || loading !== '')) await new Promise<void>(resolve => window.setTimeout(resolve, 90));
+      if (dead || list !== litesWanted) return;
+      await sharpTextures(url).catch(() => {});
     }
   };
 
@@ -818,6 +902,8 @@ export async function createCarStage(
       scene.remove(shown.group, shown.shadow);
       shown.car.dispose();
     }
+    // Tekstur versi ringan dipakai lagi oleh panggung berikutnya.
+    [...fine.keys()].forEach(soften);
     ready.forEach(shown => shown.car.dispose());
     ready.clear();
     lites.clear();

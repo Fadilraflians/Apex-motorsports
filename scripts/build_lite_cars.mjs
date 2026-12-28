@@ -9,14 +9,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import sharp from 'sharp';
+import picturer from 'sharp';
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
 const CARS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'cars');
 const OUT = path.join(CARS, 'lite');
 const TRIANGLES = Number(process.env.LITE_TRIANGLES) || 36000;                  // jatah segitiga per mobil
 const SHADING = Number(process.env.LITE_SHADING) || 0.03; // bobot arah pantulan terhadap bentuk: 0 = bodi mengilap jadi belang
-const COLOR = 128, LIVERY = 512, OTHER = 64; // sisi terpanjang tekstur
+const COLOR = 128, LIVERY = 512, OTHER = 64; // sisi terpanjang tekstur yang selalu dimuat
+/* Dengan tekstur sekecil itu saja mobil tampak buram selama meluncur. Gambar tajamnya disimpan terpisah (.tex) dan baru
+   diurai saat mobilnya akan tampil: 47 mobil bertekstur besar sekaligus memakan sekitar 1 GB memori.
+   Makin luas bagian mobil yang memakainya, makin besar gambarnya. */
+const SHARP = [[0.04, 1024], [0.006, 512]], SHARPEST = 2048;
 const TYPED = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 
@@ -32,7 +36,7 @@ async function trim(material, picture) {
   delete material.occlusionTexture;
   const base = material.pbrMetallicRoughness;
   if (base?.metallicRoughnessTexture) {
-    const { channels } = await sharp(picture(base.metallicRoughnessTexture), { limitInputPixels: false }).removeAlpha().toColourspace('srgb').stats();
+    const { channels } = await picturer(picture(base.metallicRoughnessTexture), { limitInputPixels: false }).removeAlpha().toColourspace('srgb').stats();
     base.roughnessFactor = (base.roughnessFactor ?? 1) * (channels[1] ?? channels[0]).mean / 255;
     base.metallicFactor = (base.metallicFactor ?? 1) * (channels[2] ?? channels[0]).mean / 255;
     delete base.metallicRoughnessTexture;
@@ -272,7 +276,8 @@ async function build(name) {
     raw += bytes.length;
     return views.length - 1;
   };
-  let triangles = 0;
+  let triangles = 0, surface = 0;
+  const extent = new Map();
   const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   parts.forEach((part, at) => {
     const { min, max } = part.attributes.POSITION.accessor;
@@ -297,6 +302,16 @@ async function build(name) {
     const list = short ? Uint16Array.from(indices) : indices;
     accessors.push({ bufferView: view(new Uint8Array(list.buffer), short ? 2 : 4, list.length, 34963, 'TRIANGLES'), componentType: short ? 5123 : 5125, count: list.length, type: 'SCALAR' });
     kept.push({ ...part.primitive, attributes, indices: accessors.length - 1 });
+    // Luas permukaannya, untuk memilih ukuran teksturnya.
+    let extents = 0;
+    const { position } = part;
+    for (let t = 0; t < best[at].length; t += 3) {
+      const [a, b, c] = [best[at][t] * 3, best[at][t + 1] * 3, best[at][t + 2] * 3];
+      const e = [0, 1, 2].map(k => position[b + k] - position[a + k]), f = [0, 1, 2].map(k => position[c + k] - position[a + k]);
+      extents += Math.hypot(e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]) / 2;
+    }
+    extent.set(kept[kept.length - 1], extents);
+    surface += extents;
   });
   // Batas ukuran seluruh mobil dititipkan ke bagian pertama: skala dan letaknya di panggung sama persis dengan model penuh.
   const first = accessors[kept[0].attributes.POSITION];
@@ -311,18 +326,30 @@ async function build(name) {
     const source = json.textures[info.index].extensions?.EXT_texture_webp?.source ?? json.textures[info.index].source;
     const color = /^(baseColor|emissive|diffuse)Texture$/.test(slot);
     kinds.set(source, kinds.get(source) || color);
-    if (color) area.set(source, (area.get(source) ?? 0) + json.accessors.length + accessors[primitive.indices].count);
+    if (color) area.set(source, (area.get(source) ?? 0) + extent.get(primitive));
   }));
   const livery = [...area].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const sharp = {}, sharpParts = [];
+  let sharpSize = 0;
   const images = [], imageAt = new Map();
   for (const [source, color] of kinds) {
     const from = json.bufferViews[json.images[source].bufferView];
     const side = source === livery ? LIVERY : color ? COLOR : OTHER;
-    const webp = await sharp(bin.subarray(from.byteOffset ?? 0, (from.byteOffset ?? 0) + from.byteLength), { limitInputPixels: false })
+    const webp = await picturer(bin.subarray(from.byteOffset ?? 0, (from.byteOffset ?? 0) + from.byteLength), { limitInputPixels: false })
       .resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).webp({ quality: color ? 72 : 60, effort: 6 }).toBuffer();
     views.push({ buffer: 0, byteOffset: push(webp), byteLength: webp.length });
     imageAt.set(source, images.length);
-    images.push({ mimeType: 'image/webp', bufferView: views.length - 1 });
+    const id = `t${images.length}`;
+    images.push({ name: id, mimeType: 'image/webp', bufferView: views.length - 1 });
+    const large = source === livery ? SHARPEST : SHARP.find(([share]) => (area.get(source) ?? 0) > share * surface)?.[1] ?? 0;
+    const original = bin.subarray(from.byteOffset ?? 0, (from.byteOffset ?? 0) + from.byteLength);
+    const { width, height } = await picturer(original, { limitInputPixels: false }).metadata();
+    if (color && large > side && Math.max(width, height) > side) {
+      const fine = await picturer(original, { limitInputPixels: false }).resize({ width: large, height: large, fit: 'inside', withoutEnlargement: true }).webp({ quality: 82, effort: 6 }).toBuffer();
+      sharp[id] = [sharpSize, fine.length];
+      sharpParts.push(fine);
+      sharpSize += fine.length;
+    }
   }
   json.textures = json.textures?.map(texture => {
     const source = imageAt.get(texture.extensions?.EXT_texture_webp?.source ?? texture.source);
@@ -342,7 +369,11 @@ async function build(name) {
   tail.writeUInt32LE(size, 0); tail.write('BIN\0', 4);
   fs.mkdirSync(OUT, { recursive: true });
   fs.writeFileSync(path.join(OUT, name), Buffer.concat([header, text, tail, ...chunks]));
-  console.log(`${name.slice(0, 44).padEnd(44)} ${String(Math.round(triangles)).padStart(6)} segitiga  selisih ${(used * 100).toFixed(2)}%  ${images.length} gambar  ${Math.round((28 + text.length + size) / 1024)} KB`);
+  // Berkas .tex: panjang daftar (u32), daftar JSON { nama gambar: [letak, panjang] }, lalu gambar WebP berurutan.
+  const list = Buffer.from(JSON.stringify(sharp)), size32 = Buffer.alloc(4);
+  size32.writeUInt32LE(list.length);
+  fs.writeFileSync(path.join(OUT, name.replace(/\.glb$/, '.tex')), Buffer.concat([size32, list, ...sharpParts]));
+  console.log(`${name.slice(0, 44).padEnd(44)} ${String(Math.round(triangles)).padStart(6)} segitiga  selisih ${(used * 100).toFixed(2)}%  ${images.length} gambar  ${Math.round((28 + text.length + size) / 1024)} KB + tajam ${Object.keys(sharp).length} gambar ${Math.round(sharpSize / 1024)} KB`);
 }
 
 const wanted = process.argv.slice(2);
