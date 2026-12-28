@@ -63,7 +63,8 @@ Foto sirkuit di menu ada di `public/tracks/*.jpg` (daftarnya di `components/trac
 
 ### Kamera POV dan autopilot
 
-* **POV driver** (kamera terakhir, tombol C): kamera di mata driver pemain di dalam kabin mobil asli. Kepala/helm driver disembunyikan, badan dan tangan di setir tetap terlihat; kamera ikut miring bersama mobil. Titik mata ada di `EYE` (`lib/driver-model.ts`). Layar yang digeser hanya memutar pandangan ke kiri/kanan; kamera lain bisa melihat ke segala arah.
+* **Samping driver** (kamera terakhir, tombol C): dari samping pintu driver, serong ke depan, supaya drivernya terlihat selama balapan; dari belakang ia tertutup atap mobil. Bila driver ditampilkan, kaca kabin semua mobil dibuat bening di balapan (`CABIN_GLASS`, `CLEAR_GLASS` di `lib/race/game.ts`).
+* **POV driver** (tombol C): kamera di mata driver pemain di dalam kabin mobil asli. Kepala/helm driver disembunyikan, badan dan tangan di setir tetap terlihat; kamera ikut miring bersama mobil. Titik mata ada di `EYE` (`lib/driver-model.ts`). Layar yang digeser hanya memutar pandangan ke kiri/kanan; kamera lain bisa melihat ke segala arah.
 * **Autopilot gas** dan **autopilot kemudi** (menu jeda → Pengaturan, ikon ⚙ di bar atas, tombol AUTO di layar sentuh, atau O): gas/rem otomatis mengikuti kecepatan garis balap dan menjaga jarak dari mobil di depan; kemudi otomatis mengikuti garis balap. Pemain tetap bisa mengambil alih kapan saja: menekan gas/rem mengalahkan autopilot gas, menekan belok mengalahkan autopilot kemudi (`drivePlayer` di `lib/race/game.ts`). Pilihan kamera dan autopilot tersimpan di browser.
 
 ### Aplikasi HP (PWA)

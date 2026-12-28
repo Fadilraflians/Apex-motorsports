@@ -95,9 +95,11 @@ export type Hud = {
 
 export type Control = 'gas' | 'brake' | 'left' | 'right';
 
-export const CAMERAS = ['Belakang dekat', 'Belakang jauh', 'Kap mesin', 'Helikopter', 'POV driver'];
+export const CAMERAS = ['Belakang dekat', 'Belakang jauh', 'Kap mesin', 'Helikopter', 'POV driver', 'Samping driver'];
 /** Kamera dari mata driver di dalam kabin mobil asli. */
 const POV = 4;
+/** Kamera dari samping pintu driver: driver terlihat selama balapan. */
+const SIDE = CAMERAS.indexOf('Samping driver');
 /** Putaran setir maksimum (radian) saat kemudi penuh. */
 const STEER_LOCK = 1.05;
 const KEYS: Record<string, Control> = {
@@ -112,8 +114,14 @@ const WHEELBASE = 2.75;
 const HEARING = 90;
 /** Mobil lawan lebih jauh dari ini (meter dari kamera) tidak digambar. */
 const FAR_CAR = 280;
-/** Lebih jauh dari ini (meter), bagian kecil mobil lawan dan driver-nya tidak digambar. */
+/** Lebih jauh dari ini (meter), bagian kecil mobil lawan tidak digambar. */
 const DETAIL_FAR = 50;
+/** Driver lawan tetap digambar sampai jarak ini (meter). */
+const DRIVER_FAR = 110;
+/** Kaca kabin (bukan kaca lampu): dibuat bening di balapan supaya drivernya terlihat dari luar. */
+const CABIN_GLASS = /window|glass|vitre|^fphong12sg1$|^material\.?004$/i;
+const CLEAR_GLASS = 0.13;
+const LAMP_GLASS = /light|lishgt|red|amber|orange|lamp|display|lcd/i;
 
 const disposeTree = (root: any) => root?.traverse((object: any) => {
   object.geometry?.dispose();
@@ -357,7 +365,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     // Letak model di dalam grup: dipakai bentuk ringannya untuk bayangan.
     holder.updateMatrix();
     const place = holder.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(-center.x, -bounds.min.y, -center.z));
-    return { group, height: size.y * scale, wheels, scale, details, detailed: true, half, place };
+    return { group, height: size.y * scale, wheels, scale, details, detailed: true, pilot: null as any, half, place };
   });
 
   // Driver duduk di tiap mobil: model dibagi bersama, hanya livery dan postur yang berbeda.
@@ -376,8 +384,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const place = item.seat(entrants[index].file, CAR_LENGTH / 4);
     hideSteeringWheel(THREE, bodies[index].group, models[index].object, place.wheel, CAR_LENGTH / 4);
     bodies[index].group.add(item.object);
-    // Driver lawan ikut disembunyikan saat mobilnya jauh (driver pemain diatur kamera).
-    if (index !== entrants.length - 1) bodies[index].details.push(item.object);
+    // Driver lawan disembunyikan saat mobilnya jauh sekali (driver pemain diatur kamera).
+    if (index !== entrants.length - 1) bodies[index].pilot = item.object;
   });
   const playerDriverModel = made[entrants.length - 1] ?? null;
   // Setir mobil pemain ikut berputar (terlihat jelas di kamera POV); tangan driver mengikutinya.
@@ -418,6 +426,19 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   bodies.forEach(({ group }) => group.traverse((part: any) => {
     if (part.isMesh && ![part.material].flat().some((m: any) => m?.transparent)) part.renderOrder = CAR_ORDER;
   }));
+  // Kaca kabin yang gelap atau buram menyembunyikan driver dari luar. Bahannya disalin: menu memakai model yang sama.
+  const cabinGlass = new Map<any, any>();
+  if (options.showDrivers) bodies.forEach(({ group }) => group.traverse((part: any) => {
+    const m = part.isMesh && !Array.isArray(part.material) ? part.material : null;
+    if (!m?.transparent || m.opacity <= CLEAR_GLASS || !CABIN_GLASS.test(m.name) || LAMP_GLASS.test(m.name)) return;
+    if (!cabinGlass.has(m)) {
+      const clear = m.clone();
+      clear.opacity = m.map ? m.opacity * 0.5 : CLEAR_GLASS;
+      clear.depthWrite = false;
+      cabinGlass.set(m, clear);
+    }
+    part.material = cabinGlass.get(m);
+  }));
   // Kaca gelap mobil pemain dibuat bening di kamera POV supaya jalan di depan terlihat jelas.
   const povGlass: { part: any; normal: any; clear: any }[] = [];
   bodies[bodies.length - 1].group.traverse((part: any) => {
@@ -428,7 +449,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     clear.depthWrite = false;
     povGlass.push({ part, normal: m, clear });
   });
-  clearGlass = povGlass.map(item => item.clear);
+  clearGlass = [...povGlass.map(item => item.clear), ...cabinGlass.values()];
   const showDrivers = options.showDrivers === true;
 
   /* ---------- Keadaan pembalap ---------- */
@@ -1260,6 +1281,15 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       eye.set(car.x + sin * 0.22, car.y + h * 0.76, car.z + cos * 0.22);
       look.set(eye.x + sin * 120, eye.y - 1.2 + slope * 120, eye.z + cos * 120);
       fov = 76 + speed * 5;
+    } else if (cameraMode === SIDE) {
+      // Dari samping pintu driver, serong ke depan: driver memegang setir terlihat lewat jendela, jalan tetap tampak.
+      const h = player.body.height;
+      const group = player.body.group;
+      group.updateMatrixWorld(true);
+      const side = (playerSeated?.position.x ?? 0) < -0.02 ? -1 : 1;
+      group.localToWorld(eye.set(side * 2.4, h * 1.08, -0.4));
+      group.localToWorld(look.set(side * 0.3, h * 0.66, 1.45));
+      fov = 64 + speed * 5;
     } else {
       const distance = cameraMode === 1 ? 13 : 5.2;
       const height = cameraMode === 1 ? 5 : 1.9;
@@ -1310,7 +1340,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         look.z += (cz - look.z) * focus;
       }
     }
-    if (!intro && cameraMode < 2) keepInside(dt);
+    if (!intro && (cameraMode < 2 || cameraMode === SIDE)) keepInside(dt);
+    // Rapat ke tembok: kamera samping naik melewati mobil, bukan masuk ke bodinya.
+    if (!intro && cameraMode === SIDE) eye.y += Math.hypot(camShift.x, camShift.z) * 0.75;
     // Guncangan kamera setelah benturan: getaran halus (gabungan beberapa gelombang, bukan acak kasar)
     // yang cepat mereda. Di kabin kepala yang terhentak, jadi arah pandang ikut bergoyang.
     if (shake > 0.004 && !intro && cameraMode !== 3) {
@@ -1415,6 +1447,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
           racer.body.detailed = detailed;
           for (const part of racer.body.details) part.visible = detailed;
         }
+        if (racer.body.pilot) racer.body.pilot.visible = distance < DRIVER_FAR;
         if (far) {
           racer.lastV = racer.v;
           racer.lastHeading = racer.heading;

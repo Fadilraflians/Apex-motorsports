@@ -150,7 +150,7 @@ const EN: Record<string, string> = {
   'Klasemen': 'Standings', 'Buka klasemen': 'Open standings', 'Tutup klasemen': 'Close standings', 'Memimpin': 'Leading', 'Kamu di depan': 'You are ahead',
   'Mulai saat lampu hijau': 'Go on green', 'Ketuk layar atau tekan tombol apa saja untuk lewati': 'Tap the screen or press any key to skip',
   'Arah terbalik': 'Wrong way', 'Kembali ke lintasan': 'Back to track', 'Rem!': 'Brake!', 'GO!': 'GO!', 'Gas': 'Throttle', 'Belok kiri': 'Steer left', 'Belok kanan': 'Steer right',
-  'Kamera': 'Camera', 'Kamera / POV': 'Camera / POV', 'Belakang dekat': 'Chase near', 'Belakang jauh': 'Chase far', 'Kap mesin': 'Bonnet', 'Helikopter': 'Helicopter', 'POV driver': 'Driver POV',
+  'Kamera': 'Camera', 'Kamera / POV': 'Camera / POV', 'Belakang dekat': 'Chase near', 'Belakang jauh': 'Chase far', 'Kap mesin': 'Bonnet', 'Helikopter': 'Helicopter', 'POV driver': 'Driver POV', 'Samping driver': 'Driver side',
   'Ganti sudut kamera': 'Change camera angle', 'Klik-tahan lalu geser layar untuk melihat sekeliling mobil, sampai ke depan.': 'Click, hold and drag to look around the car, all the way to the front.',
   'Cara mengemudi': 'Steering mode', '(layar sentuh)': '(touchscreen)', 'Bantuan': 'Assists', 'Autopilot gas': 'Auto throttle', 'Gas dan rem otomatis': 'Automatic throttle and brakes',
   'Autopilot kemudi': 'Auto steer', 'Belok mengikuti jalur': 'Steers along the racing line', 'Bantuan kemudi': 'Steering assist', 'Menjaga mobil tetap stabil': 'Keeps the car stable',
