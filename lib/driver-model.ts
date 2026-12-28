@@ -30,7 +30,7 @@ export function loadDriverKit(): Promise<Kit> {
   kit ??= Promise.all([
     import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-seated.glb?v=1')),
     fetch('/models/race-driver-seated.json?v=3').then(r => r.json()),
-    fetch('/models/driver-seats.json?v=10').then(r => r.json()),
+    fetch('/models/driver-seats.json?v=11').then(r => r.json()),
   ]).then(([gltf, meta, seats]) => ({ scene: gltf.scene, hip: meta.hip as number[], arms: meta.arms, seats: seats as Record<string, Seat> }));
   kit.catch(() => { kit = null; });
   return kit;

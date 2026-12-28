@@ -54,7 +54,7 @@ const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(3).padStart(6, '0')}`;
 
 export default function RaceArena({ onExit }: { onExit: () => void }) {
-  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, update, setRaceLoaded, driver, drivers, showDriver, autoGas, autoSteer, camera, steerMode, standingsOpen, language } = useGame();
+  const { car, color, track, laps, weather, difficulty, graphics, racers, sound, racingLine, safetyCar, update, setRaceLoaded, driver, drivers, showDriver, autoGas, autoSteer, camera, steerMode, standingsOpen, language } = useGame();
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
@@ -66,7 +66,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   // Menu jeda: daftar utama atau halaman Pengaturan.
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Pengaturan saat balapan dimulai; perubahan suara di tengah balapan tidak memuat ulang arena.
-  const [setup] = useState(() => ({ car, color, track, laps, weather, difficulty, graphics, racers, muted: !sound, racingLine, driver, drivers, showDriver, autoGas, autoSteer, camera }));
+  const [setup] = useState(() => ({ car, color, track, laps, weather, difficulty, graphics, racers, muted: !sound, racingLine, safetyCar, driver, drivers, showDriver, autoGas, autoSteer, camera }));
 
   useEffect(() => setPortalTarget(document.body), []);
 
@@ -115,6 +115,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
             rivalPace: setup.difficulty.rival,
             muted: setup.muted,
             racingLine: setup.racingLine,
+            safetyCar: setup.safetyCar,
             onRacingLine: on => !dead && update({ racingLine: on }),
             autoGas: setup.autoGas,
             autoSteer: setup.autoSteer,
@@ -339,6 +340,15 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
               <p className="hud-hint">{hud.lightColor === 'yellow' ? 'Siap…' : 'Mulai saat lampu hijau'}</p>
             </>
           )}
+          {hud?.safety && hud.phase === 'racing' && (
+            <div className={`hud-safety ${hud.safety}`} role="status">
+              <i className="hud-flag" aria-hidden="true" />
+              <span>
+                <b data-no-translate={hud.safety !== 'green' || undefined}>{hud.safety === 'green' ? 'Bendera hijau' : 'Safety car'}</b>
+                <small>{hud.safety === 'out' ? 'Dilarang menyalip' : hud.safety === 'in' ? 'Masuk putaran ini' : 'Balapan lanjut'}</small>
+              </span>
+            </div>
+          )}
           {hud?.go && <strong className="hud-go">GO!</strong>}
           {hud?.wrongWay && <strong className="hud-warning">Arah terbalik</strong>}
           {hud?.brakeNow && !hud.wrongWay && <strong className="hud-brake">Rem!</strong>}
@@ -465,6 +475,8 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
                       onClick={press(() => race.current?.toggleAssist())} />
                     <Toggle on={hud.racingLine} icon="M7 21l3-18M17 21l-3-18M12 17v-2M12 11V9M12 5V4" title="Jalur hijau" hint="Panah garis balap" keyName="G"
                       onClick={press(() => { const on = race.current?.toggleRacingLine(); if (on !== undefined) update({ racingLine: on }); })} />
+                    <Toggle on={hud.safetyCar} icon="M4 16v-3l2-5h12l2 5v3zM4 16v2M20 16v2M9 8V5h6v3M7 13h.01M17 13h.01" title="Safety car" hint="Keluar saat tabrakan besar"
+                      onClick={press(() => { const on = race.current?.toggleSafetyCar(); if (on !== undefined) update({ safetyCar: on }); })} />
                   </div>
                   <h3>Suara & layar</h3>
                   <div className="arena-settings">

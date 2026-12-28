@@ -67,6 +67,14 @@ Foto sirkuit di menu ada di `public/tracks/*.jpg` (daftarnya di `components/trac
 * **POV driver** (tombol C): kamera di mata driver pemain di dalam kabin mobil asli. Kepala/helm driver disembunyikan, badan dan tangan di setir tetap terlihat; kamera ikut miring bersama mobil. Titik mata ada di `EYE` (`lib/driver-model.ts`). Layar yang digeser hanya memutar pandangan ke kiri/kanan; kamera lain bisa melihat ke segala arah.
 * **Autopilot gas** dan **autopilot kemudi** (menu jeda → Pengaturan, ikon ⚙ di bar atas, tombol AUTO di layar sentuh, atau O): gas/rem otomatis mengikuti kecepatan garis balap dan menjaga jarak dari mobil di depan; kemudi otomatis mengikuti garis balap. Pemain tetap bisa mengambil alih kapan saja: menekan gas/rem mengalahkan autopilot gas, menekan belok mengalahkan autopilot kemudi (`drivePlayer` di `lib/race/game.ts`). Pilihan kamera dan autopilot tersimpan di browser.
 
+### Safety car
+
+Mobil ini bukan peserta: tidak ada di daftar mobil (`lib/game-data.ts`) maupun klasemen. Modelnya `public/cars/2019_mercedes-benz_amg_gtr_safety_car.glb`, logikanya `lib/race/safety-car.ts`.
+
+* **Pembukaan**: berdiri di depan grid dengan lampu oranye berkedip, melaju saat lampu merah pertama menyala, lalu menepi.
+* **Siaga**: parkir di luar aspal dengan lampu menyala. Tempatnya dicari sendiri dari data sirkuit (`parkingSpots`: minimal 4 m antara aspal dan tembok, tanah rata).
+* **Bertugas**: tabrakan besar pemain (tembok di atas 17 m/detik, mobil lain di atas 14 m/detik) memanggilnya ke depan pemimpin balapan. Semua mobil berbaris tanpa menyalip (`queueSpeed` di `lib/race/game.ts`), laju pemain ikut dibatasi, dan setelah sekitar setengah putaran (paling lama 75 detik) ia masuk lalu balapan dilanjutkan. Tidak keluar di 14 detik pertama atau menjelang finis, paling banyak tiga kali per balapan. Bisa dimatikan di menu jeda → Pengaturan → Safety car.
+
 ### Aplikasi HP (PWA)
 
 Game bisa dipasang seperti aplikasi: `app/manifest.ts` (nama, ikon di `public/icons`, layar penuh), `public/sw.js` (service worker: halaman menu dan gambar tetap terbuka saat sinyal putus; model 3D tetap butuh internet), dan `components/pwa.tsx` (pendaftaran service worker hanya di build produksi + tombol **Pasang** di bar atas dan menu ⚙). Di Android/Chrome tombol itu langsung memasang; di iPhone dan iPad (Chrome atau Safari) tombolnya membuka jendela **Unduh APEX** (`components/install-guide.tsx`): yang diunduh adalah profil web clip Apple (`app/apex.mobileconfig/route.ts`) yang menaruh ikon game layar penuh setelah dipasang lewat Pengaturan → Profil Diunduh. Profilnya belum ditandatangani, jadi iPhone menulis “Not Signed”. Cara tanpa unduh (Bagikan → Tambah ke Layar Utama) ada di jendela yang sama; browser di dalam aplikasi lain diarahkan ke Chrome. Di HP navigasi pindah ke bilah tab bawah, dan HUD balapan punya tata letak khusus potret dan landscape.

@@ -9,7 +9,7 @@ type WheelSpec = { c: [number, number, number]; r: number; x: [number, number]; 
 export type WheelSpecs = Record<string, WheelSpec[]>;
 
 export const loadWheelSpecs = (signal?: AbortSignal): Promise<WheelSpecs> =>
-  fetch('/models/wheels.json?v=4', { signal })
+  fetch('/models/wheels.json?v=5', { signal })
     .then(response => (response.ok ? response.json() : {}))
     // Tanpa data ini balapan tetap jalan, hanya rodanya diam.
     .catch(() => ({}));

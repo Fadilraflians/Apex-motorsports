@@ -17,6 +17,8 @@ type Selection = {
   music: boolean;
   /** Jalur hijau: panah garis balap di aspal. */
   racingLine: boolean;
+  /** Safety car keluar saat ada tabrakan besar. */
+  safetyCar: boolean;
   upgrades: Record<string, UpgradeLevels>;
   /** Driver pilihan (lib/drivers.ts). */
   driver: string;
@@ -57,7 +59,7 @@ const MAX_UPGRADE_LEVEL = 3;
 const UPGRADE_AMOUNT = 4;
 const STAT_KEYS: UpgradeStat[] = ['speed', 'acceleration', 'handling'];
 const emptyUpgrades = (): UpgradeLevels => ({ speed: 0, acceleration: 0, handling: 0 });
-const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, upgrades: {}, driver: drivers[0].id, driverEdits: {}, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL', graphics: 'STANDAR', racers: 4, steerMode: 'tombol', standingsOpen: true, language: 'id' };
+const defaults: Selection = { car: cars[14].slug, colors: {}, track: tracks[0].id, sound: true, music: true, racingLine: true, safetyCar: true, upgrades: {}, driver: drivers[0].id, driverEdits: {}, showDriver: true, autoGas: false, autoSteer: false, camera: 0, laps: null, weather: null, difficulty: 'NORMAL', graphics: 'STANDAR', racers: 4, steerMode: 'tombol', standingsOpen: true, language: 'id' };
 
 function readUpgrades(value: unknown): Record<string, UpgradeLevels> {
   if (!value || typeof value !== 'object') return {};
@@ -117,6 +119,7 @@ function useSelection() {
           sound: saved.sound !== false,
           music: saved.music !== false,
           racingLine: saved.racingLine !== false,
+          safetyCar: saved.safetyCar !== false,
           upgrades: readUpgrades(saved.upgrades),
           driver: driverById(saved.driver).id,
           driverEdits: readDriverEdits(saved.driverEdits),
@@ -228,6 +231,7 @@ function useSelection() {
       music: selection.music,
       raceLoaded,
       racingLine: selection.racingLine,
+      safetyCar: selection.safetyCar,
       driver,
       drivers: driverList,
       renameDriver,

@@ -149,6 +149,7 @@ const EN: Record<string, string> = {
   'Posisi': 'Position', 'Lap': 'Lap', 'Lap ini': 'This lap', 'Terbaik': 'Best', 'Gigi': 'Gear', 'km/jam': 'km/h', 'Jarak': 'Distance', 'Selisih waktu': 'Time gap',
   'Klasemen': 'Standings', 'Buka klasemen': 'Open standings', 'Tutup klasemen': 'Close standings', 'Memimpin': 'Leading', 'Kamu di depan': 'You are ahead',
   'Mulai saat lampu hijau': 'Go on green', 'Ketuk layar atau tekan tombol apa saja untuk lewati': 'Tap the screen or press any key to skip',
+  'Dilarang menyalip': 'No overtaking', 'Masuk putaran ini': 'In this lap', 'Bendera hijau': 'Green flag', 'Balapan lanjut': 'Racing resumes', 'Keluar saat tabrakan besar': 'Comes out after a big crash',
   'Arah terbalik': 'Wrong way', 'Kembali ke lintasan': 'Back to track', 'Rem!': 'Brake!', 'GO!': 'GO!', 'Gas': 'Throttle', 'Belok kiri': 'Steer left', 'Belok kanan': 'Steer right',
   'Kamera': 'Camera', 'Kamera / POV': 'Camera / POV', 'Belakang dekat': 'Chase near', 'Belakang jauh': 'Chase far', 'Kap mesin': 'Bonnet', 'Helikopter': 'Helicopter', 'POV driver': 'Driver POV', 'Samping driver': 'Driver side',
   'Ganti sudut kamera': 'Change camera angle', 'Klik-tahan lalu geser layar untuk melihat sekeliling mobil, sampai ke depan.': 'Click, hold and drag to look around the car, all the way to the front.',
