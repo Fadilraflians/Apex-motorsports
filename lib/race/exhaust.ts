@@ -15,7 +15,7 @@ const exhaust = (pipes: Pipe[], size = 1, lift = 0.06): Exhaust => ({ pipes, siz
 
 /** Hanya mobil Formula 1 yang menyemburkan api dan percikan. Letak pipanya diukur dari model tiap mobil. */
 const exhausts: Record<string, Exhaust> = {
-  'amg_w14_s1__www.vecarz.com': exhaust([[0, 0.4, -1.88]], 1.35),
+  'amg_w14_s1': exhaust([[0, 0.4, -1.88]], 1.35),
   'aston_martin_f1_amr23_2023': exhaust([[0, 0.41, -1.87]], 1.35),
   'f1_2021_mclaren_mcl35m': exhaust([[0, 0.43, -1.62]], 1.35),
   'scuderia_ferrari_f1_sf23_2023': exhaust([[0, 0.335, -1.8]], 1.35),

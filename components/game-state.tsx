@@ -100,7 +100,7 @@ function useSelection() {
 
   useEffect(() => {
     try {
-      const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null');
+      const saved = JSON.parse((window.localStorage.getItem(STORAGE_KEY) ?? 'null').replace(/__www\.\w+\.com/g, ''));
       if (saved) {
         const colors: Record<string, string> = {};
         if (saved.colors && typeof saved.colors === 'object') {

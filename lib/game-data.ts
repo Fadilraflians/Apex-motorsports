@@ -49,9 +49,9 @@ export const paintColors = [
 
 const rawCars = [
   '1962_ferrari_250_gto','2012_koenigsegg_agera_r','2013_ferrari_458_spider','2014_ferrari_laferrari','2014_koenigsegg_one-1','2014_mclaren_p1_gtr_concept','2015_mclaren_650s_gt3','2016_bugatti_chiron','2016_mclaren_mp4-x','2018_ferrari_fxx-k_evo','2018_mclaren_720s_silverstone_aero_by_vorsteiner','2019_bugatti_divo','2019_bugatti_la_voiture_noire','2019_ferrari_488_pista','2019_lamborghini_sc18_alston','2019_mclaren_600lt','2019_mclaren_720s_gt3','2019_mclaren_senna','2020_bugatti_centodieci','2020_ferrari_sf90_stradale','2020_lamborghini_sian_fkp_37','2020_mclaren_senna_gtr','2021_bugatti_chiron_super_sport_300','2021_koenigsegg_jesko_absolut','2023_ferrari_sf90_xx_stradale','2023_koenigsegg_jesko_attack','2023_koenigsegg_regera_0-400-0_world_record','2025_bugatti_bolide','2025_mclaren_w1',
-  '2015_ferrari_fxx_k','amg_w14_s1__www.vecarz.com','aston_martin_f1_amr23_2023','f1_2021_mclaren_mcl35m','scuderia_ferrari_f1_sf23_2023',
+  '2015_ferrari_fxx_k','amg_w14_s1','aston_martin_f1_amr23_2023','f1_2021_mclaren_mcl35m','scuderia_ferrari_f1_sf23_2023',
   '2022__mercedes-amg_one_livery_thx_1.2k',
-  '1994_toyota_supra_mk_iv_bomex_fast__furious','2022_devel_sixteen','2024__peugeot_9x8_evo','mazda_lm_vision__www.vecarz.com','499p','alpine_a424','bmw_m_hybrid_v8',
+  '1994_toyota_supra_mk_iv_bomex_fast__furious','2022_devel_sixteen','2024__peugeot_9x8_evo','mazda_lm_vision','499p','alpine_a424','bmw_m_hybrid_v8',
   '2009_aston_martin_lmp1','2023_cadillac_v-series_r','2022_lamborghini_countach_lpi800','2017_lamborghini_terzo_millennio','lamborghini_gt_vision',
 ];
 // Penulisan nama model yang tidak bisa ditebak dari nama file.
@@ -64,7 +64,7 @@ const brandName = (slug: string) =>
   slug.split('_').slice(1).map(s => spelling[s] ?? s[0].toUpperCase() + s.slice(1)).join(' ');
 const carOverrides: Record<string, { name: string; year: string; brand: string; category: string }> = {
   '2015_ferrari_fxx_k': { name: 'Ferrari FXX K', year: '2015', brand: 'FERRARI', category: 'TRACK' },
-  'amg_w14_s1__www.vecarz.com': { name: 'Mercedes-AMG W14', year: '2023', brand: 'MERCEDES-AMG', category: 'TRACK' },
+  'amg_w14_s1': { name: 'Mercedes-AMG W14', year: '2023', brand: 'MERCEDES-AMG', category: 'TRACK' },
   'aston_martin_f1_amr23_2023': { name: 'Aston Martin AMR23', year: '2023', brand: 'ASTON MARTIN', category: 'TRACK' },
   'f1_2021_mclaren_mcl35m': { name: 'McLaren MCL35M', year: '2021', brand: 'MCLAREN', category: 'TRACK' },
   'scuderia_ferrari_f1_sf23_2023': { name: 'Ferrari SF-23', year: '2023', brand: 'FERRARI', category: 'TRACK' },
@@ -72,7 +72,7 @@ const carOverrides: Record<string, { name: string; year: string; brand: string; 
   '1994_toyota_supra_mk_iv_bomex_fast__furious': { name: 'Toyota Supra MK IV', year: '1994', brand: 'TOYOTA', category: 'CLASSIC' },
   '2022_devel_sixteen': { name: 'Devel Sixteen', year: '2022', brand: 'DEVEL', category: 'HYPERCAR' },
   '2024__peugeot_9x8_evo': { name: 'Peugeot 9X8 Evo', year: '2024', brand: 'PEUGEOT', category: 'TRACK' },
-  'mazda_lm_vision__www.vecarz.com': { name: 'Mazda LM55 Vision GT', year: '2021', brand: 'MAZDA', category: 'TRACK' },
+  'mazda_lm_vision': { name: 'Mazda LM55 Vision GT', year: '2021', brand: 'MAZDA', category: 'TRACK' },
   '499p': { name: 'Ferrari 499P', year: '2023', brand: 'FERRARI', category: 'TRACK' },
   'alpine_a424': { name: 'Alpine A424', year: '2024', brand: 'ALPINE', category: 'TRACK' },
   'bmw_m_hybrid_v8': { name: 'BMW M Hybrid V8', year: '2023', brand: 'BMW', category: 'TRACK' },

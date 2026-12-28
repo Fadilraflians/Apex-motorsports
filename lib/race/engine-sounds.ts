@@ -95,7 +95,7 @@ const sounds: Record<string, EngineSound> = {
   '2021_bugatti_chiron_super_sport_300': sound('w16', 0.77, 2.55, 0.82, 5, 470, 5, 6600, 1.12),
   '2025_bugatti_bolide': sound('w16', 0.85, 2.8, 0.95, 4, 720, 7, 8400, 1.15, 'idle-race', { pops: 0.55 }),
   // Formula 1 V6 turbo hybrid sampai 12.000+ rpm
-  'amg_w14_s1__www.vecarz.com': sound('f1', 0.52, 1.62, 1.3, 0, 1500, 4, 11000, 1, 'idle-race'),
+  'amg_w14_s1': sound('f1', 0.52, 1.62, 1.3, 0, 1500, 4, 11000, 1, 'idle-race'),
   'aston_martin_f1_amr23_2023': sound('f1', 0.5, 1.57, 1.27, 1, 1350, 4, 10400, 1, 'idle-race'),
   'f1_2021_mclaren_mcl35m': sound('f1', 0.54, 1.67, 1.33, 0, 1650, 5, 11600, 1, 'idle-race'),
   'scuderia_ferrari_f1_sf23_2023': sound('f1', 0.51, 1.72, 1.35, 1, 1900, 6, 12000, 1, 'idle-race'),
@@ -123,7 +123,7 @@ const sounds: Record<string, EngineSound> = {
   // Terzo Millennio: konsep listrik, dengung halus
   '2017_lamborghini_terzo_millennio': sound('f1', 0.62, 1.9, 1.5, -2, 2400, 2, 9000, 0.9, 'idle-race', { pops: 0, turbo: 0.1, growl: 0.15 }),
   // Mazda konsep balap: jeritan tinggi ala mesin rotari
-  'mazda_lm_vision__www.vecarz.com': sound('f1', 0.55, 1.8, 1.35, 1, 1800, 6, 11500, 1.05, 'idle-race', { pops: 0.6, turbo: 0.1 }),
+  'mazda_lm_vision': sound('f1', 0.55, 1.8, 1.35, 1, 1800, 6, 11500, 1.05, 'idle-race', { pops: 0.6, turbo: 0.1 }),
 };
 
 /* Mesin asli tiap mobil untuk mesin sintetis: [rpm langsam, garis merah, kekasaran, ketajaman, saturasi].
@@ -158,7 +158,7 @@ const real: Record<string, [number, number, number, number, number]> = {
   '2020_bugatti_centodieci': [750, 6900, 0.24, 0.9, 1.9],
   '2021_bugatti_chiron_super_sport_300': [750, 7100, 0.24, 0.92, 2],
   '2025_bugatti_bolide': [900, 7400, 0.32, 1.05, 2.3],
-  'amg_w14_s1__www.vecarz.com': [4000, 13000, 0.2, 1.3, 2],
+  'amg_w14_s1': [4000, 13000, 0.2, 1.3, 2],
   'aston_martin_f1_amr23_2023': [4000, 12800, 0.2, 1.3, 2],
   'f1_2021_mclaren_mcl35m': [4000, 13000, 0.22, 1.35, 2.1],
   'scuderia_ferrari_f1_sf23_2023': [4000, 13200, 0.22, 1.4, 2.1],
@@ -169,7 +169,7 @@ const real: Record<string, [number, number, number, number, number]> = {
   '2024__peugeot_9x8_evo': [3000, 9000, 0.22, 1.2, 2],
   '499p': [3000, 9000, 0.24, 1.25, 2.1],
   'alpine_a424': [3000, 8500, 0.26, 1.15, 2.1],
-  'mazda_lm_vision__www.vecarz.com': [2500, 10000, 0.12, 1.4, 2.2],
+  'mazda_lm_vision': [2500, 10000, 0.12, 1.4, 2.2],
   'bmw_m_hybrid_v8': [2500, 8500, 0.32, 1.1, 2.2],
   '2009_aston_martin_lmp1': [1100, 8000, 0.3, 1.15, 2.1],
   '2023_cadillac_v-series_r': [1500, 9000, 0.32, 1.15, 2.3],
