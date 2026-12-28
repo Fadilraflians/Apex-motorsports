@@ -19,6 +19,8 @@ const FOLIAGE = /tree|pine|bush|leaf|leaves/i;
 
 export type SurfaceOptions = { sunDir: any; sunColor: any; /** Terang matahari dan warna cakrawala, untuk kilap aspal. */ shine: number; skyColor: any; wet: boolean; night: boolean; /** 0..1: kuat bayangan matahari. */ shade: number;
   /** Foto aspal, noda, rumput, dan cakrawala (lib/race/scenery.ts). */
+  /** Ada MSAA: daun, pagar, dan jaring berujung halus. */
+  smooth?: boolean;
   photos: Pick<Scenery, 'tar' | 'spots' | 'turf'> & { ring: any; ringTurn: number };
   /** Bahan tepi lintasan yang beraspal sama dengan jalurnya: dibuat lebih terang supaya batasnya terbaca. */
   runoff?: RegExp;
@@ -147,7 +149,7 @@ uniform sampler2D surfSpots;   // noda dan bekas ban
 uniform sampler2D surfTurf;    // helai rumput
 uniform sampler2D surfRing;    // warna cakrawala keliling
 uniform float surfRingTurn;
-uniform float surfPaint;       // 1 = garis cat, -1 = pohon
+uniform float surfPaint;       // 1 = garis cat, 0.4 = lapangan rumput, -1 = pohon
 uniform vec4 surfTone;     // x: penguat aspal, y: penguat rumput, z: cerah rata-rata tekstur, w: penguat dedaunan
 uniform float surfWet;     // 0 kering .. 1 basah kuyup
 uniform float surfTime;
@@ -192,6 +194,14 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     float sat = (hi - lo) / (hi + 0.03);
     surfTar = flatness * (1.0 - smoothstep(0.2, 0.36, sat)) * (1.0 - smoothstep(0.42, 0.66, lum));
     float grass = green * smoothstep(0.35, 0.8, slope);
+    float field = step(0.3, surfPaint) * step(surfPaint, 0.5);
+    if (field > 0.0) {
+      // Corak besar di foto rumput bawaan (ranting, daun raksasa) diredam; helainya digambar dari foto rumput rapat.
+      lum = mix(lum, surfTone.z, 0.82);
+      c = mix(c, vec3(0.95, 1.06, 0.6) * lum, 0.82);
+      grass = smoothstep(0.35, 0.7, slope);
+      surfTar = 0.0;
+    }
     vec2 p = vSurf.xz;
     // Butiran, noda, dan helai diambil dari foto aspal dan rumput asli; dari jauh fotonya melebur sendiri jadi rata.
     // Tiap foto dipakai dalam dua skala dan arah supaya pengulangannya tidak terbaca.
@@ -208,7 +218,7 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     vec3 tar = mix(vec3(lum), c, 0.5) * mix(1.0, surfTone.z / max(lum, 0.02), 0.3 + 0.35 * near) * road * vec3(1.02, 1.0, 0.965);
 
     // Garis cat (batas lintasan): putih atau kuning, sedikit aus, tidak ikut digelapkan seperti aspal.
-    if (surfPaint > 0.0) {
+    if (surfPaint > 0.5) {
       float paint = smoothstep(0.1, 0.26, lum);
       vec3 coat = c / max(hi, 0.05) * 0.74 * mix(1.0, grit.r * 2.0, 0.22) * mix(1.0, spots, 0.16);
       c = mix(vec3(0.1) * road / max(surfTone.x, 0.01), coat, paint);
@@ -226,7 +236,7 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     c = mix(c, mix(c, turf, 0.86), grass);
 
     // Tanah dan tebing kemerahan ditarik ke cokelat alami; cat putih lebar (marka, kerb) tidak menyilaukan.
-    float soil = step(c.g, c.r) * step(c.b, c.g) * smoothstep(0.12, 0.25, sat) * (1.0 - smoothstep(0.5, 0.68, sat)) * (1.0 - grass);
+    float soil = (1.0 - field) * step(c.g, c.r) * step(c.b, c.g) * smoothstep(0.12, 0.25, sat) * (1.0 - smoothstep(0.5, 0.68, sat)) * (1.0 - grass);
     c = mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.16, 0.99, 0.74), soil * 0.6);
     c *= 1.0 - 0.3 * smoothstep(0.5, 0.95, lum) * flatness * (1.0 - surfTar) * step(surfPaint, 0.5);
 
@@ -353,6 +363,34 @@ if (surfCabin > 0.0) outgoingLight += (diffuseColor.rgb * 0.17 + 0.006) * (1.0 -
 #include <opaque_fragment>
 `;
 
+/* Rumput tiga dimensi (lib/race/grass.ts): helai melebar sedikit di kejauhan supaya tidak berkedip, bergoyang oleh angin,
+   dan berwarna sama dengan tanah di bawahnya. */
+const GRASS_PARS = /* glsl */ `
+attribute vec2 side; attribute vec4 spot; attribute float tall;
+uniform vec3 grassFocus; uniform float grassTime; uniform float grassReach; uniform sampler2D surfNoise;
+varying vec3 vTurf;
+varying float vTip;
+`;
+const GRASS_VERTEX = /* glsl */ `
+vec3 transformed;
+{
+  float away = distance(spot.xz, grassFocus.xz);
+  float eye = distance(spot.xyz, cameraPosition);
+  float spin = fract(sin(dot(spot.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+  mat2 turn = mat2(cos(spin), sin(spin), -sin(spin), cos(spin));
+  float grown = tall * (1.0 - smoothstep(grassReach * 0.62, grassReach, away));
+  vec2 flat2 = turn * (position.xz + side * (0.012 + 0.0012 * eye));
+  float sway = (sin(grassTime * 2.1 + spot.x * 0.35 + spot.z * 0.21) + 0.5 * sin(grassTime * 5.3 + spot.z * 0.9)) * 0.16 * position.y;
+  transformed = vec3(spot.x + flat2.x + sway * grown, spot.y + position.y * grown - 0.004, spot.z + flat2.y + sway * 0.6 * grown);
+  vec4 mid = textureLod(surfNoise, spot.xz * 0.061 + 0.37, 1.0);
+  vec4 wide = textureLod(surfNoise, spot.xz * 0.0071 + 0.11, 1.0);
+  float dry = smoothstep(0.42, 0.85, wide.g * 0.6 + mid.b * 0.5);
+  vTurf = spot.w * mix(vec3(0.72, 1.1, 0.34), vec3(1.2, 1.08, 0.52), dry * 0.6) * (1.0 + (mid.g - 0.5) * 0.5 + (wide.b - 0.5) * 0.35);
+  vTurf *= mix(vec3(1.0), vec3(1.28, 1.12, 0.72), step(0.84, fract(spin * 7.31)) * 0.5);
+  vTip = position.y;
+}
+`;
+
 const SIZE = 2048;
 /** Setengah sisi kotak bayangan (m) dan jarak ke depan mobil. */
 const HALF = 150;
@@ -441,6 +479,36 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
     return mean.map((v, i) => v * tint[i]);
   };
 
+  /* Tekstur rumput: hampir semua pikselnya warna tanah/daun dan cukup banyak yang hijau. */
+  const lawn = document.createElement('canvas');
+  lawn.width = lawn.height = 32;
+  const lawnCtx = lawn.getContext('2d', { willReadFrequently: true });
+  const lawns = new Map<any, boolean>();
+  const turfs = new Set<any>();
+  const isLawn = (material: any) => {
+    const image = material.map?.image;
+    if (!image || !lawnCtx || material.transparent || material.alphaTest > 0 || material.userData?.overlay) return false;
+    let found = lawns.get(image);
+    if (found === undefined) {
+      found = false;
+      try {
+        lawnCtx.clearRect(0, 0, 32, 32);
+        lawnCtx.drawImage(image, 0, 0, 32, 32);
+        const data = lawnCtx.getImageData(0, 0, 32, 32).data;
+        let earth = 0, green = 0, lum = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const [r, g, b, a] = [data[i], data[i + 1], data[i + 2], data[i + 3]];
+          lum += (r + g + b) / 3 / 1024;
+          if (a > 250 && g > b * 1.08 && r > b * 0.9 && g > r * 0.82 && g < 190) earth++;
+          if (g > r * 1.015 && g > b * 1.15) green++;
+        }
+        found = earth > 1024 * 0.88 && green > 1024 * 0.3 && lum > 24 && lum < 135;
+      } catch { /* gambar tidak bisa dibaca */ }
+      lawns.set(image, found);
+    }
+    return found;
+  };
+
   // Cuaca kering memakai material Lambert: jauh lebih ringan daripada PBR penuh (tanpa peta pantulan), sedangkan kilap
   // aspal dihitung sendiri di atas. Hujan memakai PBR karena aspal basah memantulkan langit.
   const patched = new Map<any, any>();
@@ -458,6 +526,10 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
       });
       material.userData = source.userData;
     }
+    if (options.smooth && material.alphaTest > 0) {
+      material.alphaToCoverage = true;
+      material.alphaTest = Math.min(material.alphaTest, 0.35);
+    }
     patched.set(source, material);
     const [r, g, b] = meanOf(source);
     const lum = Math.max(0.01, 0.2126 * r + 0.7152 * g + 0.0722 * b);
@@ -467,7 +539,9 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
     const turf = Math.min(1.3, Math.max(0.35, 0.092 / lum));
     const tone = new THREE.Vector4(road, turf, lum, Math.min(2.6, Math.max(0.8, 0.085 / lum)));
     tones.set(material, new THREE.Vector4(road, turf, lum, painted ? 1 : 0));
-    const own = { ...uniforms, surfTone: { value: tone }, surfPaint: { value: painted ? 1 : FOLIAGE.test(source.name) ? -1 : 0 } };
+    const field = !painted && isLawn(source);
+    if (field) turfs.add(material);
+    const own = { ...uniforms, surfTone: { value: tone }, surfPaint: { value: field ? 0.4 : painted ? 1 : FOLIAGE.test(source.name) ? -1 : 0 } };
     material.onBeforeCompile = (shader: any) => {
       Object.assign(shader.uniforms, own);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}`).replace('#include <project_vertex>', VERTEX);
@@ -484,6 +558,29 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
     return material;
   };
 
+  /** Rumput tiga dimensi. */
+  const patchGrass = (material: any, extra: Record<string, Uniform>) => {
+    material.onBeforeCompile = (shader: any) => {
+      Object.assign(shader.uniforms, uniforms, extra);
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}${GRASS_PARS}`).replace('#include <begin_vertex>', GRASS_VERTEX).replace('#include <project_vertex>', VERTEX);
+      shader.fragmentShader = (photos.ring ? '#define SURF_RING\n' : '') + shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${SHADE_PARS}\nuniform vec3 surfSunDir; uniform vec3 surfSunColor; uniform sampler2D surfRing; uniform float surfRingTurn; uniform float surfWet; varying vec3 vTurf; varying float vTip;`)
+        .replace('#include <alphatest_fragment>', `diffuseColor.rgb = vTurf * mix(0.62, 1.5, vTip) * (1.0 - 0.2 * surfWet);
+float surfLit = surfSunlight(vSurf + vec3(0.0, 0.12, 0.0));
+surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
+        // Kedua sisi helai disinari dari atas, sama dengan tanahnya.
+        .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz); vec3 nonPerturbedNormal = normal;')
+        .replace('#include <lights_fragment_begin>', lightsWithShade(THREE, 'surfLit'))
+        .replace('#include <opaque_fragment>', `
+          // Matahari menembus helai: bercahaya bila dilihat melawan cahaya.
+          outgoingLight += vTurf * surfSunColor * surfLit * vTip * 0.9 * pow(max(dot(normalize(vSurf - cameraPosition), surfSunDir), 0.0), 3.0);
+          #include <opaque_fragment>`)
+        .replace('#include <fog_fragment>', FOG);
+    };
+    material.customProgramCacheKey = () => `surface-grass-${!!photos.ring}`;
+    return material;
+  };
+
   /** Material mobil: teduh di bawah jembatan, tribun, dan mobil lain; cat dan kacanya memantulkan sirkuit di
    *  sekelilingnya; bagian karbon beranyaman. */
   const patchCar = (material: any) => {
@@ -491,6 +588,10 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
     const copy = material.clone();
     const { carbon, paint } = material.userData;
     const coat = paint && !(material.clearcoat > 0);
+    // Alfa gambar akhir 0 = mobil: tidak ikut diburamkan gerak kamera (lib/race/film.ts). Kaca membiarkan alfa di belakangnya.
+    if (copy.transparent && copy.blending === THREE.NormalBlending) {
+      Object.assign(copy, { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+    }
     copy.onBeforeCompile = (shader: any) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}`).replace('#include <project_vertex>', VERTEX);
@@ -498,10 +599,11 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
         .replace('#include <common>', `#include <common>\n${SHADE_PARS}\n${MIRROR_PARS}`)
         .replace('#include <envmap_physical_pars_fragment>', mirrored(THREE))
         .replace('#include <lights_fragment_begin>', `float surfLit = surfSunlight(vSurf);\nif (surfCarShade > 0.0) surfLit *= surfCarLight(vSurf + inverseTransformDirection(normal, viewMatrix) * 0.05 + surfSunDir * 0.09);\n${lightsWithShade(THREE, 'surfLit')}`)
-        .replace('#include <opaque_fragment>', COAT);
+        .replace('#include <opaque_fragment>', COAT)
+        .replace('#include <dithering_fragment>', copy.transparent ? '' : 'gl_FragColor.a = 0.0;');
       if (carbon) weaveCarbon(shader, carbon === 'mapped');
     };
-    copy.customProgramCacheKey = () => `surface-car-${carbon ?? ''}-${!!coat}`;
+    copy.customProgramCacheKey = () => `surface-car-${carbon ?? ''}-${!!coat}-${copy.transparent}`;
     return copy;
   };
 
@@ -590,7 +692,10 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
     patchTrack,
     /** Penguat warna bahan sirkuit (sudah ditambal), untuk salinan sederhananya di pantulan. */
     toneOf: (material: any) => tones.get(material) ?? new THREE.Vector4(1, 1, 0.3, 1),
+    /** Bahan ini lapangan rumput? */
+    isTurf: (material: any) => turfs.has(material),
     patchCar,
+    patchGrass,
     /** at = posisi mobil pemain, heading = arah hadapnya. now = true: gambar seluruh peta saat itu juga. */
     update(dt: number, at: any, heading: number, now = false) {
       uniforms.surfTime.value += dt;

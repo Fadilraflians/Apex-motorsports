@@ -10,35 +10,36 @@ type Look = {
   dir: [number, number, number]; shade: number;
   sun: number; sunIntensity: number; sky: number; ground: number; ambient: number; environment: number;
   exposure: number; clouds: number; glow: number; rain: boolean;
+  /** Kuat kontras dan warna kamera film. */ grade: number;
 };
 
 const LOOKS: Record<string, Look> = {
   CERAH: {
     top: 0x86b0de, horizon: 0xdfe9f3, fog: [380, 2050], dir: [0.62, 0.74, 0.4], shade: 0.94,
-    sun: 0xfff0d6, sunIntensity: 4.6, sky: 0xe2eaf6, ground: 0x6f6650, ambient: 0.8, environment: 0.6,
-    exposure: 1.0, clouds: 0.45, glow: 1, rain: false,
+    sun: 0xffedcf, sunIntensity: 5.3, sky: 0xdbe6f8, ground: 0x6f6650, ambient: 0.7, environment: 0.6,
+    exposure: 1.0, clouds: 0.45, glow: 1, rain: false, grade: 1,
   },
   BERAWAN: {
     top: 0xc2cad5, horizon: 0xe2e6ea, fog: [320, 1900], dir: [0.45, 0.9, 0.3], shade: 0.4,
     sun: 0xf4f3f0, sunIntensity: 1.9, sky: 0xe8edf3, ground: 0x625d52, ambient: 1.3, environment: 0.7,
-    exposure: 1.02, clouds: 0.8, glow: 0.35, rain: false,
+    exposure: 1.08, clouds: 0.8, glow: 0.35, rain: false, grade: 0.6,
   },
   HUJAN: {
     top: 0xa3abb4, horizon: 0xc6ccd1, fog: [60, 900], dir: [0.3, 1, 0.2], shade: 0,
     sun: 0xdfe6ee, sunIntensity: 0.7, sky: 0xdde3e9, ground: 0x45464a, ambient: 1.35, environment: 0.8,
-    exposure: 1.02, clouds: 0.95, glow: 0.06, rain: true,
+    exposure: 1.04, clouds: 0.95, glow: 0.06, rain: true, grade: 0.5,
   },
   // Senja: matahari rendah keemasan, langit jingga ke ungu, bayangan panjang.
   SENJA: {
-    top: 0x9297c4, horizon: 0xf9d8ae, fog: [300, 1800], dir: [0.82, 0.24, 0.42], shade: 0.92,
-    sun: 0xffc28a, sunIntensity: 4.2, sky: 0xc9d2e4, ground: 0x544a40, ambient: 0.75, environment: 0.62,
-    exposure: 1.02, clouds: 0.5, glow: 1, rain: false,
+    top: 0x9297c4, horizon: 0xf9d8ae, fog: [300, 1800], dir: [0.82, 0.24, 0.42], shade: 0.84,
+    sun: 0xffc28a, sunIntensity: 4.9, sky: 0xc2cee6, ground: 0x5e5348, ambient: 1.0, environment: 0.62,
+    exposure: 1.1, clouds: 0.5, glow: 1, rain: false, grade: 0.75,
   },
   // Balapan malam di bawah lampu sorot: langit gelap, lintasan tetap terang dengan cahaya putih hangat dari atas.
   MALAM: {
     top: 0x02040c, horizon: 0x1a1f33, fog: [320, 1700], dir: [0.12, 1, 0.08], shade: 0,
     sun: 0xfff1dc, sunIntensity: 2.7, sky: 0xc9d3ee, ground: 0x2c2822, ambient: 1.1, environment: 0.5,
-    exposure: 1.0, clouds: 0.3, glow: 0, rain: false,
+    exposure: 1.0, clouds: 0.3, glow: 0, rain: false, grade: 0.55,
   },
 };
 
@@ -64,7 +65,7 @@ vec3 CustomToneMapping( vec3 color ) {
   color = max( color * toneMappingExposure, 0.0 );
   // Warna sangat terang memudar ke putih, seperti sensor kamera; bukan menjadi warna neon.
   float peak = max( color.r, max( color.g, color.b ) );
-  color = mix( color, vec3( dot( color, vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.08 + 0.35 * smoothstep( 0.7, 3.0, peak ) );
+  color = mix( color, vec3( dot( color, vec3( 0.2126, 0.7152, 0.0722 ) ) ), 0.05 + 0.24 * smoothstep( 0.9, 3.4, peak ) );
   return saturate( filmCurve( color ) );
 }`);
   }
@@ -170,7 +171,7 @@ const PHOTO_FRAGMENT = /* glsl */ `
     gl_FragColor = vec4(col, 1.0);
   }`;
 
-export type ArenaOptions = { scenery: Scenery; /** Sisi kubus pantulan (piksel). */ mirror: number; /** Lihat SurfaceOptions. */ runoff?: RegExp; painted?: RegExp };
+export type ArenaOptions = { scenery: Scenery; /** Sisi kubus pantulan (piksel). */ mirror: number; smooth?: boolean; /** Lihat SurfaceOptions. */ runoff?: RegExp; painted?: RegExp };
 
 export function createArena(THREE: any, renderer: any, track: any, weather: string, options: ArenaOptions) {
   const look = lookFor(weather);
@@ -196,7 +197,7 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
   const turn = photo ? photo.sun[0] / 360 + 0.5 - Math.atan2(sunDir.z, sunDir.x) / (Math.PI * 2) : 0;
 
   /* Permukaan: aspal, rumput, basah, dan bayangan matahari. */
-  const surface: Surface = createSurface(THREE, renderer, { sunDir, sunColor: new THREE.Color(look.sun), shine: look.sunIntensity * look.glow, skyColor: horizon, wet: look.rain, night, shade: look.shade, runoff: options.runoff, painted: options.painted,
+  const surface: Surface = createSurface(THREE, renderer, { sunDir, sunColor: new THREE.Color(look.sun), shine: look.sunIntensity * look.glow, skyColor: horizon, wet: look.rain, night, shade: look.shade, smooth: options.smooth, runoff: options.runoff, painted: options.painted,
     photos: { ...options.scenery, ring: photo?.ring ?? null, ringTurn: turn },
   });
   surface.patchTrack(track);
@@ -271,6 +272,10 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
     scene,
     sun,
     surface,
+    /** Matahari untuk silau lensa: warna dan kuatnya (0 = tertutup awan/malam). */
+    glare: { dir: sunDir, color: new THREE.Color(look.sun), power: look.glow >= 1 ? 1 : 0 },
+    night,
+    grade: look.grade,
     rain: look.rain,
     shade: look.shade,
     /** Gambar pantulan sekitar mobil pemain: satu sisi kubus, atau semuanya (all). */

@@ -146,6 +146,8 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
     blurMaterial = new THREE.MeshStandardMaterial({
       map: blurTexture(THREE, rim), transparent: true, opacity: 0, depthWrite: false,
       metalness: 0.3, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2,
+      // Alfa di belakangnya dibiarkan (penanda mobil, lihat film.ts).
+      blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     });
     const disc = new THREE.CircleGeometry(1, 40);
     geometries.push(disc);

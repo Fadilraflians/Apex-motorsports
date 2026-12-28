@@ -10,8 +10,12 @@ import { createAudio, type ImpactKind } from './audio';
 import { createCarShadows, loadSilhouette } from './car-shadows';
 import { createDashboard } from './dashboard';
 import { createEffects } from './effects';
+import { createFarDetail } from './far-detail';
+import { createFilm } from './film';
+import { createGrass } from './grass';
+import { createRubber } from './rubber';
 import { createFlames, isFormula } from './exhaust';
-import { createRain, LENS, type Sprayer } from './rain';
+import { createRain, type Sprayer } from './rain';
 import { engineSoundFor } from './engine-sounds';
 import { CAR_ORDER, createRacingLine, racingLane } from './racing-line';
 import { buildCourse, clamp, loadCourse, speedProfile, wrapAngle } from './course';
@@ -199,6 +203,12 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     dropSmallParts(THREE, track, mesh => [mesh.material].flat().some((m: any) => m?.name === 'cota_pits_33'), 2);
     // Spanduk Pirelli di gerbang start berimpit dengan panel logam di belakangnya (selisih ~2 mm): z-fighting
     // membuatnya berkedip. Spanduk selalu digambar di depan panel.
+    // Sambungan aspal di model ini strip hitam pekat selebar ~20 cm; di lintasan asli hanya bekas aspal samar.
+    track.traverse((part: any) => [part.material].flat().forEach((m: any) => {
+      if (m?.name !== 'cota_pits_39') return;
+      m.userData.overlay = true;
+      m.opacity = 0.3;
+    }));
     const banner = track.getObjectByName('mesh_217');
     if (banner?.material) {
       banner.material = banner.material.clone();
@@ -214,11 +224,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const trackTextures = prepareTrack(THREE, track);
   const rainy = lookFor(options.weather).rain;
 
-  // MSAA hanya di layar berkepadatan rendah (1x). Di HP dan laptop ber-DPR 1.5+ pikselnya sudah rapat, sedangkan
-  // MSAA pada resolusi itu memakan GPU paling banyak: tanpa MSAA bingkai lambat (>50 ms) tinggal sekitar separuh.
+  // MSAA hanya di Ultra: di GPU laptop ia memakan sepertiga waktu gambar. Mode Standar menghaluskan tepi di kamera film
+  // (film.ts) dan waktunya dipakai untuk resolusi yang lebih tinggi.
   const ultra = options.graphics === 'ULTRA';
-  const antialias = ultra || Math.min(window.devicePixelRatio || 1, touchDevice ? 2 : 1.5) < 1.25;
-  const renderer = new THREE.WebGLRenderer({ antialias, powerPreference: 'high-performance', stencil: false });
+  const antialias = ultra;
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
   // HP: layarnya 2-3x lebih padat dari piksel CSS. Dulu dirender 1x lalu diperbesar (buram); sekarang sampai
   // 2x (lebih dari itu tidak terlihat bedanya di layar HP). Skala resolusi dinamis di bawah menurunkannya
   // bila GPU tidak sanggup, tapi tidak pernah di bawah 1x piksel CSS.
@@ -235,9 +245,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   renderer.toneMapping = installFilm(THREE);
   // Jarak pandang sedikit di balik kabut: bagian sirkuit yang lebih jauh tidak digambar sama sekali.
   const camera = new THREE.PerspectiveCamera(62, 1, 0.4, 2200);
+  // Sirkuit dipecah per petak, dan segitiga yang lebih kecil dari satu piksel di kejauhan tidak digambar.
+  const farDetail = createFarDetail(THREE, track, { fine: ultra ? 0.0011 : touchDevice ? 0.0026 : 0.0019 });
   const scenery = await sceneryPromise;
   const arena = createArena(THREE, renderer, track, options.weather, {
-    scenery, mirror: touchDevice ? 64 : ultra ? 256 : 128,
+    smooth: antialias, scenery, mirror: touchDevice ? 64 : ultra ? 256 : 128,
     // Shanghai: area lepas lintasan beraspal sama dengan jalurnya.
     runoff: options.trackId === 5 ? /^Prato/ : undefined,
     // Barcelona: garis putih tepi lintasannya tidak bernama garis.
@@ -454,6 +466,26 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   everyBody.forEach(({ group }) => group.traverse((part: any) => {
     if (part.isMesh && ![part.material].flat().some((m: any) => m?.transparent)) part.renderOrder = CAR_ORDER;
   }));
+  // Driver dan bagian lain yang bahannya belum ditandai sebagai mobil (alfa 0, lihat film.ts): tidak ikut diburamkan gerak.
+  // Bahannya disalin karena menu dan podium memakai model driver yang sama.
+  const marked = new Map<any, any>();
+  const disposePatched = disposeCarMaterials;
+  disposeCarMaterials = () => { disposePatched(); marked.forEach(copy => copy.dispose()); };
+  const patchedCars = new Set(carMaterials.values());
+  const mark = (material: any) => {
+    if (!material || material.transparent || patchedCars.has(material) || material.blending !== THREE.NormalBlending) return material;
+    if (!marked.has(material)) {
+      const copy = material.clone();
+      copy.onBeforeCompile = material.onBeforeCompile;
+      copy.customProgramCacheKey = material.customProgramCacheKey;
+      Object.assign(copy, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.ZeroFactor });
+      marked.set(material, copy);
+    }
+    return marked.get(material);
+  };
+  everyBody.forEach(({ group }) => group.traverse((part: any) => {
+    if (part.isMesh) part.material = Array.isArray(part.material) ? part.material.map(mark) : mark(part.material);
+  }));
   // Kaca kabin yang gelap atau buram menyembunyikan driver dari luar. Bahannya disalin: menu memakai model yang sama.
   const cabinGlass = new Map<any, any>();
   if (options.showDrivers) everyBody.forEach(({ group }) => group.traverse((part: any) => {
@@ -494,6 +526,16 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const lineLane = racingLane(course);
   if (safetyBody) safety = createSafetyCar(THREE, course, safetyBody, playerProfile, { scale: safetyBody.scale });
   const racingLine = createRacingLine(THREE, world.scene, course, lineLane, playerProfile, showLine);
+  createRubber(THREE, world.scene, course, lineLane, playerProfile, arena.surface.noise, rainy);
+  // Rumput tiga dimensi di sekitar pemain.
+  const grass = createGrass(THREE, world.scene, track, course, arena.surface, touchDevice
+    ? { most: ultra ? 5000 : 2600, reach: ultra ? 40 : 28, blades: 5 }
+    : { most: ultra ? 16000 : 9000, reach: ultra ? 62 : 46, blades: 7 });
+  const grow = (dt: number) => {
+    farDetail.update(camera.position, dt);
+    const at = player.body.group.position, reach = touchDevice ? 13 : 24;
+    grass?.update(dt, at.x + Math.sin(player.heading) * reach, at.y, at.z + Math.cos(player.heading) * reach);
+  };
   const effects = createEffects(THREE, world.scene);
   // Setir F1 kecil dan responsif: putarannya lebih sedikit daripada mobil jalan raya.
   const steerLock = isFormula(entrants[entrants.length - 1].file) ? 0.85 : STEER_LOCK;
@@ -1980,88 +2022,16 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const gl = renderer.getContext();
   let renderScale = 1;
   let scalable = true;
-  let copyTexture: any = null;
-  let copyWidth = 0;
-  let copyHeight = 0;
-  const cssSize = new THREE.Vector2();
-  const blitUniforms = {
-    source: { value: null as any },
-    region: { value: new THREE.Vector2(1, 1) },
-    limit: { value: new THREE.Vector2(1, 1) },
-    lens: { value: 0 },
-    lensTime: { value: 0 },
-    lensAspect: { value: 1 },
-  };
-  const blitMaterial = new THREE.ShaderMaterial({
-    uniforms: blitUniforms,
-    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-    // `limit` menahan sampel setengah piksel di dalam area yang digambar: tepi kanan/atas tidak tercampur.
-    fragmentShader: `uniform sampler2D source; uniform vec2 region; uniform vec2 limit; varying vec2 vUv;
-      ${rainy ? LENS : ''}
-      void main() {
-        vec2 at = vUv;
-        float shine = 0.0;
-        ${rainy ? `if (lens > 0.0) {
-          vec2 q = vec2(vUv.x * lensAspect, vUv.y);
-          vec3 drops = lensLayer(q + 9.1, 34.0, 0.3 * lens, 0.0) + lensLayer(q + 3.7, 19.0, 0.4 * lens * lens, 0.05) + lensLayer(q, 10.0, 0.26 * lens * lens, 0.0);
-          at = clamp(vUv - drops.xy * vec2(1.0 / lensAspect, 1.0) * 1.5, 0.0, 1.0);
-          shine = drops.z * 0.1;
-        }` : ''}
-        gl_FragColor = vec4(texture2D(source, min(at * region, limit)).rgb + shine, 1.0);
-      }`,
-    depthTest: false,
-    depthWrite: false,
-    toneMapped: false,
+  const film = createFilm(THREE, renderer, {
+    rainy, night: arena.night, grade: arena.grade, samples: antialias ? 4 : 0,
+    shadeTaps: touchDevice ? (ultra ? 6 : 0) : ultra ? 12 : 8, blur: true,
+    sunDir: arena.glare.dir, sunColor: arena.glare.color, sunPower: arena.glare.power,
   });
-  const blitScene = new THREE.Scene();
-  const blitQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blitMaterial);
-  blitQuad.frustumCulled = false;
-  blitScene.add(blitQuad);
-  const blitCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const makeCopyTexture = () => {
-    copyTexture?.dispose();
-    copyWidth = renderer.domElement.width;
-    copyHeight = renderer.domElement.height;
-    copyTexture = new THREE.FramebufferTexture(copyWidth, copyHeight);
-    // Kanvas tanpa alpha: tekstur salinan juga RGB, kalau RGBA WebGL menolak penyalinannya.
-    copyTexture.format = THREE.RGBFormat;
-    copyTexture.internalFormat = 'RGB8';
-    copyTexture.minFilter = THREE.LinearFilter;
-    copyTexture.magFilter = THREE.LinearFilter;
-    // Dialokasikan sekarang dengan ukuran penuh (salinan berikutnya hanya sebagian).
-    renderer.initTexture(copyTexture);
-    blitUniforms.source.value = copyTexture;
-  };
-  const draw = () => {
+  const draw = (dt = 0) => {
     // Kamera kap terpasang di luar mobil, jadi lensanya basah. (Dari kursi pengemudi tetesnya ada di kaca depan.)
-    const lens = rainy && cameraMode === 2 && tour <= 0 ? 1 : 0;
-    if (!scalable || (renderScale > 0.999 && lens === 0)) {
-      renderer.render(world.scene, camera);
-      return;
-    }
-    blitUniforms.lens.value = lens;
-    const canvas = renderer.domElement;
-    if (!copyTexture || copyWidth !== canvas.width || copyHeight !== canvas.height) makeCopyTexture();
-    renderer.getSize(cssSize);
-    blitUniforms.lensAspect.value = cssSize.x / Math.max(1, cssSize.y);
-    renderer.setViewport(0, 0, cssSize.x * renderScale, cssSize.y * renderScale);
-    renderer.render(world.scene, camera);
-    // Ukuran area yang benar-benar digambar dalam piksel kanvas (dibulatkan seperti three.js).
-    const ratio = renderer.getPixelRatio();
-    const width = Math.max(1, Math.min(copyWidth, Math.floor(cssSize.x * renderScale * ratio)));
-    const height = Math.max(1, Math.min(copyHeight, Math.floor(cssSize.y * renderScale * ratio)));
-    // three.js menyalin seluas ukuran gambar tekstur: sementara disetel ke area yang digambar saja.
-    copyTexture.image.width = width;
-    copyTexture.image.height = height;
-    renderer.copyFramebufferToTexture(copyTexture);
-    copyTexture.image.width = copyWidth;
-    copyTexture.image.height = copyHeight;
-    blitUniforms.region.value.set(width / copyWidth, height / copyHeight);
-    blitUniforms.limit.value.set((width - 0.5) / copyWidth, (height - 0.5) / copyHeight);
-    renderer.setViewport(0, 0, cssSize.x, cssSize.y);
-    renderer.autoClear = false;
-    renderer.render(blitScene, blitCamera);
-    renderer.autoClear = true;
+    film.lens.value = rainy && cameraMode === 2 && tour <= 0 ? 1 : 0;
+    if (scalable) film.render(world.scene, camera, renderScale, dt);
+    else renderer.render(world.scene, camera);
   };
 
   place();
@@ -2070,6 +2040,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   world.update(camera, 0, player.body.group.position, player.heading, true);
   carShadows?.update(player.body.group.position, player.heading);
   world.reflect(player.body.group.position, true);
+  grow(0);
   options.onProgress('Menyalakan mesin', 92);
   // Unggah semua tekstur dan kompilasi shader sekarang, bukan saat pertama terlihat di tengah balapan (penyebab tersendat).
   options.onProgress('Menyiapkan grafis', 94);
@@ -2110,13 +2081,19 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     culled.forEach(object => (object.frustumCulled = true));
     hidden.forEach(object => (object.visible = false));
     moveCamera(0);
-    // Jalur skala diperkecil juga dipanaskan sekarang (shader peregang + tekstur salinan). Bila perangkat
-    // menolak penyalinan kanvas, skala dinamis dimatikan dan adegan selalu digambar langsung.
+    // Olahan kamera film dipanaskan sekarang. Bila perangkat menolaknya (kesalahan WebGL atau shader), adegan selalu
+    // digambar langsung ke kanvas tanpa olahan dan tanpa skala dinamis.
+    let refused = false;
+    const report = renderer.debug.onShaderError;
+    renderer.debug.onShaderError = () => { refused = true; };
     gl.getError();
     renderScale = 0.9;
     draw();
     renderScale = 1;
-    if (gl.getError() !== gl.NO_ERROR) {
+    renderer.debug.onShaderError = report;
+    if (refused || gl.getError() !== gl.NO_ERROR) {
+      console.warn('Olahan kamera tidak didukung, memakai gambar langsung.');
+      renderer.setRenderTarget(null);
       scalable = false;
       // Tanpa skala dinamis, resolusi tetap: pilih yang aman untuk GPU HP.
       if (pixelRatio > 1.25) {
@@ -2142,13 +2119,19 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Laptop/PC: mulai tepat di resolusi asli layar; supersampling hanya ditambah bila bingkai tetap lancar.
   if (ultra && touchDevice && pixelRatio > 1.6) renderScale = Math.max(minScale, Math.min(renderScale, 1.6 / pixelRatio));
   if (ultra && !touchDevice) renderScale = Math.max(minScale, Math.min(1, (window.devicePixelRatio || 1) / pixelRatio));
-  // Rem darurat: bila resolusi sudah paling rendah tapi masih lambat, pantulan dibekukan dulu; bila tetap lambat, bayangan
+  // Rem darurat: bila resolusi sudah paling rendah tapi masih lambat, MSAA (Ultra) dilepas, lalu bayangan celah dan
+  // rumput 3D, lalu pantulan dibekukan; bila tetap lambat, bayangan
   // mobil ikut dimatikan.
   let slowAtFloor = 0;
-  let extras = 2;
+  let extras = antialias ? 4 : 3;
   const dropExtras = () => {
     slowAtFloor = 0;
-    if (--extras > 0) return;
+    if (--extras === 3) film.plain();
+    if (extras === 2) {
+      film.shading = false;
+      if (grass) grass.mesh.visible = false;
+    }
+    if (extras > 0) return;
     arena.surface.uniforms.surfCarShade.value = 0;
   };
   let perfTime = 0;
@@ -2182,7 +2165,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       if (renderScale <= minScale + 0.001) {
         // Sedikit di bawah 60 tidak apa-apa; yang dihindari adalah balapan yang benar-benar tersendat.
         slowAtFloor = average > 1 / 38 ? slowAtFloor + 1 : 0;
-        if (slowAtFloor >= 12 && (extras > 1 || (extras > 0 && average > 1 / 24))) dropExtras();
+        if (slowAtFloor >= (extras === 4 ? 4 : 12) && (extras > 1 || (extras > 0 && average > 1 / 24))) dropExtras();
       } else slowAtFloor = 0;
       renderScale = Math.max(minScale, renderScale - (average > 1 / 40 ? 0.1 : 0.05));
     } else if (average < 1 / 58) {
@@ -2217,6 +2200,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
           world.reflect(player.body.group.position);
         }
       }
+      grow(dt);
       racingLine.update(player.s, Math.abs(player.v));
       animateCars(dt);
       animateSafety(dt);
@@ -2232,10 +2216,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         const group = player.body.group;
         roadUp.set(0, 1, 0).applyQuaternion(group.quaternion);
         rain.update(dt, camera, drawnHeight, { position: group.position, up: roadUp }, { inside: pov, speed: Math.abs(player.v) });
-        blitUniforms.lensTime.value += dt;
+        film.lensTime.value += dt;
       }
     }
-    draw();
+    draw(paused ? 0 : dt);
     // Layar (React) dan peta kecil diperbarui bergantian di bingkai berbeda, tidak menumpuk di satu bingkai.
     sinceHud += dt;
     sinceMap += dt;
@@ -2262,9 +2246,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     window.removeEventListener('blur', release);
     document.removeEventListener('visibilitychange', hidden);
     audio.close();
-    copyTexture?.dispose();
-    blitMaterial.dispose();
-    blitQuad.geometry.dispose();
+    film.dispose();
     destroyScene();
   };
 
