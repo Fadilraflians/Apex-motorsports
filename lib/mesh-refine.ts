@@ -1,8 +1,9 @@
 /**
  * Perapat jala: tepi yang lebih panjang dari `limit` dibagi dua (tepi bersama selalu dibagi sama, jadi tidak ada
  * celah). Potongan badan aslinya hanya puluhan titik; dengan jala rapat siku, lutut, dan pinggang menekuk halus.
+ * round: titik tengah ikut melengkung menurut arah normalnya (0 = datar), supaya siluetnya tidak bersudut.
  */
-export function refine(THREE: any, source: any, limit: number) {
+export function refine(THREE: any, source: any, limit: number, round = 0) {
   const flat = source.index ? source.toNonIndexed() : source;
   const names = ['position', 'normal', 'uv'].filter(name => flat.attributes[name]);
   const sizes = names.map(name => flat.attributes[name].itemSize as number);
@@ -13,7 +14,18 @@ export function refine(THREE: any, source: any, limit: number) {
     corners.push(names.flatMap((name, k) => Array.from({ length: sizes[k] }, (_, c) => flat.attributes[name].getComponent(i, c))));
   }
   const far = (a: Corner, b: Corner) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > limit;
-  const middle = (a: Corner, b: Corner) => a.map((value, k) => (value + b[k]) / 2);
+  const middle = (a: Corner, b: Corner) => {
+    const out = a.map((value, k) => (value + b[k]) / 2);
+    if (round > 0 && sizes[1] === 3) {
+      // Titik tengah diproyeksikan ke bidang singgung kedua ujung (Phong tessellation).
+      const da = (out[0] - a[0]) * a[3] + (out[1] - a[1]) * a[4] + (out[2] - a[2]) * a[5];
+      const db = (out[0] - b[0]) * b[3] + (out[1] - b[1]) * b[4] + (out[2] - b[2]) * b[5];
+      for (let k = 0; k < 3; k++) out[k] -= round * 0.5 * (da * a[k + 3] + db * b[k + 3]);
+      const length = Math.hypot(out[3], out[4], out[5]) || 1;
+      for (let k = 3; k < 6; k++) out[k] /= length;
+    }
+    return out;
+  };
   for (let pass = 0; pass < 5; pass++) {
     const next: Corner[] = [];
     let split = false;

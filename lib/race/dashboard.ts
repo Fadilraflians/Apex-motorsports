@@ -37,11 +37,9 @@ function paint(ctx: CanvasRenderingContext2D, r: Readout, blink: boolean) {
       ctx.fillStyle = glow;
       ctx.fillRect(x - 19, 0, 38, 40);
     }
-    ctx.beginPath();
-    ctx.arc(x, 20, 8.5, 0, Math.PI * 2);
+    // Persegi rapat, bukan titik: tetap terbaca di layar HP yang kecil.
     ctx.fillStyle = on ? color : '#171c25';
-    ctx.fill();
-    if (on) { ctx.beginPath(); ctx.arc(x, 19, 4, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.fill(); }
+    ctx.fillRect(x - 13, 11, 26, 18);
   }
 
   // Pita putaran mesin 0..9 (x1000).
@@ -90,6 +88,10 @@ export function createDashboard(THREE: any, group: any, eye: any, wheel: Wheel, 
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+  // Angka tetap tajam walau layarnya tampak kecil.
+  material.onBeforeCompile = (shader: any) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', 'diffuseColor *= texture2D(map, vMapUv, -0.7);');
+  };
   const frame = new THREE.MeshStandardMaterial({ color: 0x08090b, roughness: 0.4, metalness: 0.4 });
   const panel = new THREE.Group();
   panel.name = 'dashboard';

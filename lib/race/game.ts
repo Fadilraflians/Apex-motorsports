@@ -241,7 +241,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const farDetail = createFarDetail(THREE, track);
   const scenery = await sceneryPromise;
   const arena = createArena(THREE, renderer, track, options.weather, {
-    scenery, mirror: touchDevice ? 64 : ultra ? 256 : 128,
+    scenery, mirror: touchDevice ? (ultra ? 128 : 96) : ultra ? 256 : 128,
     // Shanghai: area lepas lintasan beraspal sama dengan jalurnya.
     runoff: options.trackId === 5 ? /^Prato/ : undefined,
     // Barcelona: garis putih tepi lintasannya tidak bernama garis.
@@ -521,14 +521,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   createRubber(THREE, world.scene, course, lineLane, playerProfile, arena.surface.noise, rainy);
   // Rumput tiga dimensi di sekitar pemain.
   const grass = createGrass(THREE, world.scene, track, course, arena.surface, touchDevice
-    ? { most: ultra ? 5000 : 2600, reach: ultra ? 40 : 28, blades: 5 }
+    ? { most: ultra ? 8000 : 4200, reach: ultra ? 48 : 36, blades: ultra ? 7 : 5 }
     : { most: ultra ? 16000 : 9000, reach: ultra ? 62 : 46, blades: 7 });
   // Skala gambar terhadap layar (lihat adaptResolution).
   let renderScale = 1;
   const grow = (dt: number) => {
     // Kira-kira 1,3 piksel pada resolusi yang sedang dipakai.
     farDetail.update(camera.position, dt, Math.max(ultra ? 0.0005 : 0.0008, 1.55 / (renderer.domElement.height * Math.min(2, renderScale))));
-    const at = player.body.group.position, reach = touchDevice ? 13 : 24;
+    const at = player.body.group.position, reach = touchDevice ? 17 : 24;
     grass?.update(dt, at.x + Math.sin(player.heading) * reach, at.y, at.z + Math.cos(player.heading) * reach);
   };
   const effects = createEffects(THREE, world.scene);
@@ -2018,7 +2018,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let scalable = true;
   const film = createFilm(THREE, renderer, {
     rainy, night: arena.night, grade: arena.grade,
-    shadeTaps: touchDevice ? (ultra ? 6 : 0) : ultra ? 12 : 8,
+    shadeTaps: touchDevice ? (ultra ? 8 : 6) : ultra ? 12 : 8,
     sunDir: arena.glare.dir, sunColor: arena.glare.color, sunPower: arena.glare.power,
   });
   const draw = () => {

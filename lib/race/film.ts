@@ -34,7 +34,9 @@ const AO_FRAGMENT = /* glsl */ `
     vec3 n = normalize(cross(dy, dx));
     if (dot(n, p) > 0.0) n = -n;
     float reach = clamp(0.75 / (z * span.y * 2.0), 3.0 * t.y, 0.11);
-    float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    // Arah contoh berputar dalam kotak 4x4 piksel; CALM_FRAGMENT merata-ratakan tepat satu kotak, jadi tidak tersisa bintik.
+    vec2 cell = mod(floor(gl_FragCoord.xy), 4.0);
+    float turn = (mod(cell.x * 5.0 + cell.y * 9.0 + floor(cell.y * 0.5) * 2.0, 16.0) + 0.5) / 16.0 * 6.2831853;
     float shade = 0.0;
     for (int i = 0; i < TAPS; i++) {
       float k = (float(i) + 0.6) / float(TAPS);
@@ -47,6 +49,12 @@ const AO_FRAGMENT = /* glsl */ `
     }
     gl_FragColor = vec4(vec3(clamp(1.0 - shade * 0.95 / float(TAPS), 0.0, 1.0)), 1.0);
   }`;
+
+const CALM_FRAGMENT = /* glsl */ `
+  uniform sampler2D source; uniform vec2 region; uniform vec2 limit; uniform vec2 size;
+  varying vec2 vUv;
+  float pick(vec2 o) { return texture2D(source, min((vUv + o / size) * region, limit)).r; }
+  void main() { gl_FragColor = vec4(vec3((pick(vec2(-0.5)) + pick(vec2(1.5)) + pick(vec2(-0.5, 1.5)) + pick(vec2(1.5, -0.5))) * 0.25), 1.0); }`;
 
 const BRIGHT_FRAGMENT = /* glsl */ `
   uniform sampler2D source; uniform vec2 region; uniform vec2 limit; uniform vec2 size;
@@ -135,7 +143,7 @@ const showFragment = (rainy: boolean) => /* glsl */ `
 
     #ifdef DEPTH
     if (ao > 0.0) {
-      float dim = (dimAt(at + aoTexel) + dimAt(at - aoTexel) + dimAt(at + vec2(aoTexel.x, -aoTexel.y)) + dimAt(at + vec2(-aoTexel.x, aoTexel.y))) * 0.25;
+      float dim = dimAt(at - aoTexel * 0.5);
       float lum = dot(c, vec3(0.299, 0.587, 0.114));
       c *= mix(1.0, dim, ao * (1.0 - 0.5 * smoothstep(0.45, 0.9, lum)));
     }
@@ -183,7 +191,7 @@ export type FilmOptions = {
 export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
   const needsDepth = options.shadeTaps > 0 || options.sunPower > 0;
   const small = (w: number, h: number) => new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-  let main: any = null, mid: any = null, shade: any = null, glows: any[] = [];
+  let main: any = null, mid: any = null, shade: any = null, calm: any = null, glows: any[] = [];
   let room = 1; // ukuran tekstur adegan terhadap kanvas
 
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
@@ -208,14 +216,15 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     sunAt: { value: new THREE.Vector3() }, sunColor: { value: options.sunColor },
     lens: { value: 0 }, lensTime: { value: 0 }, lensAspect: { value: 1 },
   };
+  const calmPass = pass({ source: { value: null }, region: show.aoRegion, limit: show.aoLimit, size: aoPass.uniforms.size }, CALM_FRAGMENT);
   const showPass = pass(show, showFragment(options.rainy), SHOW_VERTEX, needsDepth ? { DEPTH: 1 } : {});
 
   const upPass = pass({ source: { value: null }, used: { value: new THREE.Vector2(1, 1) }, room: { value: new THREE.Vector2(1, 1) }, screen: { value: new THREE.Vector2(1, 1) } }, SHARP_UP);
 
   const free = () => {
     main?.depthTexture?.dispose();
-    [main, mid, shade, ...glows].forEach(target => target?.dispose());
-    main = mid = shade = null;
+    [main, mid, shade, calm, ...glows].forEach(target => target?.dispose());
+    main = mid = shade = calm = null;
     glows = [];
   };
   const make = (wide: number, tall: number) => {
@@ -232,11 +241,11 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
       main.depthTexture.minFilter = main.depthTexture.magFilter = THREE.NearestFilter;
     }
     mid = small(wide, tall);
-    if (options.shadeTaps) shade = small(Math.ceil(wide / 2), Math.ceil(tall / 2));
+    if (options.shadeTaps) [shade, calm] = [0, 1].map(() => small(Math.ceil(wide / 2), Math.ceil(tall / 2)));
     glows = [4, 8, 16, 32].map(k => small(Math.max(2, Math.ceil(wide / k)), Math.max(2, Math.ceil(tall / k))));
     source.value = main.texture;
     depthMap.value = main.depthTexture ?? main.texture;
-    show.aoMap.value = shade?.texture ?? main.texture;
+    show.aoMap.value = calm?.texture ?? main.texture;
     [show.glowA.value, show.glowB.value, show.glowC.value] = glows.slice(1).map(target => target.texture);
   };
   const run = (material: any, target: any) => {
@@ -281,6 +290,9 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
         aoPass.uniforms.size.value.set(w, h);
         show.aoTexel.value.set(1 / w, 1 / h);
         run(aoPass, shade);
+        calmPass.uniforms.source.value = shade.texture;
+        calm.viewport.set(0, 0, w, h);
+        run(calmPass, calm);
       }
       brightPass.uniforms.size.value.set(glows[0].width, glows[0].height);
       run(brightPass, glows[0]);
@@ -315,7 +327,7 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     },
     dispose() {
       free();
-      [aoPass, brightPass, softPass, showPass, upPass].forEach(material => material.dispose());
+      [aoPass, calmPass, brightPass, softPass, showPass, upPass].forEach(material => material.dispose());
       quad.geometry.dispose();
     },
   };

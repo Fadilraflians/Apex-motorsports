@@ -9,6 +9,7 @@ import type { Driver } from './drivers';
 export type Wheel = { c: number[]; grip: number[][]; tilt: number;
   /** Ukuran setir pada bidangnya, dari pusat putar: setengah lebar, tepi atas, tepi bawah (negatif), dan batas ke arah dasbor. */
   half?: number; top?: number; bottom?: number; front?: number; /** Setir menyatu dengan kolomnya di model. */ cut?: boolean;
+  /** Kokpit sempit (Formula): seberapa jauh siku membuka ke samping, 1 = biasa. */ tuck?: number;
   /** Setir buatan: model mobilnya tanpa setir ('gt'), atau setirnya hanya piringan polos ('road'). */ virtual?: 'gt' | 'road';
   /** Setir bawaan model yang disembunyikan karena diganti setir buatan. */ own?: { c: number[]; tilt: number; half: number; top: number; bottom: number; front?: number };
   /** Kabin tanpa dasbor: dibuatkan juga, supaya setir tidak melayang. Ruang kursi: tepi depan-atas (y, z), setengah lebar. */ dash?: { y: number; z: number; half: number } };
@@ -30,8 +31,15 @@ export function loadDriverKit(): Promise<Kit> {
   kit ??= Promise.all([
     import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-seated.glb?v=1')),
     fetch('/models/race-driver-seated.json?v=3').then(r => r.json()),
-    fetch('/models/driver-seats.json?v=12').then(r => r.json()),
-  ]).then(([gltf, meta, seats]) => ({ scene: gltf.scene, hip: meta.hip as number[], arms: meta.arms, seats: seats as Record<string, Seat> }));
+    fetch('/models/driver-seats.json?v=13').then(r => r.json()),
+  ]).then(([gltf, meta, seats]) => {
+    // Kain baju balap dan sarung tangan tidak mengilap seperti plastik.
+    gltf.scene.traverse((part: any) => {
+      if (part.material?.name === 'RT_DriverSuit') part.material.roughness = 0.88;
+      if (part.material?.name === 'RT_Gloves') part.material.roughness = 0.8;
+    });
+    return { scene: gltf.scene, hip: meta.hip as number[], arms: meta.arms, seats: seats as Record<string, Seat> };
+  });
   kit.catch(() => { kit = null; });
   return kit;
 }

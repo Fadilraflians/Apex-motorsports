@@ -48,7 +48,7 @@ WHEEL_FIX = {
     'bolide': ([0.28, 0.555, 0.44], 0.08, 15.0),
     'mp4-x': ([0.0, 0.49, 0.41], 0.12, 15.0),
     'amr23': ([0.0, 0.50, 0.375], 0.085, 20.0),
-    'sf23': ([0.0, 0.435, 0.435], 0.08, 20.0),
+    'sf23': ([0.0, 0.43, 0.375], 0.08, 10.0),
     'mcl35m': ([0.0, 0.43, 0.37], 0.085, 20.0),
 }
 # Setir dengan material sendiri di mobil tertutup: pola nama material (pusat dan lebarnya dari geometri), kemiringan
@@ -286,6 +286,12 @@ def main():
         if known.get('legs') is False and not redo:
             continue        # F1: letak driver disetel tangan terhadap halo
         seats[name] = seat_for(CARS / name)
+        if any(key in name for key in CENTRE_SEAT):
+            # Kokpit sempit: tangan di gagang samping setir (sedikit di bawah poros), siku dirapatkan ke badan.
+            wheel = seats[name]['wheel']
+            wheel['tuck'] = 0.3
+            for grip in wheel['grip']:
+                grip[1] = round(grip[1] - 0.025, 4)
         if 'eye' in known:
             seats[name]['eye'] = known['eye']
         if 'half' in known.get('wheel', {}) and not redo:
