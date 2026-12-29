@@ -44,11 +44,10 @@ export function createRubber(THREE: any, scene: any, course: Course, lane: Float
         float x = vTrack.x, s = vTrack.y;
         // Dua alur ban yang melebar, ditambah goresan panjang searah laju.
         float groove = exp(-pow((abs(x) - 0.85) / 0.75, 2.0)) * 0.7 + exp(-pow(x / 1.7, 2.0)) * 0.35;
-        float streak = texture2D(noise, vec2(x * 0.43, s * 0.0041)).r * 0.55 + texture2D(noise, vec2(x * 0.19 + 0.3, s * 0.0013)).g * 0.65;
-        // Bekas rem: garis pekat yang mulai dan berhenti acak.
-        float skid = smoothstep(0.62, 0.8, texture2D(noise, vec2(floor(x * 5.0) * 0.137 + 0.05, s * 0.0062)).b) * smoothstep(0.62, 0.9, vTrack.z);
+        // Dibaca dari tingkat mip kasar: jejak selebar ban, bukan goresan serapat rambut (di layar HP tampak bergaris-garis).
+        float streak = texture2D(noise, vec2(x * 0.085, s * 0.0041), 2.0).r * 0.55 + texture2D(noise, vec2(x * 0.06 + 0.3, s * 0.0013), 2.0).g * 0.65;
         float edge = 1.0 - smoothstep(0.9, 2.9, abs(x) + (streak - 0.6) * 0.9);
-        float dark = clamp((groove * (0.35 + 0.8 * streak) * vTrack.z + skid * 0.25) * edge, 0.0, 0.5) * power;
+        float dark = clamp((groove * (0.35 + 0.8 * streak) * vTrack.z) * edge, 0.0, 0.5) * power;
         dark *= 1.0 - smoothstep(180.0, 520.0, vFar);
         gl_FragColor = vec4(vec3(1.0 - dark) * vec3(1.0, 1.0, 1.004), 1.0);
       }`,

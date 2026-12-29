@@ -58,6 +58,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
+  const hudBox = useRef<HTMLDivElement>(null);
   const race = useRef<Race | null>(null);
   const [hud, setHud] = useState<Hud | null>(null);
   const [loading, setLoading] = useState({ message: 'Menyiapkan sirkuit', percent: 0 });
@@ -162,8 +163,8 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   };
   const hold = (control: Control) => ({
     onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
-      event.currentTarget.setPointerCapture(event.pointerId);
       race.current?.setControl(control, true);
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* jari sudah terangkat */ }
     },
     onPointerUp: () => race.current?.setControl(control, false),
     onPointerCancel: () => race.current?.setControl(control, false),
@@ -213,6 +214,41 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     if (!hud?.paused) setSettingsOpen(false);
   }, [hud?.paused]);
 
+  // iPhone membuang gambar lapisan yang tidak pernah berubah saat memori grafis penuh atau layar diputar: angka HUD
+  // muncul lagi karena terus digambar, tombolnya tidak. Tombol digambar ulang tiap detik, dan lapisannya dibuat baru
+  // saat balapan mulai, HP diputar, atau halaman dibuka lagi (ditunda selama jari masih menekan).
+  const playing = hud && !failed;
+  const live = Boolean(playing && !hud?.paused);
+  useEffect(() => {
+    const box = hudBox.current;
+    if (!box || !live || !window.matchMedia('(any-pointer: coarse)').matches) return;
+    let timer = 0, waiting = false, touching = false;
+    const rebuild = () => {
+      if (touching) { waiting = true; return; }
+      waiting = false;
+      const parts = Array.from(box.querySelectorAll<HTMLElement>('.hud-touch, .hud-tools, .hud-standings-tab'));
+      for (const part of parts) part.style.display = 'none';
+      void box.offsetHeight;
+      for (const part of parts) part.style.display = '';
+    };
+    const soon = () => { window.clearTimeout(timer); timer = window.setTimeout(rebuild, 350); };
+    const shown = () => { if (!document.hidden) soon(); };
+    const touch = (event: TouchEvent) => { touching = event.touches.length > 0; if (!touching && waiting) soon(); };
+    const beat = window.setInterval(() => { box.dataset.beat = box.dataset.beat === '1' ? '0' : '1'; }, 1000);
+    soon();
+    const touches = ['touchstart', 'touchend', 'touchcancel'] as const;
+    for (const name of touches) window.addEventListener(name, touch, { passive: true, capture: true });
+    for (const name of ['resize', 'orientationchange', 'pageshow']) window.addEventListener(name, soon);
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(beat);
+      for (const name of touches) window.removeEventListener(name, touch, { capture: true });
+      for (const name of ['resize', 'orientationchange', 'pageshow']) window.removeEventListener(name, soon);
+      document.removeEventListener('visibilitychange', shown);
+    };
+  }, [live]);
+
   // F = layar penuh (tombolnya kini hanya ada di menu jeda).
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -257,7 +293,6 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [standings, standingsLap, standingsPosition, standingsOpen, Boolean(hud)]);
 
-  const playing = hud && !failed;
   const rpm = hud?.rpm ?? 0;
   const redline = rpm > 0.95 && hud?.gear !== 'N';
 
@@ -268,7 +303,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
       {/* Ketuk layar saat tur pembuka: langsung ke grid. */}
       <div className="arena-view" ref={host} onPointerDown={() => hud?.touring && race.current?.skipIntro()} />
 
-      <div className={`hud ${playing ? '' : 'hud-hidden'}`}>
+      <div className={`hud ${playing ? '' : 'hud-hidden'}`} ref={hudBox}>
         <div className={`hud-card hud-place ${hud?.position === 1 ? 'leader' : ''}`}>
           <div className="hud-pos">
             <span>Posisi</span>

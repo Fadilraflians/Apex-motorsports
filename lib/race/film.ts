@@ -129,6 +129,8 @@ const showFragment = (rainy: boolean) => /* glsl */ `
       float lum2 = dot(two, W);
       float a = min(dot(c, W), min(min(nw, ne), min(sw, se))), b = max(dot(c, W), max(max(nw, ne), max(sw, se)));
       c = lum2 < a || lum2 > b ? one : two;
+      // Tepi sudah halus; isi bidangnya (lampu, sirip, tulisan di mobil) dipertegas lagi tanpa melewati warna sekitarnya.
+      c = clamp(c + (c - (u + d + l + r) * 0.25) * 0.35, low, high);
     } else c = clamp((c + (u + d + l + r) * k) / (1.0 + 4.0 * k), 0.0, 1.0);
 
     #ifdef DEPTH

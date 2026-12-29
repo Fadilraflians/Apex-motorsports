@@ -11,35 +11,36 @@ type Look = {
   sun: number; sunIntensity: number; sky: number; ground: number; ambient: number; environment: number;
   exposure: number; clouds: number; glow: number; rain: boolean;
   /** Kuat kontras dan warna kamera film. */ grade: number;
+  /** Warna tampil aspal di cuaca ini, untuk mengisi celah antar bagian model. */ soil: [number, number, number];
 };
 
 const LOOKS: Record<string, Look> = {
   CERAH: {
     top: 0x86b0de, horizon: 0xdfe9f3, fog: [380, 2050], dir: [0.62, 0.74, 0.4], shade: 0.94,
     sun: 0xffedcf, sunIntensity: 5.3, sky: 0xdbe6f8, ground: 0x6f6650, ambient: 0.7, environment: 0.6,
-    exposure: 1.0, clouds: 0.45, glow: 1, rain: false, grade: 1,
+    exposure: 1.0, clouds: 0.45, glow: 1, rain: false, grade: 1, soil: [0.37, 0.345, 0.31],
   },
   BERAWAN: {
     top: 0xc2cad5, horizon: 0xe2e6ea, fog: [320, 1900], dir: [0.45, 0.9, 0.3], shade: 0.4,
     sun: 0xf4f3f0, sunIntensity: 1.9, sky: 0xe8edf3, ground: 0x625d52, ambient: 1.3, environment: 0.7,
-    exposure: 1.08, clouds: 0.8, glow: 0.35, rain: false, grade: 0.6,
+    exposure: 1.08, clouds: 0.8, glow: 0.35, rain: false, grade: 0.6, soil: [0.37, 0.37, 0.365],
   },
   HUJAN: {
     top: 0xa3abb4, horizon: 0xc6ccd1, fog: [60, 900], dir: [0.3, 1, 0.2], shade: 0,
     sun: 0xdfe6ee, sunIntensity: 0.7, sky: 0xdde3e9, ground: 0x45464a, ambient: 1.35, environment: 0.8,
-    exposure: 1.04, clouds: 0.95, glow: 0.06, rain: true, grade: 0.5,
+    exposure: 1.04, clouds: 0.95, glow: 0.06, rain: true, grade: 0.5, soil: [0.27, 0.28, 0.29],
   },
   // Senja: matahari rendah keemasan, langit jingga ke ungu, bayangan panjang.
   SENJA: {
     top: 0x9297c4, horizon: 0xf9d8ae, fog: [300, 1800], dir: [0.82, 0.24, 0.42], shade: 0.84,
     sun: 0xffc28a, sunIntensity: 4.9, sky: 0xc2cee6, ground: 0x5e5348, ambient: 1.0, environment: 0.62,
-    exposure: 1.1, clouds: 0.5, glow: 1, rain: false, grade: 0.75,
+    exposure: 1.1, clouds: 0.5, glow: 1, rain: false, grade: 0.75, soil: [0.31, 0.26, 0.26],
   },
   // Balapan malam di bawah lampu sorot: langit gelap, lintasan tetap terang dengan cahaya putih hangat dari atas.
   MALAM: {
     top: 0x02040c, horizon: 0x1a1f33, fog: [320, 1700], dir: [0.12, 1, 0.08], shade: 0,
     sun: 0xfff1dc, sunIntensity: 2.7, sky: 0xc9d3ee, ground: 0x2c2822, ambient: 1.1, environment: 0.5,
-    exposure: 1.0, clouds: 0.3, glow: 0, rain: false, grade: 0.55,
+    exposure: 1.0, clouds: 0.3, glow: 0, rain: false, grade: 0.55, soil: [0.27, 0.27, 0.265],
   },
 };
 
@@ -105,7 +106,7 @@ export function prepareTrack(THREE: any, track: any) {
 }
 
 const SKY_FRAGMENT = /* glsl */ `
-  uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunColor;
+  uniform vec3 soil; uniform float fill; uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunColor;
   uniform float sunGlow; uniform float cover; uniform float time; uniform float night; uniform float radiance;
   uniform sampler2D noise;
   varying vec3 vDir;
@@ -149,12 +150,13 @@ const SKY_FRAGMENT = /* glsl */ `
     // radiance > 0: untuk peta pantulan (cahaya linear); selain itu warna siap tampil.
     // Cahaya langit dibuat lebih netral: teduh di bawah tribun tidak membiru.
     if (radiance > 0.0) col = mix(vec3(dot(pow(max(col, 0.0), vec3(1.9)), vec3(0.3, 0.5, 0.2))), pow(max(col, 0.0), vec3(1.9)), 0.35) * radiance + sunColor * pow(mu, 900.0) * 14.0 * sunGlow;
+    if (radiance <= 0.0) col = mix(col, soil, fill * smoothstep(-0.012, -0.03, vDir.y / length(vDir)));
     gl_FragColor = vec4(col, 1.0);
   }`;
 
 // Langit dari foto (public/scenery): diputar supaya mataharinya tepat di arah cahaya. Titik derau halus mencegah garis gradasi.
 const PHOTO_FRAGMENT = /* glsl */ `
-  uniform sampler2D photo; uniform float turn; uniform float low; uniform float radiance; uniform vec3 sunDir; uniform vec3 sunColor; uniform float sunGlow;
+  uniform vec3 soil; uniform float fill; uniform sampler2D photo; uniform float turn; uniform float low; uniform float radiance; uniform vec3 sunDir; uniform vec3 sunColor; uniform float sunGlow;
   varying vec3 vDir;
   void main(){
     vec3 d = normalize(vDir);
@@ -168,6 +170,7 @@ const PHOTO_FRAGMENT = /* glsl */ `
       col += sunColor * (pow(mu, 10.0) * 0.05 + pow(mu, 120.0) * 0.12) * sunGlow * (1.0 - col);
       col += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
     }
+    if (radiance <= 0.0) col = mix(col, soil, fill * smoothstep(-0.012, -0.03, vDir.y / length(vDir)));
     gl_FragColor = vec4(col, 1.0);
   }`;
 
@@ -217,6 +220,10 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
       night: { value: night ? 1 : 0 },
       time: { value: 40 },
       radiance: { value: 0 },
+      // Celah serambut di antara potongan aspal model menampakkan langit (titik-titik terang): di bawah cakrawala diisi warna aspal.
+      soil: { value: new THREE.Vector3(...look.soil) },
+      // Dari udara (tur sirkuit, helikopter) yang tampak di luar peta tetap kabut langit.
+      fill: { value: 1 },
       noise: { value: surface.noise },
       ...(photo ? { photo: { value: photo.texture }, turn: { value: turn }, low: { value: photo.low } } : {}),
     },
@@ -285,7 +292,10 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
       time += dt;
       sky.position.copy(camera.position);
       skyMaterial.uniforms.time.value = time;
-      if (at) surface.update(dt, at, heading, now);
+      if (at) {
+        skyMaterial.uniforms.fill.value = Math.max(0, Math.min(1, 1.6 - Math.abs(camera.position.y - at.y) / 8));
+        surface.update(dt, at, heading, now);
+      }
     },
     dispose() {
       surface.dispose();

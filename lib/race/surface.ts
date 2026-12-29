@@ -101,21 +101,51 @@ const VERTEX = /* glsl */ `
 `;
 
 const SHADE_PARS = /* glsl */ `
+#ifndef SURF_CAR_TAPS
+#define SURF_CAR_TAPS 14
+#endif
 varying vec3 vSurf;
+uniform float surfCrisp;       // geseran tingkat mipmap (negatif = lebih rinci)
 uniform highp sampler2DShadow surfSun;
 uniform mat4 surfSunMatrix;
 uniform float surfShade;
 uniform float surfTexel;
+uniform float surfLift;     // jarak aman dari permukaannya sendiri (m): lebih besar saat matahari rendah
 uniform highp sampler2DShadow surfCarSun;
 uniform mat4 surfCarMatrix;
 uniform float surfCarShade;
-// Bayangan mobil di sekitar pemain: tajam di dekat ban, melembut sedikit di tepinya.
+uniform sampler2D surfCarHigh;
+uniform vec4 surfCarSoft;
+// Bayangan mobil di aspal: tepinya tajam di dekat ban dan melembut makin tinggi bagian mobil yang menghalangi matahari.
+float surfCarGround(vec3 p) {
+  if (surfCarShade <= 0.0) return 1.0;
+  vec3 c = (surfCarMatrix * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+  float edge = smoothstep(0.0, 0.06, min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y)));
+  if (edge <= 0.0 || c.z >= 1.0) return 1.0;
+  // Tidak ada mobil di sekitar titik ini.
+  if (textureLod(surfCarHigh, c.xy, 5.0).r <= 0.0005) return 1.0;
+  float sum = 0.0, top = 0.0;
+  for (int i = 0; i < 9; i++) {
+    float a = float(i) * 2.3999632;
+    float h = textureLod(surfCarHigh, c.xy + vec2(cos(a), sin(a)) * sqrt(float(i) / 8.0) * surfCarSoft.y, 0.0).r;
+    sum += h * h;
+    top += h;
+  }
+  if (top <= 0.0) return 1.0;
+  float wide = surfCarSoft.z + sum / top * surfCarSoft.x, lit = 0.0;
+  for (int i = 0; i < SURF_CAR_TAPS; i++) {
+    float a = float(i) * 2.3999632 + 0.7;
+    lit += texture(surfCarSun, vec3(c.xy + vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / float(SURF_CAR_TAPS)) * wide, c.z));
+  }
+  return mix(1.0, lit / float(SURF_CAR_TAPS), edge * surfCarShade);
+}
+// Versi ringkas untuk bodi mobil dan rumput.
 float surfCarLight(vec3 p) {
   if (surfCarShade <= 0.0) return 1.0;
   vec3 c = (surfCarMatrix * vec4(p, 1.0)).xyz * 0.5 + 0.5;
   float edge = smoothstep(0.0, 0.06, min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y)));
   if (edge <= 0.0 || c.z >= 1.0) return 1.0;
-  float t = 1.0 / 2048.0;
+  float t = surfCarSoft.w;
   float lit = texture(surfCarSun, vec3(c.xy + vec2(-0.7, -1.6) * t, c.z))
             + texture(surfCarSun, vec3(c.xy + vec2(1.6, -0.7) * t, c.z))
             + texture(surfCarSun, vec3(c.xy + vec2(0.7, 1.6) * t, c.z))
@@ -147,7 +177,6 @@ uniform sampler2D surfSpots;   // noda dan bekas ban
 uniform sampler2D surfTurf;    // helai rumput
 uniform sampler2D surfRing;    // warna cakrawala keliling
 uniform float surfRingTurn;
-uniform float surfCrisp;       // geseran tingkat mipmap (negatif = lebih rinci)
 uniform float surfPaint;       // 1 = garis cat, 0.4 = lapangan rumput, -1 = pohon
 uniform vec4 surfTone;     // x: penguat aspal, y: penguat rumput, z: cerah rata-rata tekstur, w: penguat dedaunan
 uniform float surfWet;     // 0 kering .. 1 basah kuyup
@@ -174,11 +203,13 @@ vec2 surfRipple(vec2 p, float time) {
 const MAP = /* glsl */ `
 #ifdef USE_MAP
 {
-  vec4 surfRead = texture2D(map, vMapUv, surfCrisp);
+  vec3 surfWall = cross(dFdx(vSurf), dFdy(vSurf));
+  bool surfFloor = abs(surfWall.y) > 0.6 * length(surfWall);
+  // Lantai (aspal) dilihat sangat landai: geseran penuh di sana menjadi garis-garis yang berkedip.
+  vec4 surfRead = texture2D(map, vMapUv, surfFloor ? max(surfCrisp, -0.35) : surfCrisp);
   vec2 surfSize = vec2(textureSize(map, 0)), surfAt = vMapUv * surfSize;
   float surfZoom = 1.0 / max(max(length(dFdx(surfAt)), length(dFdy(surfAt))), 1e-4);
-  vec3 surfWall = cross(dFdx(vSurf), dFdy(vSurf));
-  if (surfZoom > 1.2 && abs(surfWall.y) < 0.6 * length(surfWall)) {
+  if (surfZoom > 1.2 && !surfFloor) {
     vec2 one = floor(surfAt - 0.5) + 0.5, f = surfAt - one, g = 1.0 - f;
     vec2 w0 = g * g * g / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
     vec2 low = w0 + w1, high = w2 + w3, a = (one - 1.0 + w1 / low) / surfSize, b = (one + 1.0 + w3 / high) / surfSize;
@@ -295,8 +326,8 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
   #endif
   diffuseColor.rgb = max(c, 0.0);
 }
-float surfLit = surfSunlight(vSurf + surfFace * sign(dot(surfFace, cameraPosition - vSurf)) * 0.22);
-surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);
+float surfLit = surfSunlight(vSurf + surfFace * sign(dot(surfFace, cameraPosition - vSurf)) * surfLift);
+surfLit *= surfCarGround(vSurf + surfSunDir * 0.03);
 #ifdef SURF_NIGHT
   // Lampu sorot menghadap ke lintasan: bangunan tinggi dan pepohonan di atasnya tenggelam dalam gelap.
   surfLit *= 1.0 - 0.9 * smoothstep(5.0, 38.0, vSurf.y - cameraPosition.y);
@@ -457,6 +488,8 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
     surfCarSun: { value: shown.depthTexture },
     surfCarMatrix: { value: new THREE.Matrix4() },
     surfCarShade: { value: 0 },
+    surfCarHigh: { value: flat },
+    surfCarSoft: { value: new THREE.Vector4(0, 0, 0, 1 / 2048) },
     surfMirror: { value: null },
     surfMirrorGain: { value: 1 },
     surfCabin: { value: 0 },
@@ -471,6 +504,7 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
     surfSunMatrix: { value: new THREE.Matrix4() },
     surfShade: { value: 0 },
     surfTexel: { value: 1 / SIZE },
+    surfLift: { value: Math.max(0.22, 0.36 * Math.hypot(options.sunDir.x, options.sunDir.z)) },
   };
 
   /* ---------- Warna rata-rata tekstur ---------- */
@@ -605,6 +639,18 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
     return material;
   };
 
+  /** Teduh kolong mobil (lihat contactShade): di aspal yang disinari matahari langsung pengaruhnya lebih kecil. */
+  const patchContact = (material: any) => {
+    material.onBeforeCompile = (shader: any) => {
+      Object.assign(shader.uniforms, uniforms);
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}`).replace('#include <project_vertex>', VERTEX);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${SHADE_PARS}`)
+        .replace('#include <opaque_fragment>', `diffuseColor.a *= 0.96 - ${(0.68 * options.shade).toFixed(3)} * surfCarGround(vSurf) * surfSunlight(vSurf + vec3(0.0, surfLift, 0.0));\n#include <opaque_fragment>`);
+    };
+    material.customProgramCacheKey = () => `surface-contact-${options.shade}`;
+    return material;
+  };
+
   /** Material mobil: teduh di bawah jembatan, tribun, dan mobil lain; cat dan kacanya memantulkan sirkuit di
    *  sekelilingnya; bagian karbon beranyaman. */
   const patchCar = (material: any) => {
@@ -621,6 +667,8 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
         .replace('#include <lights_fragment_begin>', `float surfLit = surfSunlight(vSurf);\nif (surfCarShade > 0.0) surfLit *= surfCarLight(vSurf + inverseTransformDirection(normal, viewMatrix) * 0.05 + surfSunDir * 0.09);\n${lightsWithShade(THREE, 'surfLit')}`)
         .replace('#include <opaque_fragment>', COAT);
       if (carbon) weaveCarbon(shader, carbon === 'mapped');
+      // Kisi, lampu, emblem, dan stiker mobil di depan tetap tajam dari jauh.
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n  diffuseColor *= texture2D(map, vMapUv, surfCrisp - 0.4);\n#endif');
     };
     copy.customProgramCacheKey = () => `surface-car-${carbon ?? ''}-${!!coat}`;
     return copy;
@@ -714,6 +762,7 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
     /** Bahan ini lapangan rumput? */
     isTurf: (material: any) => turfs.has(material),
     patchCar,
+    patchContact,
     patchGrass,
     /** at = posisi mobil pemain, heading = arah hadapnya. now = true: gambar seluruh peta saat itu juga. */
     update(dt: number, at: any, heading: number, now = false) {

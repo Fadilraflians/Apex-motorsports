@@ -667,6 +667,8 @@ a { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transpar
   .hud-place, .hud-gaps, .hud-standings, .hud-standings-tab, .hud-standings-tab em, .hud-times, .hud-minimap, .hud-shift,
   .hud-center > *, .hud-tools, .hud-tool-touch, .hud-autopilot, .hud-camera, .hud-touch > div, .hud-touch button { will-change: transform; }
   .arena-loading, .arena-panel { z-index: 2; }
+  /* Garis tak kasatmata yang berganti tiap detik memaksa tombol digambar ulang (lihat race-arena.tsx). */
+  .hud[data-beat='1'] :is(.hud-touch button, .hud-tool-touch, .hud-standings-tab, .steer-slot > *) { outline: 1px solid rgba(0, 0, 0, .005); outline-offset: -1px; }
 }
 /* Kartu HUD tanpa backdrop-filter: memburamkan kanvas WebGL tiap bingkai membuat game berat. */
 .hud-card {
