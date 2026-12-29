@@ -23,7 +23,9 @@ export type SurfaceOptions = { sunDir: any; sunColor: any; /** Terang matahari d
   /** Bahan tepi lintasan yang beraspal sama dengan jalurnya: dibuat lebih terang supaya batasnya terbaca. */
   runoff?: RegExp;
   /** Garis cat yang nama bahannya tidak menyebut garis. */
-  painted?: RegExp };
+  painted?: RegExp;
+  /** HP: perhitungan ringkas (SURF_LITE). */
+  lite?: boolean };
 
 /** Derau ubin 256x256: R butiran halus, G awan bercak, B bercak besar, A sel (kerikil/helai). */
 export function createNoise(THREE: any) {
@@ -101,8 +103,13 @@ const VERTEX = /* glsl */ `
 `;
 
 const SHADE_PARS = /* glsl */ `
-#ifndef SURF_CAR_TAPS
+// SURF_LITE (HP): hitungan yang tidak terlihat bedanya di layar kecil dilewati.
+#ifdef SURF_LITE
+#define SURF_CAR_TAPS 8
+#define SURF_SUN_NEAR 500.0
+#else
 #define SURF_CAR_TAPS 14
+#define SURF_SUN_NEAR 3600.0
 #endif
 varying vec3 vSurf;
 uniform float surfCrisp;       // geseran tingkat mipmap (negatif = lebih rinci)
@@ -159,7 +166,7 @@ float surfSunlight(vec3 p) {
   if (edge <= 0.0 || c.z >= 1.0) return 1.0;
   float t = surfTexel;
   // Jauh: satu contoh saja (sudah dihaluskan perangkat keras), dekat: empat contoh.
-  if (dot(p - cameraPosition, p - cameraPosition) > 3600.0) return mix(1.0, texture(surfSun, vec3(c.xy, c.z)), edge * surfShade);
+  if (dot(p - cameraPosition, p - cameraPosition) > SURF_SUN_NEAR) return mix(1.0, texture(surfSun, vec3(c.xy, c.z)), edge * surfShade);
   float lit = texture(surfSun, vec3(c.xy + vec2(-0.6, -1.1) * t, c.z))
             + texture(surfSun, vec3(c.xy + vec2(1.1, -0.6) * t, c.z))
             + texture(surfSun, vec3(c.xy + vec2(0.6, 1.1) * t, c.z))
@@ -207,6 +214,13 @@ const MAP = /* glsl */ `
   bool surfFloor = abs(surfWall.y) > 0.6 * length(surfWall);
   // Lantai (aspal) dilihat sangat landai: geseran penuh di sana menjadi garis-garis yang berkedip.
   vec4 surfRead = texture2D(map, vMapUv, surfFloor ? max(surfCrisp, -0.35) : surfCrisp);
+  // Lubang pagar kawat dan celah daun tidak perlu dihitung cahaya dan bayangannya.
+  #ifdef USE_ALPHATEST
+    if (surfRead.a * diffuseColor.a < 0.04) discard;
+  #elif !defined(OPAQUE)
+    if (surfRead.a * diffuseColor.a < 0.012) discard;
+  #endif
+  #if !defined(SURF_LITE) || (defined(OPAQUE) && !defined(USE_ALPHATEST))
   vec2 surfSize = vec2(textureSize(map, 0)), surfAt = vMapUv * surfSize;
   float surfZoom = 1.0 / max(max(length(dFdx(surfAt)), length(dFdy(surfAt))), 1e-4);
   if (surfZoom > 1.2 && !surfFloor) {
@@ -222,6 +236,7 @@ const MAP = /* glsl */ `
     vec4 middle = (least + most) * 0.5;
     surfRead = mix(surfRead, clamp(middle + (smoothed - middle) * 2.6, least, most), smoothstep(1.2, 2.4, surfZoom));
   }
+  #endif
   diffuseColor *= surfRead;
 }
 #endif
@@ -264,8 +279,19 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     // Tiap foto dipakai dalam dua skala dan arah supaya pengulangannya tidak terbaca.
     vec4 mid = texture2D(surfNoise, p * 0.061 + 0.37);
     vec4 wide = texture2D(surfNoise, p * 0.0071 + 0.11);
-    vec3 grit = texture2D(surfGrit, p * 0.47).rgb;
-    vec3 grit2 = texture2D(surfGrit, vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 0.131).rgb;
+    vec2 p2 = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 0.131;
+    #ifdef SURF_LITE
+      // Butiran sudah melebur rata sejauh ini.
+      vec3 grit = vec3(0.5), grit2 = vec3(0.5);
+      float seen = 1.0 - smoothstep(38.0, 60.0, away);
+      if (seen > 0.0) {
+        grit = mix(grit, texture2D(surfGrit, p * 0.47).rgb, seen);
+        grit2 = mix(grit2, texture2D(surfGrit, p2).rgb, seen);
+      }
+    #else
+      vec3 grit = texture2D(surfGrit, p * 0.47).rgb;
+      vec3 grit2 = texture2D(surfGrit, p2).rgb;
+    #endif
     float spots = texture2D(surfSpots, p * 0.047).r * 2.0;
     float near = 1.0 - smoothstep(15.0, 80.0, away);
     surfGrain = grit.r * spots;
@@ -286,11 +312,17 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     }
 
     // Rumput: warna ditarik ke hijau alami, bercak kering, helai dan bayangan kecil di antaranya.
+    #ifdef SURF_LITE
+    if (grass > 0.0) {
+    #endif
     float dry = smoothstep(0.42, 0.85, wide.g * 0.6 + mid.b * 0.5);
     vec3 blades = texture2D(surfTurf, p * 0.37).rgb * 2.0;
     vec3 turf = lum * surfTone.y * mix(vec3(0.72, 1.1, 0.34), vec3(1.2, 1.08, 0.52), dry * 0.6);
     turf *= mix(vec3(1.0), blades, 0.8) * (1.0 + (mid.g - 0.5) * 0.5 + (wide.b - 0.5) * 0.35);
     c = mix(c, mix(c, turf, 0.86), grass);
+    #ifdef SURF_LITE
+    }
+    #endif
 
     // Tanah dan tebing kemerahan ditarik ke cokelat alami; cat putih lebar (marka, kerb) tidak menyilaukan.
     float soil = (1.0 - field) * step(c.g, c.r) * step(c.b, c.g) * smoothstep(0.12, 0.25, sat) * (1.0 - smoothstep(0.5, 0.68, sat)) * (1.0 - grass);
@@ -458,6 +490,8 @@ const SLICES = 6;
 
 export function createSurface(THREE: any, renderer: any, options: SurfaceOptions) {
   const noise = createNoise(THREE);
+  if (options.lite) noise.anisotropy = 2;
+  const lite = options.lite ? '#define SURF_LITE\n' : '';
   const shading = options.shade > 0;
   const makeTarget = () => {
     const depth = new THREE.DepthTexture(shading ? SIZE : 4, shading ? SIZE : 4, THREE.UnsignedIntType);
@@ -588,6 +622,8 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
       material.userData = source.userData;
     }
     patched.set(source, material);
+    // Bahan yang bening total tidak terlihat, tapi tetap dihitung bila digambar.
+    if (material.transparent && material.opacity < 0.01) material.visible = false;
     const [r, g, b] = meanOf(source);
     const lum = Math.max(0.01, 0.2126 * r + 0.7152 * g + 0.0722 * b);
     // Aspal sungguhan memantulkan ~10% cahaya, rumput ~9%: tekstur yang terlalu terang diturunkan ke sana.
@@ -602,7 +638,7 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
     material.onBeforeCompile = (shader: any) => {
       Object.assign(shader.uniforms, own);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}`).replace('#include <project_vertex>', VERTEX);
-      shader.fragmentShader = (options.wet ? '#define SURF_WET\n' : '') + (options.night ? '#define SURF_NIGHT\n' : '') + (photos.ring ? '#define SURF_RING\n' : '') + shader.fragmentShader
+      shader.fragmentShader = lite + (options.wet ? '#define SURF_WET\n' : '') + (options.night ? '#define SURF_NIGHT\n' : '') + (photos.ring ? '#define SURF_RING\n' : '') + shader.fragmentShader
         .replace('#include <common>', PARS_FRAGMENT)
         .replace('#include <map_fragment>', MAP)
         .replace('#include <alphatest_fragment>', COLOR)
@@ -621,7 +657,7 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
     material.onBeforeCompile = (shader: any) => {
       Object.assign(shader.uniforms, uniforms, extra);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}${GRASS_PARS}`).replace('#include <begin_vertex>', GRASS_VERTEX).replace('#include <project_vertex>', VERTEX);
-      shader.fragmentShader = (photos.ring ? '#define SURF_RING\n' : '') + shader.fragmentShader
+      shader.fragmentShader = lite + (photos.ring ? '#define SURF_RING\n' : '') + shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${SHADE_PARS}\nuniform vec3 surfSunDir; uniform vec3 surfSunColor; uniform sampler2D surfRing; uniform float surfRingTurn; uniform float surfWet; varying vec3 vTurf; varying float vTip;`)
         .replace('#include <alphatest_fragment>', `diffuseColor.rgb = vTurf * mix(0.62, 1.5, vTip) * (1.0 - 0.2 * surfWet);
 float surfLit = surfSunlight(vSurf + vec3(0.0, 0.12, 0.0));
@@ -644,7 +680,7 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
     material.onBeforeCompile = (shader: any) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}`).replace('#include <project_vertex>', VERTEX);
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${SHADE_PARS}`)
+      shader.fragmentShader = lite + shader.fragmentShader.replace('#include <common>', `#include <common>\n${SHADE_PARS}`)
         .replace('#include <opaque_fragment>', `diffuseColor.a *= 0.96 - ${(0.68 * options.shade).toFixed(3)} * surfCarGround(vSurf) * surfSunlight(vSurf + vec3(0.0, surfLift, 0.0));\n#include <opaque_fragment>`);
     };
     material.customProgramCacheKey = () => `surface-contact-${options.shade}`;
@@ -661,7 +697,7 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
     copy.onBeforeCompile = (shader: any) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}`).replace('#include <project_vertex>', VERTEX);
-      shader.fragmentShader = (coat ? '#define SURF_COAT\n' : '') + shader.fragmentShader
+      shader.fragmentShader = lite + (coat ? '#define SURF_COAT\n' : '') + shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${SHADE_PARS}\n${MIRROR_PARS}`)
         .replace('#include <envmap_physical_pars_fragment>', mirrored(THREE))
         .replace('#include <lights_fragment_begin>', `float surfLit = surfSunlight(vSurf);\nif (surfCarShade > 0.0) surfLit *= surfCarLight(vSurf + inverseTransformDirection(normal, viewMatrix) * 0.05 + surfSunDir * 0.09);\n${lightsWithShade(THREE, 'surfLit')}`)

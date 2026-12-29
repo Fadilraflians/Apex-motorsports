@@ -241,7 +241,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const farDetail = createFarDetail(THREE, track);
   const scenery = await sceneryPromise;
   const arena = createArena(THREE, renderer, track, options.weather, {
-    scenery, mirror: touchDevice ? (ultra ? 128 : 96) : ultra ? 256 : 128,
+    scenery, lite: touchDevice, mirror: touchDevice ? (ultra ? 128 : 96) : ultra ? 256 : 128,
     // Shanghai: area lepas lintasan beraspal sama dengan jalurnya.
     runoff: options.trackId === 5 ? /^Prato/ : undefined,
     // Barcelona: garis putih tepi lintasannya tidak bernama garis.
@@ -527,7 +527,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let renderScale = 1;
   const grow = (dt: number) => {
     // Kira-kira 1,3 piksel pada resolusi yang sedang dipakai.
-    farDetail.update(camera.position, dt, Math.max(ultra ? 0.0005 : 0.0008, 1.55 / (renderer.domElement.height * Math.min(2, renderScale))));
+    farDetail.update(camera.position, dt, Math.max(ultra ? 0.0005 : 0.0008, (touchDevice ? 2.2 : 1.55) / (renderer.domElement.height * Math.min(2, renderScale))));
     const at = player.body.group.position, reach = touchDevice ? 17 : 24;
     grass?.update(dt, at.x + Math.sin(player.heading) * reach, at.y, at.z + Math.cos(player.heading) * reach);
   };
@@ -2118,6 +2118,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Rem darurat bertahap: bayangan celah, rumput 3D, pantulan dibekukan, bayangan mobil.
   let slowAtFloor = 0;
   let extras = 4;
+  const fullShading = film.shading;
   const dropExtras = () => {
     slowAtFloor = 0;
     extras--;
@@ -2132,13 +2133,48 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let upBlock = 0;
   let backoff = 2;
   let probing = false;
-  // Mode Daya Rendah iPhone mengunci semua halaman di 30 bingkai per detik walau GPU-nya longgar. Bila bingkai tetap rapi
-  // 1/30 detik di resolusi terendah, itulah iramanya: resolusi dinaikkan lagi selama irama itu bertahan.
+  // Mode Daya Rendah iPhone mengunci semua halaman di 30 bingkai per detik walau GPU-nya longgar. Dari jarak antar bingkai
+  // saja itu tidak bisa dibedakan dari GPU yang kewalahan, jadi bila bingkai rapi 1/30 detik, beberapa bingkai tidak digambar
+  // (gambar terakhir tetap di layar): kalau iramanya tetap 1/30, memang dikunci dan resolusi dinaikkan lagi.
   let locked = false;
   let onBeat = 0;
+  let idle = 0; // sisa bingkai uji tanpa gambar
+  let idleBeats = 0;
+  let sinceCheck = 0;
+  let nextCheck = 0; // detik sampai uji berikutnya boleh dilakukan
+  // HP mengejar 60 bingkai: di bawah 54 sudah dianggap lambat. Urutannya bayangan celah, lalu resolusi terendah yang kedua,
+  // baru rumput 3D dan pantulan.
+  const slowest = touchDevice ? 1 / 54 : 1 / 32;
+  let floor = minScale;
+  const lastFloor = touchDevice ? Math.min(minScale, Math.max(0.36, 1.1 / pixelRatio)) : minScale;
+  // Ternyata bukan GPU yang lambat: semua yang sempat dimatikan dinyalakan lagi.
+  const restoreExtras = () => {
+    if (extras < 4) {
+      extras = 4;
+      film.shading = fullShading;
+      if (grass) grass.mesh.visible = true;
+    }
+    floor = minScale;
+    slowAtFloor = 0;
+    upBlock = 0;
+    backoff = 2;
+  };
   const adaptResolution = (frameTime: number) => {
     if (document.hidden || paused || !scalable) return;
     upBlock -= frameTime;
+    sinceCheck += frameTime;
+    if (idle > 0) {
+      // Dua bingkai pertama masih menunggu GPU menyelesaikan gambar sebelumnya.
+      if (--idle < 5 && Math.abs(frameTime - 1 / 30) < 0.008) idleBeats++;
+      if (idle === 0) {
+        locked = idleBeats >= 4;
+        // Uji terasa sebagai jeda sangat singkat: kalau ternyata GPU-nya yang lambat, jangan sering diulang.
+        nextCheck = locked ? 45 : 240;
+        if (locked) restoreExtras();
+        perfTime = perfFrames = onBeat = 0;
+      }
+      return;
+    }
     if (holdScale > 0) {
       holdScale -= frameTime;
       return;
@@ -2146,28 +2182,41 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     // Satu bingkai yang sangat lama (tab berpindah, GC) tidak mewakili kecepatan biasa.
     perfTime += Math.min(frameTime, 0.05);
     perfFrames++;
-    if (Math.abs(frameTime - 1 / 30) < 0.004) onBeat++;
+    if (Math.abs(frameTime - 1 / 30) < 0.008) onBeat++;
     if (perfTime < 0.5) return;
     const average = perfTime / perfFrames;
-    const steady = onBeat / perfFrames > 0.85;
+    const steady = onBeat / perfFrames > 0.85 && Math.abs(average - 1 / 30) < 0.002;
     onBeat = 0;
-    if (steady && renderScale <= minScale + 0.001) locked = true;
-    else if (average < 1 / 40) locked = false;
+    if (average < 1 / 40) locked = false;
     perfTime = 0;
     perfFrames = 0;
+    if (steady && !locked && sinceCheck >= nextCheck) {
+      sinceCheck = 0;
+      idle = 7;
+      idleBeats = 0;
+      return;
+    }
     if (average > (locked ? 1 / 28 : 1 / 55)) {
       goodWindows = 0;
       if (probing) {
-        backoff = Math.min(30, backoff * 2);
+        // HP: tiap percobaan yang gagal terasa sebagai sentakan, jadi cepat berhenti mencoba.
+        backoff = Math.min(touchDevice ? 300 : 30, backoff * (touchDevice ? 5 : 2));
         upBlock = backoff;
       }
       probing = false;
-      if (renderScale <= minScale + 0.001) {
-        // Sedikit di bawah 60 tidak apa-apa; yang dihindari adalah balapan yang benar-benar tersendat.
-        slowAtFloor = average > 1 / 32 ? slowAtFloor + 1 : 0;
-        if (slowAtFloor >= 8 && (extras > 1 || (extras > 0 && average > 1 / 24))) dropExtras();
+      if (renderScale <= floor + 0.001) {
+        // Laptop: sedikit di bawah 60 tidak apa-apa; yang dihindari adalah balapan yang benar-benar tersendat.
+        slowAtFloor = average > (locked ? 1 / 28 : slowest) ? slowAtFloor + 1 : 0;
+        if (slowAtFloor >= (touchDevice ? 3 : 8)) {
+          if (extras === 4 || floor === lastFloor) {
+            if (extras > 1 || (extras > 0 && average > 1 / 24)) dropExtras();
+          } else {
+            floor = lastFloor;
+            slowAtFloor = 0;
+          }
+        }
       } else slowAtFloor = 0;
-      renderScale = Math.max(minScale, renderScale - (renderScale > 1 ? 0.2 : average > 1 / 40 ? 0.1 : 0.05));
+      renderScale = Math.max(floor, renderScale - (renderScale > 1 ? 0.2 : average > 1 / 40 ? 0.1 : 0.05));
     } else if (locked ? steady : average < 1 / 58) {
       probing = false;
       if (++goodWindows >= (backoff > 2 ? 4 : 2) && upBlock <= 0 && renderScale < maxScale()) {
@@ -2219,7 +2268,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         film.lensTime.value += dt;
       }
     }
-    draw();
+    if (idle === 0) draw();
     // Layar (React) dan peta kecil diperbarui bergantian di bingkai berbeda, tidak menumpuk di satu bingkai.
     sinceHud += dt;
     sinceMap += dt;
