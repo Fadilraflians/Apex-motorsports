@@ -2115,6 +2115,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const film = createFilm(THREE, renderer, {
     rainy, night: arena.night, grade: arena.grade,
     shadeTaps: touchDevice ? (ultra ? 8 : 6) : rich ? 16 : ultra ? 12 : 8, rays: rich, room: rich ? (ultra ? 2 : 1.5) : 1,
+    // Grafis bawaan laptop: terlalu berat. HP: pikselnya sudah sangat rapat dan memorinya terbatas.
+    samples: rich ? 4 : 0,
     sunDir: arena.glare.dir, sunColor: arena.glare.color, sunPower: arena.glare.power,
   });
   const draw = () => {
@@ -2203,7 +2205,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // kanvas (lihat draw), jadi bisa sering dan halus tanpa satu bingkai pun tersendat. Naik dicoba pelan;
   // bila percobaan naik ternyata membuat lambat, skala turun lagi dan percobaan berikutnya ditunda lebih lama.
   // HP: ketajaman didahulukan. Paling rendah 2 piksel per piksel CSS (Ultra 2,4); bila masih berat, efek kecil yang dikurangi.
-  const minScale = touchDevice ? Math.min(1, (ultra ? 2.4 : 2) / pixelRatio) : 0.7;
+  const minScale = touchDevice ? Math.min(1, (ultra ? 2.4 : 2) / pixelRatio) : rich ? 1 : 0.7;
   // Di GPU kuat adegan digambar lebih besar dari layar: Standar sampai 1,5x, Ultra sampai 8K (7680 piksel).
   const maxScale = () => {
     const { width } = renderer.domElement;
@@ -2213,6 +2215,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   };
   // HP mulai sedikit di bawah penuh lalu naik sendiri bila GPU sanggup: awal balapan tidak tersendat.
   if (touchDevice && pixelRatio > 1.25) renderScale = Math.max(minScale, Math.min(1, 2.6 / pixelRatio));
+  // GPU kuat langsung digambar lebih besar dari layar: mobil di depan yang hanya puluhan piksel ikut tajam sejak awal.
+  if (rich) renderScale = Math.min(1.5, maxScale());
   // Rem darurat bertahap: bayangan celah, rumput 3D, pantulan dibekukan, bayangan mobil.
   let slowAtFloor = 0;
   let extras = 4;

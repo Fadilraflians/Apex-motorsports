@@ -201,6 +201,7 @@ export type FilmOptions = {
   /** Contoh teduh sekitar; 0 = dimatikan. */ shadeTaps: number;
   /** Berkas cahaya matahari di sela pohon dan bangunan (laptop dengan GPU kuat). */ rays?: boolean;
   /** Ruang supersampling yang disiapkan sejak awal, supaya tidak dialokasikan ulang di tengah balapan. */ room?: number;
+  /** Contoh tepi per piksel (MSAA): mobil di depan hanya puluhan piksel, tanpa ini lampu, sirip, dan sayapnya pecah. */ samples?: number;
   sunDir: any; sunColor: any; sunPower: number;
 };
 
@@ -208,6 +209,7 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
   const needsDepth = options.shadeTaps > 0 || options.sunPower > 0;
   const small = (w: number, h: number) => new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   let main: any = null, mid: any = null, shade: any = null, calm: any = null, glows: any[] = [];
+  let drawn = 0; // contoh tepi pada tekstur yang sekarang
   let room = options.room ?? 1; // ukuran tekstur adegan terhadap kanvas
 
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
@@ -243,10 +245,11 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     main = mid = shade = calm = null;
     glows = [];
   };
-  const make = (wide: number, tall: number) => {
+  const make = (wide: number, tall: number, samples: number) => {
     free();
     const width = Math.ceil(wide * room), height = Math.ceil(tall * room);
-    main = new THREE.WebGLRenderTarget(width, height, { generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    drawn = samples;
+    main = new THREE.WebGLRenderTarget(width, height, { samples, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     // Digambar seperti ke kanvas: tone mapping dan sRGB dihitung di bahan, jadi programnya sama dan warnanya tidak berubah.
     main.texture.colorSpace = THREE.SRGBColorSpace;
     main.texture.internalFormat = 'RGBA8';
@@ -276,13 +279,15 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     lens: show.lens, lensTime: show.lensTime,
     /** Dimatikan bila GPU tidak sanggup. */
     shading: options.shadeTaps > 0,
+    /** Boleh dikurangi bila GPU tidak sanggup. */
+    samples: Math.min(options.samples ?? 0, renderer.capabilities.maxSamples),
     render(scene: any, camera: any, scale: number) {
       const canvas = renderer.domElement;
       // Ruang supersampling disiapkan sekali jalan per tingkat (1x, 1,5x, 2x, 4x), bukan tiap skala naik sedikit.
       const need = scale <= 1 ? 1 : scale <= 1.5 ? 1.5 : scale <= 2 ? 2 : 4;
-      if (!main || mid.width !== canvas.width || mid.height !== canvas.height || need > room) {
+      if (!main || mid.width !== canvas.width || mid.height !== canvas.height || need > room || drawn !== this.samples) {
         room = Math.max(room, need);
-        make(canvas.width, canvas.height);
+        make(canvas.width, canvas.height, this.samples);
       }
       const width = Math.max(2, Math.floor(canvas.width * scale)), height = Math.max(2, Math.floor(canvas.height * scale));
       main.viewport.set(0, 0, width, height);
