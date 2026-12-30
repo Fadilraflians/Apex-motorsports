@@ -414,7 +414,17 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     vec2 at2 = side.y > 0.6 ? vSurf.xz : side.x > side.z ? vSurf.zy : vSurf.xy;
     float grain = texture2D(surfGrit, at2 * 0.83).r * 2.0;
     float vivid = side.y > 0.6 ? 0.0 : smoothstep(0.2, 0.5, (hi - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b)) / (hi + 0.03));
-    c *= mix(1.0, grain, near2 * mix(0.34, 0.1, vivid) * (1.0 - surfTar) * (1.0 - surfLawn));
+    float worn = (1.0 - surfTar) * (1.0 - surfLawn);
+    c *= mix(1.0, grain, near2 * mix(0.42, 0.1, vivid) * worn);
+    #ifdef SURF_RICH
+      // Dari dekat sekali: pori cat dan beton, dua kali lebih halus, dan cat yang terkelupas mengikuti pori itu.
+      float close2 = (1.0 - smoothstep(7.0, 24.0, length(vSurf - cameraPosition))) * worn * (1.0 - vivid);
+      if (close2 > 0.0) {
+        float pore = texture2D(surfGrit, vec2(at2.x * 0.6 + at2.y * 0.8, at2.y * 0.6 - at2.x * 0.8) * 2.3).r * 2.0;
+        c *= mix(1.0, pore, close2 * 0.5);
+        c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))) * 0.7, close2 * 0.55 * (1.0 - smoothstep(0.4, 0.72, grain * 0.5 + pore * 0.5)));
+      }
+    #endif
   }
   #endif
   #ifdef USE_ALPHATEST

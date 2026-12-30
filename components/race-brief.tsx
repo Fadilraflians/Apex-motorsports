@@ -58,6 +58,16 @@ export default function RaceBrief() {
       {/* Panel pengaturan: dibaca dari atas ke bawah, diakhiri tombol mulai. */}
       <aside className="race-panel" aria-label="Atur balapan">
         <div className="race-panel-body">
+          {savingGpu && (
+            <div className="gpu-notice" role="note">
+              <b>Gambar belum setajam seharusnya</b>
+              <p>Browser ini masih memakai grafis hemat daya. Bila laptopmu punya NVIDIA atau AMD:</p>
+              <ol>
+                <li>Setelan Windows, Sistem, Layar, Grafis: pilih browser ini, lalu Performa tinggi.</li>
+                <li>Ketik chrome://restart di bilah alamat, lalu Enter.</li>
+              </ol>
+            </div>
+          )}
         <div className="race-circuit">
           <div className="race-circuit-map"><TrackMap trackId={track.id} animate /></div>
           <div className="race-circuit-text">
@@ -120,7 +130,6 @@ export default function RaceBrief() {
             <button aria-pressed={graphics === 'ULTRA'} onClick={() => update({ graphics: 'ULTRA' })}>Ultra</button>
           </div>
           <p className="race-option-note">{graphics === 'ULTRA' ? 'Digambar sampai 8K lalu dirapatkan, dengan pantulan lebih tajam. Butuh GPU kuat.' : 'Ringan dan lancar di semua perangkat.'}</p>
-          {savingGpu && <p className="race-option-note gpu-hint">Browser ini memakai kartu grafis hemat daya. Bila laptopmu punya NVIDIA atau AMD: Setelan Windows, Sistem, Layar, Grafis, pilih browser ini, Performa tinggi, lalu buka ulang browser.</p>}
         </div>
 
         <div className="race-option">

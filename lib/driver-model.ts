@@ -14,7 +14,7 @@ export type Wheel = { c: number[]; grip: number[][]; tilt: number;
   /** Setir bawaan model yang disembunyikan karena diganti setir buatan. */ own?: { c: number[]; tilt: number; half: number; top: number; bottom: number; front?: number };
   /** Kabin tanpa dasbor: dibuatkan juga, supaya setir tidak melayang. Ruang kursi: tepi depan-atas (y, z), setengah lebar. */ dash?: { y: number; z: number; half: number } };
 /** Kursi per mobil dalam ruang mobil yang dipusatkan: roda di y=0, sisi terpanjang 4, depan +z. */
-export type Seat = { x: number; y: number; z: number; s: number; wheel?: Wheel; /** Titik mata kamera POV: jalan di depan terlihat, tidak tertutup atap atau dasbor. */ eye?: [number, number, number]; /** false = kaki tidak digambar: di F1 kakinya tersembunyi di dalam hidung mobil. */ legs?: boolean };
+export type Seat = { x: number; y: number; z: number; s: number; wheel?: Wheel; /** Titik mata kamera POV: jalan di depan terlihat, tidak tertutup atap atau dasbor. */ eye?: [number, number, number]; /** false = kaki tidak digambar: di F1 kakinya tersembunyi di dalam hidung mobil. */ legs?: boolean; /** Kokpit lebih sempit dari lengan driver. */ snug?: boolean };
 type Kit = { scene: any; hip: number[]; arms: Record<'left' | 'right', ArmJoints>; seats: Record<string, Seat> };
 
 /** Sumbu putar setir (ruang kursi, menunjuk ke depan menjauhi driver); tilt = puncak setir condong ke depan (derajat). */
@@ -31,7 +31,7 @@ export function loadDriverKit(): Promise<Kit> {
   kit ??= Promise.all([
     import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync('/models/race-driver-seated.glb?v=1')),
     fetch('/models/race-driver-seated.json?v=3').then(r => r.json()),
-    fetch('/models/driver-seats.json?v=13').then(r => r.json()),
+    fetch('/models/driver-seats.json?v=14').then(r => r.json()),
   ]).then(([gltf, meta, seats]) => {
     // Kain baju balap dan sarung tangan tidak mengilap seperti plastik.
     gltf.scene.traverse((part: any) => {
@@ -149,6 +149,7 @@ export async function createDriverModel(THREE: any, driver: Driver) {
   let wheel: Wheel | null = null;
   let turned = 0;
   let sight: number[] | null = null;
+  let snug = false;
   const placement = { scale: new THREE.Vector3(1, 1, 1), offset: new THREE.Vector3() };
   const hold = () => grips.forEach(arm => arm?.(wheel ? placement : null, wheel ?? undefined, turned));
 
@@ -172,6 +173,7 @@ export async function createDriverModel(THREE: any, driver: Driver) {
     turned = 0;
     hold();
     sight = place.eye?.map(n => n * unit) ?? null;
+    snug = place.snug === true;
     legs.forEach((part: any) => { part.visible = place.legs !== false; });
     if (mount) object.remove(mount);
     mount = null;
@@ -208,7 +210,21 @@ export async function createDriverModel(THREE: any, driver: Driver) {
   };
   const head = [...HEAD_PARTS.map(name => object.getObjectByName(name)), object.getObjectByName('ponytail')].filter(Boolean);
   /** Kamera POV: kepala tidak digambar, badan dan tangan di setir tetap terlihat. */
-  const setPov = (on: boolean) => head.forEach((part: any) => { part.visible = !on; });
+  const setPov = (on: boolean) => {
+    head.forEach((part: any) => { part.visible = !on; });
+    // Kokpit sempit: lengan atas menembus dindingnya dan tampak terpotong di siku. Dilihat dari kursi, baju digambar di atas
+    // dinding itu. Dipasang per mesh, karena bahannya bisa dipakai driver mobil lain juga.
+    if (!snug) return;
+    object.traverse((part: any) => {
+      if (!part.isMesh || Array.isArray(part.material) || !/DriverSuit/.test(part.material.name)) return;
+      part.onBeforeRender = on ? (_: any, __: any, ___: any, ____: any, material: any) => {
+        material.polygonOffset = true;
+        material.polygonOffsetFactor = 0;
+        material.polygonOffsetUnits = -1.5e6;
+      } : () => {};
+      part.onAfterRender = on ? (_: any, __: any, ___: any, ____: any, material: any) => { material.polygonOffset = false; } : () => {};
+    });
+  };
   /** Titik mata dalam koordinat induk model (mis. grup mobil), setelah seat(). */
   const eye = (target: any) => {
     if (sight) return target.set(sight[0], sight[1], sight[2]);

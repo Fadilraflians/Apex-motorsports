@@ -11,6 +11,7 @@ import { createArena, createStartLights, installFilm, lookFor, lookName, prepare
 import { createAudio, type ImpactKind } from './audio';
 import { contactShade, createCarShadows, loadSilhouette } from './car-shadows';
 import { createDashboard } from './dashboard';
+import { createMirrors, type Mirrors } from './mirrors';
 import { createEffects } from './effects';
 import { createFarDetail } from './far-detail';
 import { createFilm } from './film';
@@ -278,6 +279,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Matahari menjatuhkan bayangan mobil sungguhan ke aspal, kerb, rumput, dan mobil lain (lib/race/car-shadows.ts).
   let carShadows: ReturnType<typeof createCarShadows> | null = null;
   let dashboard: ReturnType<typeof createDashboard> | null = null;
+  let mirrors: Mirrors | null = null;
   let safety: ReturnType<typeof createSafetyCar> | null = null;
   let raceGroups: any[] = [];
   let raceShadows: any[] = [];
@@ -306,6 +308,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     clearJoined();
     carShadows?.dispose();
     dashboard?.dispose();
+    mirrors?.dispose();
     safety?.dispose();
     raceModels.forEach(model => model.dispose());
     shadowTexture?.dispose();
@@ -460,7 +463,12 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         });
       }
       const eyes = playerDriverModel.eye(new THREE.Vector3());
-      dashboard = createDashboard(THREE, group, eyes, wheel, rim ?? group.getObjectByName('steering-wheel') ?? null, solid, bodies[bodies.length - 1].length / 4);
+      const unit = bodies[bodies.length - 1].length / 4;
+      dashboard = createDashboard(THREE, group, eyes, wheel, rim ?? group.getObjectByName('steering-wheel') ?? null, solid, unit);
+      // Kaca spion memperlihatkan jalan dan mobil di belakang.
+      mirrors = createMirrors(THREE, renderer, world.scene, group, {
+        file, unit, eye: eyes, solid, width: rich ? 1024 : touchDevice ? 640 : 512, hide: () => [grass?.mesh],
+      });
     }
   }
   const silhouettes = await silhouettesPromise;
@@ -1379,6 +1387,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Arah pandang POV di ruang mobil: lurus ke depan, sedikit menunduk ke jalan.
   const POV_LOOK = new THREE.Vector3(0, -0.4, 10);
   let pov = false;
+  let sinceRear = 99; // bingkai sejak kaca spion terakhir digambar
   const setNear = (near: number) => {
     if (camera.near === near) return;
     camera.near = near;
@@ -1434,6 +1443,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       if (povNow !== pov) {
         playerDriverModel!.setPov(povNow);
         dashboard?.show(povNow);
+        mirrors?.show(povNow);
+        sinceRear = 99;
         // Cahaya kabin: interior yang teduh tetap terbaca dari kursi pengemudi.
         arena.surface.uniforms.surfCabin.value = povNow ? 1 : 0;
         povGlass.forEach(({ part, normal, clear }) => { part.material = povNow ? clear : normal; });
@@ -1503,7 +1514,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       group.localToWorld(eye);
       group.localToWorld(look);
       up.set(0, 1, 0).applyQuaternion(group.quaternion);
-      fov = 72 + speed * 8;
+      // Cukup lebar supaya kedua kaca spion masuk layar (mobil formula dan prototipe).
+      fov = Math.max(72 + speed * 8, Math.min(83, (Math.atan((mirrors?.reach ?? 0) / camera.aspect) * 360) / Math.PI));
     } else if (cameraMode === POV) {
       const h = player.body.height;
       eye.set(car.x + sin * 0.22, car.y + h * 0.76, car.z + cos * 0.22);
@@ -2177,7 +2189,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Unggah semua tekstur dan kompilasi shader sekarang, bukan saat pertama terlihat di tengah balapan (penyebab tersendat).
   options.onProgress('Menyiapkan grafis', 94);
   // Filter anisotropik: aspal, kerb, dan marka di kejauhan tetap tajam dari sudut pandang rendah kamera balap.
-  const anisotropy = Math.min(rich ? 16 : touchDevice ? 8 : 4, renderer.capabilities.getMaxAnisotropy());
+  const anisotropy = Math.min(rich ? 16 : 8, renderer.capabilities.getMaxAnisotropy());
   world.scene.traverse((object: any) => {
     for (const material of [object.material].flat()) {
       if (!material) continue;
@@ -2222,6 +2234,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     gl.getError();
     renderScale = 0.9;
     draw();
+    mirrors?.render();
     renderScale = 1;
     renderer.debug.onShaderError = report;
     if (refused || gl.getError() !== gl.NO_ERROR) {
@@ -2245,7 +2258,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // kanvas (lihat draw), jadi bisa sering dan halus tanpa satu bingkai pun tersendat. Naik dicoba pelan;
   // bila percobaan naik ternyata membuat lambat, skala turun lagi dan percobaan berikutnya ditunda lebih lama.
   // HP: ketajaman didahulukan. Paling rendah 2 piksel per piksel CSS (Ultra 2,4); bila masih berat, efek kecil yang dikurangi.
-  const minScale = touchDevice ? Math.min(1, (ultra ? 2.4 : 2) / pixelRatio) : rich ? 1 : 0.6;
+  // Grafis bawaan laptop: di bawah 0,85 gambarnya kabur dan bergerigi, padahal tidak lebih lancar (bebannya bukan di piksel).
+  const minScale = touchDevice ? Math.min(1, (ultra ? 2.4 : 2) / pixelRatio) : rich ? 1 : 0.85;
   // Di GPU kuat adegan digambar lebih besar dari layar: Standar sampai 1,5x, Ultra sampai 8K (7680 piksel).
   const maxScale = () => {
     const { width } = renderer.domElement;
@@ -2257,7 +2271,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   if (touchDevice && pixelRatio > 1.25) renderScale = Math.max(minScale, Math.min(1, 2.6 / pixelRatio));
   // GPU kuat langsung digambar lebih besar dari layar: mobil di depan yang hanya puluhan piksel ikut tajam sejak awal.
   if (rich) renderScale = Math.min(1.5, maxScale());
-  if (weak) renderScale = 0.75;
   // Rem darurat bertahap: bayangan celah, rumput 3D, pantulan dibekukan, bayangan mobil.
   let slowAtFloor = 0;
   let extras = 4;
@@ -2442,7 +2455,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         film.lensTime.value += dt;
       }
     }
-    if (idle === 0) draw();
+    if (idle === 0) {
+      draw();
+      // Kaca spion bergantian dengan bingkai yang memperbarui pantulan bodi, supaya bebannya tidak menumpuk.
+      if (mirrors?.on && ++sinceRear >= (rich ? 2 : touchDevice ? 3 : 4) && (sinceMirror > 0 || sinceRear > 5)) {
+        sinceRear = 0;
+        mirrors.render();
+      }
+    }
     // Layar (React) dan peta kecil diperbarui bergantian di bingkai berbeda, tidak menumpuk di satu bingkai.
     sinceHud += dt;
     sinceMap += dt;
