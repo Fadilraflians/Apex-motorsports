@@ -175,7 +175,7 @@ const PHOTO_FRAGMENT = /* glsl */ `
     gl_FragColor = vec4(col, 1.0);
   }`;
 
-export type ArenaOptions = { scenery: Scenery; /** Sisi kubus pantulan (piksel). */ mirror: number; /** Lihat SurfaceOptions. */ verge?: Verge; vergeMap?: VergeMap | null; lite?: boolean; rich?: boolean };
+export type ArenaOptions = { scenery: Scenery; /** Sisi kubus pantulan (piksel). */ mirror: number; /** Lihat SurfaceOptions. */ verge?: Verge; vergeMap?: VergeMap | null; lite?: boolean; rich?: boolean; plus?: boolean; shadowSize?: number };
 
 export function createArena(THREE: any, renderer: any, track: any, weather: string, options: ArenaOptions) {
   const look = lookFor(weather);
@@ -201,7 +201,7 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
   const turn = photo ? photo.sun[0] / 360 + 0.5 - Math.atan2(sunDir.z, sunDir.x) / (Math.PI * 2) : 0;
 
   /* Permukaan: aspal, rumput, basah, dan bayangan matahari. */
-  const surface: Surface = createSurface(THREE, renderer, { sunDir, sunColor: new THREE.Color(look.sun), shine: look.sunIntensity * look.glow, skyColor: horizon, wet: look.rain, night, shade: look.shade, verge: options.verge, vergeMap: options.vergeMap, lite: options.lite, rich: options.rich,
+  const surface: Surface = createSurface(THREE, renderer, { sunDir, sunColor: new THREE.Color(look.sun), shine: look.sunIntensity * look.glow, skyColor: horizon, wet: look.rain, night, shade: look.shade, verge: options.verge, vergeMap: options.vergeMap, lite: options.lite, rich: options.rich, plus: options.plus, shadowSize: options.shadowSize,
     photos: { ...options.scenery, ring: photo?.ring ?? null, ringTurn: turn },
   });
   surface.patchTrack(track);

@@ -27,7 +27,9 @@ export type SurfaceOptions = { sunDir: any; sunColor: any; /** Terang matahari d
   /** HP: perhitungan ringkas (SURF_LITE). */
   lite?: boolean;
   /** Laptop/PC dengan GPU kuat: bayangan lebih rinci dan aspal berbutir halus dari dekat (SURF_RICH). */
-  rich?: boolean };
+  rich?: boolean;
+  /** HP dengan grafis Ultra: hitungan ringkas ditambah rincian dekat (SURF_PLUS), kuatnya diatur surfFine saat balapan. */
+  plus?: boolean; /** Sisi peta bayangan sirkuit (piksel). */ shadowSize?: number };
 
 /** Derau ubin 256x256: R butiran halus, G awan bercak, B bercak besar, A sel (kerikil/helai). */
 export function createNoise(THREE: any) {
@@ -107,8 +109,14 @@ const VERTEX = /* glsl */ `
 const SHADE_PARS = /* glsl */ `
 // SURF_LITE (HP): hitungan yang tidak terlihat bedanya di layar kecil dilewati.
 #ifdef SURF_LITE
+#ifdef SURF_PLUS
+uniform float surfFine;        // 2 = semua rincian, 1 = tanpa bayangan halus, 0 = seperti Standar
+#define SURF_CAR_TAPS 12
+#define SURF_SUN_NEAR (surfFine > 1.5 ? 4900.0 : 500.0)
+#else
 #define SURF_CAR_TAPS 8
 #define SURF_SUN_NEAR 500.0
+#endif
 #elif defined(SURF_RICH)
 #define SURF_CAR_TAPS 24
 #define SURF_SUN_NEAR 16900.0
@@ -181,6 +189,17 @@ float surfSunlight(vec3 p) {
     }
     return mix(1.0, soft / 9.0, edge * surfShade);
   #else
+  #ifdef SURF_PLUS
+    // Di sekitar mobil: tepi bayangan daun dan pagar dihaluskan dengan delapan contoh.
+    if (surfFine > 1.5 && dot(p - cameraPosition, p - cameraPosition) < 900.0) {
+      float soft = 0.0;
+      for (int i = 0; i < 8; i++) {
+        float a = float(i) * 2.3999632 + 0.4;
+        soft += textureLod(surfSun, vec3(c.xy + vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / 8.0) * 1.7 * t, c.z), 0.0);
+      }
+      return mix(1.0, soft / 8.0, edge * surfShade);
+    }
+  #endif
   float lit = texture(surfSun, vec3(c.xy + vec2(-0.6, -1.1) * t, c.z))
             + texture(surfSun, vec3(c.xy + vec2(1.1, -0.6) * t, c.z))
             + texture(surfSun, vec3(c.xy + vec2(0.6, 1.1) * t, c.z))
@@ -193,6 +212,12 @@ float surfSunlight(vec3 p) {
 const PARS_FRAGMENT = /* glsl */ `
 #include <common>
 ${SHADE_PARS}
+// Batu kecil aspal dan pori kerb dari dekat: 0..1.
+#if defined(SURF_RICH)
+#define SURF_STONES 1.0
+#elif defined(SURF_PLUS)
+#define SURF_STONES min(surfFine, 1.0)
+#endif
 uniform sampler2D surfNoise;
 uniform sampler2D surfGrit;    // R butiran aspal, G/B kemiringannya
 uniform sampler2D surfSpots;   // noda dan bekas ban
@@ -326,10 +351,10 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
       vec3 grit = texture2D(surfGrit, p * 0.47).rgb;
       vec3 grit2 = texture2D(surfGrit, p2).rgb;
     #endif
-    #ifdef SURF_RICH
+    #ifdef SURF_STONES
       // Dari dekat batu-batu kecil aspalnya terlihat sendiri-sendiri.
       vec3 stones = vec3(0.5);
-      float fine = 1.0 - smoothstep(14.0, 34.0, away);
+      float fine = (1.0 - smoothstep(14.0, 34.0, away)) * SURF_STONES;
       if (fine > 0.0) stones = mix(stones, texture2D(surfGrit, vec2(p.x * 0.6 + p.y * 0.8, p.y * 0.6 - p.x * 0.8) * 1.45).rgb, fine);
     #endif
     float spots = texture2D(surfSpots, p * 0.047).r * 2.0;
@@ -339,7 +364,7 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     // Aspal: agregat, noda dan tambalan, bercak besar. Kontras kasar tekstur bawaan diredam.
     float road = surfTone.x * mix(1.0, grit.r * 2.0, 0.62) * mix(1.0, grit2.r * 2.0, 0.34) * mix(1.0, spots, 0.42) * (1.0 + (mid.g - 0.5) * 0.2 + (wide.b - 0.5) * 0.3);
     vec3 tar = mix(vec3(lum), c, 0.5) * mix(1.0, surfTone.z / max(lum, 0.02), 0.3 + 0.35 * near) * road * vec3(1.02, 1.0, 0.965);
-    #ifdef SURF_RICH
+    #ifdef SURF_STONES
       tar *= mix(1.0, stones.r * 2.0, 0.5);
     #endif
 
@@ -400,7 +425,7 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
       }
     #else
       surfBump = ((grit.gb - 0.5) * 1.1 + (grit2.gb - 0.5) * 0.5) * surfTar;
-      #ifdef SURF_RICH
+      #ifdef SURF_STONES
         surfBump += (stones.gb - 0.5) * 0.9 * surfTar;
       #endif
     #endif
@@ -412,13 +437,19 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     float near2 = 1.0 - smoothstep(12.0, 55.0, length(vSurf - cameraPosition));
     vec3 side = abs(surfFace);
     vec2 at2 = side.y > 0.6 ? vSurf.xz : side.x > side.z ? vSurf.zy : vSurf.xy;
+    #ifdef SURF_PLUS
+    // Aspal, rumput, dan yang jauh tidak memakai serat ini.
+    float grain = 1.0;
+    if (near2 * (1.0 - surfTar) * (1.0 - surfLawn) > 0.004) grain = texture2D(surfGrit, at2 * 0.83).r * 2.0;
+    #else
     float grain = texture2D(surfGrit, at2 * 0.83).r * 2.0;
+    #endif
     float vivid = side.y > 0.6 ? 0.0 : smoothstep(0.2, 0.5, (hi - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b)) / (hi + 0.03));
     float worn = (1.0 - surfTar) * (1.0 - surfLawn);
     c *= mix(1.0, grain, near2 * mix(0.42, 0.1, vivid) * worn);
-    #ifdef SURF_RICH
+    #ifdef SURF_STONES
       // Dari dekat sekali: pori cat dan beton, dua kali lebih halus, dan cat yang terkelupas mengikuti pori itu.
-      float close2 = (1.0 - smoothstep(7.0, 24.0, length(vSurf - cameraPosition))) * worn * (1.0 - vivid);
+      float close2 = (1.0 - smoothstep(7.0, 24.0, length(vSurf - cameraPosition))) * worn * (1.0 - vivid) * SURF_STONES;
       if (close2 > 0.0) {
         float pore = texture2D(surfGrit, vec2(at2.x * 0.6 + at2.y * 0.8, at2.y * 0.6 - at2.x * 0.8) * 2.3).r * 2.0;
         c *= mix(1.0, pore, close2 * 0.5);
@@ -568,9 +599,9 @@ const SLICES = 6;
 
 export function createSurface(THREE: any, renderer: any, options: SurfaceOptions) {
   const noise = createNoise(THREE);
-  const lite = options.lite ? '#define SURF_LITE\n' : options.rich ? '#define SURF_RICH\n' : '';
+  const lite = options.lite ? `#define SURF_LITE\n${options.plus ? '#define SURF_PLUS\n' : ''}` : options.rich ? '#define SURF_RICH\n' : '';
   /** Sisi peta bayangan sirkuit (piksel). */
-  const SIZE = options.rich ? 4096 : 2048;
+  const SIZE = options.shadowSize ?? (options.rich ? 4096 : 2048);
   const shading = options.shade > 0;
   const makeTarget = () => {
     const depth = new THREE.DepthTexture(shading ? SIZE : 4, shading ? SIZE : 4, THREE.UnsignedIntType);
@@ -593,6 +624,7 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
 
   const uniforms: Record<string, Uniform> = {
     surfCrisp: { value: 0 },
+    surfFine: { value: 2 },
     surfEdge: { value: options.vergeMap?.texture ?? flat },
     surfEdgeAt: { value: options.vergeMap?.frame ?? new THREE.Vector4() },
     surfGrit: { value: photos.tar ?? flat },

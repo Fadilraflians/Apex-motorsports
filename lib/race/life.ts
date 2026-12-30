@@ -168,6 +168,7 @@ vec3 lifeShirt( float k ) {
 
 export function createLife(THREE: any, scene: any, course: Course, kit: LifeKit, options: { most: number; reach: number; flags: number; rain: boolean; night: boolean; dusk: boolean; smooth: boolean }) {
   const parts: any[] = [];
+  const far = { value: options.reach };
   const time = { value: 0 }, star = { value: new THREE.Vector3(0, -999, 0) };
   let seed = course.trackId * 97 + 5;
   const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
@@ -200,7 +201,7 @@ export function createLife(THREE: any, scene: any, course: Course, kit: LifeKit,
     const material = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, alphaToCoverage: options.smooth });
     const flash = options.night ? 1 : options.dusk ? 0.5 : 0.12;
     material.onBeforeCompile = (shader: any) => {
-      Object.assign(shader.uniforms, { lifeTime: time, lifeStar: star, lifePeople: { value: picture }, lifeReach: { value: options.reach }, lifeRain: { value: options.rain ? 1 : 0 }, lifeFlash: { value: flash } });
+      Object.assign(shader.uniforms, { lifeTime: time, lifeStar: star, lifePeople: { value: picture }, lifeReach: far, lifeRain: { value: options.rain ? 1 : 0 }, lifeFlash: { value: flash } });
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>${CROWD_HEAD}`)
         .replace('#include <beginnormal_vertex>', `
@@ -294,7 +295,7 @@ uniform sampler2D lifePeople; varying vec3 vShirt, vSkin, vCloth; varying vec2 v
     geometry.instanceCount = count;
     const material = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
     material.onBeforeCompile = (shader: any) => {
-      Object.assign(shader.uniforms, { lifeTime: time, lifeFlags: { value: flags }, lifeReach: { value: options.reach } });
+      Object.assign(shader.uniforms, { lifeTime: time, lifeFlags: { value: flags }, lifeReach: far });
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
 attribute vec4 spot, looks; attribute float stick; uniform float lifeTime, lifeReach; varying vec3 vFlagAt;`)
@@ -414,6 +415,8 @@ uniform sampler2D lifeFlags; varying vec3 vFlagAt;`)
   const goal = new THREE.Vector3();
   return {
     /** Semua bendanya: penonton, bendera, helikopter, burung. */
+    /** Jarak penonton dan bendera terlihat (m). */
+    far,
     parts,
     /** Jumlah penonton yang digambar. */
     people,

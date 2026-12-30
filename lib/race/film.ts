@@ -78,6 +78,25 @@ const SOFT_FRAGMENT = /* glsl */ `
     gl_FragColor = vec4(c, 1.0);
   }`;
 
+/* Berkas cahaya versi HP: dihitung di gambar seperempat ukuran, lalu dilembutkan. */
+const BEAM_FRAGMENT = /* glsl */ `
+  uniform sampler2D depthMap; uniform vec2 region; uniform vec2 limit; uniform vec2 span; uniform vec3 sunAt;
+  varying vec2 vUv;
+  void main() {
+    float close = length((vUv - sunAt.xy) * vec2(span.x / span.y, 1.0)), open = 0.0;
+    if (close < 0.7) {
+      vec2 way = (sunAt.xy - vUv) * min(1.0, 0.5 / max(close, 0.001)) / 14.0;
+      vec2 q = vUv + way * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      for (int i = 0; i < 14; i++) {
+        q += way;
+        if (q.x > 0.0 && q.y > 0.0 && q.x < 1.0 && q.y < 1.0) open += step(0.99999, textureLod(depthMap, min(q * region, limit), 0.0).r);
+      }
+      open /= 14.0;
+      open *= open * exp(-close * 2.4) * smoothstep(0.7, 0.15, close);
+    }
+    gl_FragColor = vec4(vec3(open), 1.0);
+  }`;
+
 const SHOW_VERTEX = /* glsl */ `
   uniform sampler2D depthMap; uniform vec2 region; uniform vec3 sunAt; uniform vec2 span;
   varying vec2 vUv; varying float vSun;
@@ -98,7 +117,7 @@ const showFragment = (rainy: boolean) => /* glsl */ `
   uniform sampler2D source; uniform sampler2D depthMap; uniform sampler2D aoMap; uniform sampler2D glowA; uniform sampler2D glowB; uniform sampler2D glowC;
   uniform vec2 region; uniform vec2 limit; uniform vec2 texel; uniform vec2 aoTexel; uniform vec2 aoRegion; uniform vec2 aoLimit;
   uniform vec2 wide; uniform float ao; uniform float glow; uniform float sharp; uniform float grade;
-  uniform vec3 sunAt; uniform vec3 sunColor; uniform vec2 span;
+  uniform vec3 sunAt; uniform vec3 sunColor; uniform vec2 span; uniform sampler2D beamMap; uniform float beam;
   varying vec2 vUv; varying float vSun;
   ${rainy ? LENS : ''}
   float dimAt(vec2 uv) { return texture2D(aoMap, min(uv * aoRegion, aoLimit)).r; }
@@ -168,6 +187,9 @@ const showFragment = (rainy: boolean) => /* glsl */ `
       halo += sunColor * sunAt.z * open * open * exp(-close * 2.4) * smoothstep(0.7, 0.15, close) * 0.34;
     }
     #endif
+    #ifdef BEAMS
+    if (beam > 0.0) halo += sunColor * texture2D(beamMap, at).r * beam * 0.34;
+    #endif
     c = 1.0 - (1.0 - c) * (1.0 - min(halo * glow, 0.85));
 
     // Warna foto: gelap lebih dalam, terang hangat, teduh sejuk.
@@ -200,15 +222,17 @@ export type FilmOptions = {
   /** Kuat kontras dan warna foto 0..1. */ grade: number;
   /** Contoh teduh sekitar; 0 = dimatikan. */ shadeTaps: number;
   /** Berkas cahaya matahari di sela pohon dan bangunan (laptop dengan GPU kuat). */ rays?: boolean;
+  /** Berkas cahaya versi ringan (HP). */ beams?: boolean;
   /** Ruang supersampling yang disiapkan sejak awal, supaya tidak dialokasikan ulang di tengah balapan. */ room?: number;
   /** Contoh tepi per piksel (MSAA): mobil di depan hanya puluhan piksel, tanpa ini lampu, sirip, dan sayapnya pecah. */ samples?: number;
   sunDir: any; sunColor: any; sunPower: number;
 };
 
 export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
+  const beamed = Boolean(options.beams) && options.sunPower > 0;
   const needsDepth = options.shadeTaps > 0 || options.sunPower > 0;
   const small = (w: number, h: number) => new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-  let main: any = null, mid: any = null, shade: any = null, calm: any = null, glows: any[] = [];
+  let main: any = null, mid: any = null, shade: any = null, calm: any = null, glows: any[] = [], beams: any[] = [];
   let drawn = 0; // contoh tepi pada tekstur yang sekarang
   let room = options.room ?? 1; // ukuran tekstur adegan terhadap kanvas
 
@@ -232,18 +256,21 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     wide: { value: new THREE.Vector2() }, ao: { value: 0 }, glow: { value: options.night ? 0.95 : 0.75 }, sharp: { value: 0.1 },
     grade: { value: options.grade },
     sunAt: { value: new THREE.Vector3() }, sunColor: { value: options.sunColor },
+    beamMap: { value: null as any }, beam: { value: 0 },
     lens: { value: 0 }, lensTime: { value: 0 }, lensAspect: { value: 1 },
   };
   const calmPass = pass({ source: { value: null }, region: show.aoRegion, limit: show.aoLimit, size: aoPass.uniforms.size }, CALM_FRAGMENT);
-  const showPass = pass(show, showFragment(options.rainy), SHOW_VERTEX, needsDepth ? { DEPTH: 1, ...(options.rays && options.sunPower > 0 ? { RAYS: 1 } : {}) } : {});
+  const showPass = pass(show, showFragment(options.rainy), SHOW_VERTEX, needsDepth ? { DEPTH: 1, ...(options.rays && options.sunPower > 0 ? { RAYS: 1 } : {}), ...(beamed ? { BEAMS: 1 } : {}) } : {});
 
+  const beamPass = pass({ depthMap, region, limit, span, sunAt: show.sunAt }, BEAM_FRAGMENT);
   const upPass = pass({ source: { value: null }, used: { value: new THREE.Vector2(1, 1) }, room: { value: new THREE.Vector2(1, 1) }, screen: { value: new THREE.Vector2(1, 1) } }, SHARP_UP);
 
   const free = () => {
     main?.depthTexture?.dispose();
-    [main, mid, shade, calm, ...glows].forEach(target => target?.dispose());
+    [main, mid, shade, calm, ...glows, ...beams].forEach(target => target?.dispose());
     main = mid = shade = calm = null;
     glows = [];
+    beams = [];
   };
   const make = (wide: number, tall: number, samples: number) => {
     free();
@@ -262,6 +289,8 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     mid = small(wide, tall);
     if (options.shadeTaps) [shade, calm] = [0, 1].map(() => small(Math.ceil(wide / 2), Math.ceil(tall / 2)));
     glows = [4, 8, 16, 32].map(k => small(Math.max(2, Math.ceil(wide / k)), Math.max(2, Math.ceil(tall / k))));
+    if (beamed) beams = [0, 1].map(() => small(Math.ceil(wide / 4), Math.ceil(tall / 4)));
+    show.beamMap.value = beams[1]?.texture ?? glows[0].texture;
     source.value = main.texture;
     depthMap.value = main.depthTexture ?? main.texture;
     show.aoMap.value = calm?.texture ?? main.texture;
@@ -273,12 +302,15 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     renderer.render(stage, eye);
   };
 
+  let warmed = false;
   const sun = new THREE.Vector3(), lastAt = new THREE.Vector3();
 
   return {
     lens: show.lens, lensTime: show.lensTime,
     /** Dimatikan bila GPU tidak sanggup. */
     shading: options.shadeTaps > 0,
+    /** Berkas cahaya versi ringan; dimatikan bila GPU tidak sanggup. */
+    beams: beamed,
     /** Boleh dikurangi bila GPU tidak sanggup. */
     samples: Math.min(options.samples ?? 0, renderer.capabilities.maxSamples),
     render(scene: any, camera: any, scale: number) {
@@ -335,6 +367,20 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
       const front = sun.z < -1;
       sun.applyMatrix4(camera.projectionMatrix);
       show.sunAt.value.set(sun.x * 0.5 + 0.5, sun.y * 0.5 + 0.5, front ? options.sunPower : 0);
+      show.beam.value = 0;
+      if (beamed && !warmed) run(beamPass, beams[0]); // programnya disusun saat memuat, bukan di tengah balapan
+      warmed = true;
+      if (beamed && this.beams && front) {
+        // Matahari jauh di luar layar tidak menghasilkan berkas: langkahnya dilewati.
+        const away = Math.hypot(Math.max(0, Math.abs(sun.x) - 1) * span.value.x / span.value.y, Math.max(0, Math.abs(sun.y) - 1)) / 2;
+        if (away < 0.7) {
+          show.beam.value = options.sunPower;
+          run(beamPass, beams[0]);
+          softPass.uniforms.source.value = beams[0].texture;
+          softPass.uniforms.size.value.set(beams[0].width, beams[0].height);
+          run(softPass, beams[1]);
+        }
+      }
       if (smaller) {
         mid.viewport.set(0, 0, width, height);
         run(showPass, mid);
@@ -348,7 +394,7 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     },
     dispose() {
       free();
-      [aoPass, calmPass, brightPass, softPass, showPass, upPass].forEach(material => material.dispose());
+      [aoPass, calmPass, brightPass, softPass, beamPass, showPass, upPass].forEach(material => material.dispose());
       quad.geometry.dispose();
     },
   };

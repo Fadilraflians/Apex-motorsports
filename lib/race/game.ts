@@ -252,6 +252,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const info = context.getExtension('WEBGL_debug_renderer_info');
     return !savingName(String(info ? context.getParameter(info.UNMASKED_RENDERER_WEBGL) : context.getParameter(context.RENDERER)));
   })();
+  // HP dengan grafis Ultra: rincian aspal, bayangan, rumput, pantulan, dan penonton mendekati laptop RTX. Bila GPU-nya
+  // kewalahan, rincian ini yang dikurangi (lihat setPlus), bukan ketajaman gambarnya.
+  const plus = touchDevice && ultra;
+  const roomy = plus && ((navigator as any).deviceMemory ?? 0) >= 4;
   // Laptop yang browsernya memakai grafis bawaan prosesor (Intel UHD dan sejenisnya): hitungan seringan HP, supaya lancar.
   const weak = !touchDevice && !rich;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -263,7 +267,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const scenery = await sceneryPromise;
   const verge = VERGES[options.trackId];
   const arena = createArena(THREE, renderer, track, options.weather, {
-    scenery, lite: touchDevice || weak, rich, mirror: touchDevice ? (ultra ? 128 : 96) : rich ? (ultra ? 512 : 256) : 96,
+    scenery, lite: touchDevice || weak, rich, plus, shadowSize: roomy ? 3072 : undefined, mirror: touchDevice ? (ultra ? 256 : 96) : rich ? (ultra ? 512 : 256) : 96,
     verge, vergeMap: verge?.parts ? createVergeMap(THREE, course, verge.parts, touchDevice ? 1024 : 2048) : null,
   });
   // Panel lampu start di gantry model (panel kecil seperti kotak marshal diabaikan).
@@ -577,13 +581,13 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   createRubber(THREE, world.scene, course, lineLane, playerProfile, arena.surface.noise, rainy);
   // Rumput tiga dimensi di sekitar pemain.
   const grass = createGrass(THREE, world.scene, track, course, arena.surface, touchDevice
-    ? { most: ultra ? 8000 : 4200, reach: ultra ? 48 : 36, blades: ultra ? 7 : 5, gap: 0.4 }
+    ? { most: ultra ? 16000 : 4200, reach: ultra ? 65 : 36, blades: ultra ? 7 : 5, gap: 0.4 }
     : rich ? { most: ultra ? 42000 : 24000, reach: ultra ? 92 : 70, blades: 7, gap: 0.33 }
     : { most: ultra ? 9000 : 6000, reach: ultra ? 48 : 38, blades: 5, gap: 0.4 });
   // Penonton, bendera, helikopter TV, dan burung.
   const lifeKit = await lifePromise.catch(() => null);
   const life = lifeKit && createLife(THREE, world.scene, course, lifeKit, {
-    most: touchDevice ? (ultra ? 11000 : 8000) : rich ? 30000 : 13000, reach: rich ? 900 : 380, flags: rich ? 220 : 70,
+    most: touchDevice ? (ultra ? 11000 : 8000) : rich ? 30000 : 13000, reach: rich ? 900 : plus ? 600 : 380, flags: rich ? 220 : plus ? 120 : 70,
     rain: rainy, night: arena.night, dusk: lookName(options.weather) === 'SENJA', smooth: rich,
   });
   // Skala gambar terhadap layar (lihat adaptResolution).
@@ -2165,7 +2169,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let scalable = true;
   const film = createFilm(THREE, renderer, {
     rainy, night: arena.night, grade: arena.grade,
-    shadeTaps: touchDevice ? (ultra ? 8 : 6) : rich ? 16 : 0, rays: rich, room: rich ? (ultra ? 2 : 1.5) : 1,
+    shadeTaps: touchDevice ? (ultra ? 8 : 6) : rich ? 16 : 0, rays: rich, beams: plus, room: rich ? (ultra ? 2 : 1.5) : 1,
     // Grafis bawaan laptop: terlalu berat. HP: pikselnya sudah sangat rapat dan memorinya terbatas.
     samples: rich ? 4 : 0,
     sunDir: arena.glare.dir, sunColor: arena.glare.color, sunPower: arena.glare.power,
@@ -2259,6 +2263,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // bila percobaan naik ternyata membuat lambat, skala turun lagi dan percobaan berikutnya ditunda lebih lama.
   // HP: ketajaman didahulukan. Paling rendah 2 piksel per piksel CSS (Ultra 2,4); bila masih berat, efek kecil yang dikurangi.
   // Grafis bawaan laptop: di bawah 0,85 gambarnya kabur dan bergerigi, padahal tidak lebih lancar (bebannya bukan di piksel).
+  // HP Ultra: selama masih ada rincian yang bisa dikurangi, gambarnya tetap seresolusi layar (lihat setPlus).
   const minScale = touchDevice ? Math.min(1, (ultra ? 2.4 : 2) / pixelRatio) : rich ? 1 : 0.85;
   // Di GPU kuat adegan digambar lebih besar dari layar: Standar sampai 1,5x, Ultra sampai 8K (7680 piksel).
   const maxScale = () => {
@@ -2269,6 +2274,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   };
   // HP mulai sedikit di bawah penuh lalu naik sendiri bila GPU sanggup: awal balapan tidak tersendat.
   if (touchDevice && pixelRatio > 1.25) renderScale = Math.max(minScale, Math.min(1, 2.6 / pixelRatio));
+  // Nyaris penuh (mis. 0,99): pas satu banding satu dengan layar, tidak direntangkan sedikit.
+  if (plus || (touchDevice && renderScale > 0.95)) renderScale = 1;
   // GPU kuat langsung digambar lebih besar dari layar: mobil di depan yang hanya puluhan piksel ikut tajam sejak awal.
   if (rich) renderScale = Math.min(1.5, maxScale());
   // Rem darurat bertahap: bayangan celah, rumput 3D, pantulan dibekukan, bayangan mobil.
@@ -2277,11 +2284,36 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const fullShading = film.shading;
   const dropExtras = () => {
     slowAtFloor = 0;
+    if (plus) trial = null; // yang membuat lancar efeknya, bukan resolusinya
     extras--;
     if (extras === 3) film.shading = false;
     if (extras === 2 && grass) grass.mesh.visible = false;
     if (extras === 0) arena.surface.uniforms.surfCarShade.value = 0;
   };
+  // Rincian HP Ultra: 3 = lengkap, 2 = tanpa bayangan halus dan berkas cahaya, 1 = juga setengah rumput dan penonton dekat
+  // saja, 0 = seperti Standar. Tingkat terakhir diingat, supaya balapan berikutnya tidak mulai dengan tersendat.
+  const PLUS_KEY = 'apex-hp-rinci';
+  let trial: { scale: number; average: number } | null = null;
+  let plusLevel = 0;
+  let plusFrom = 0; // lama bingkai sebelum rincian pertama dikurangi
+  let plusEasy = 0; // berapa penilaian berturut-turut GPU-nya longgar
+  let plusTries = 2;
+  let plusHeld = false; // terbukti bukan rincian ini yang memberatkan
+  const setPlus = (level: number) => {
+    plusLevel = level;
+    trial = null;
+    plusEasy = 0;
+    arena.surface.uniforms.surfFine.value = Math.min(2, level === 3 ? 2 : level);
+    film.beams = level >= 3;
+    grass?.thin(level >= 2 ? 1 : 0.5);
+    if (life) life.far.value = level >= 2 ? 600 : 380;
+    try { localStorage.setItem(PLUS_KEY, String(level)); } catch { /* penyimpanan ditutup: tidak apa-apa */ }
+  };
+  if (plus) {
+    let saved = 3;
+    try { saved = Number(localStorage.getItem(PLUS_KEY) ?? 3); } catch { /* idem */ }
+    setPlus(saved >= 0 && saved <= 3 ? saved : 3);
+  }
   let perfTime = 0;
   let perfFrames = 0;
   let holdScale = 1; // detik pertama: bingkai awal belum mewakili, jangan dinilai
@@ -2301,12 +2333,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // HP mengejar 60 bingkai: di bawah 54 bayangan celah dimatikan. Resolusi baru turun ke batas kedua di bawah 42, dan rumput 3D
   // serta pantulan dikurangi di bawah 32: gambar tajam lebih penting daripada 60 bingkai pas.
   const slowest = () => (!touchDevice ? 1 / 32 : extras === 4 ? 1 / 54 : floor > lastFloor ? 1 / 42 : 1 / 32);
-  let floor = minScale;
-  // Bila resolusi sudah diturunkan 0,13 lebih tetapi tidak lebih lancar, hambatannya bukan jumlah piksel (CPU, HP panas):
+  let floor = plusLevel > 0 ? 1 : minScale;
+  // trial: bila resolusi sudah diturunkan 0,13 lebih tetapi tidak lebih lancar, hambatannya bukan jumlah piksel (CPU, HP panas):
   // resolusi dikembalikan dan tidak diturunkan lagi untuk sementara, supaya gambar tidak buram percuma.
-  let trial: { scale: number; average: number } | null = null;
   let keepSharp = 0;
-  const lastFloor = touchDevice ? Math.min(minScale, 1.6 / pixelRatio) : minScale;
+  const lastFloor = touchDevice ? Math.min(minScale, (plus ? 2.2 : 1.6) / pixelRatio) : minScale;
   // Ternyata bukan GPU yang lambat: semua yang sempat dimatikan dinyalakan lagi.
   const restoreExtras = () => {
     if (extras < 4) {
@@ -2314,7 +2345,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       film.shading = fullShading;
       if (grass) grass.mesh.visible = true;
     }
-    floor = minScale;
+    if (plus && plusLevel < 3) setPlus(3);
+    floor = plusLevel > 0 && !plusHeld ? 1 : minScale;
     slowAtFloor = 0;
     upBlock = 0;
     backoff = 2;
@@ -2365,22 +2397,45 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       return;
     }
     if (average > (locked ? 1 / 28 : 1 / 55)) {
-      goodWindows = 0;
+      goodWindows = plusEasy = 0;
       if (probing) {
         // HP: tiap percobaan yang gagal terasa sebagai sentakan, jadi cepat berhenti mencoba.
         backoff = Math.min(touchDevice ? 60 : 30, backoff * (touchDevice ? 3 : 2));
         upBlock = backoff;
       }
       probing = false;
-      if (trial && trial.scale - renderScale > 0.13) {
-        if (average > trial.average * 0.92) {
+      if (plus && renderScale > 1) {
+        // HP Ultra: kelebihan di atas ukuran layar dilepas sekaligus, lalu rinciannya yang dinilai.
+        renderScale = 1;
+        trial = null;
+        slowAtFloor = 0;
+        return;
+      }
+      if (trial && trial.scale - renderScale > (plus ? 0.06 : 0.13)) {
+        // HP Ultra turunnya sedikit-sedikit: hasil yang diharapkan mengikuti jumlah piksel yang berkurang.
+        const enough = plus ? 1 - 0.35 * (1 - (renderScale / trial.scale) ** 2) : 0.92;
+        // Di bawah 30 bingkai per detik kelancaran didahulukan; batas bawah HP Ultra tetap tajam (2 piksel per piksel CSS).
+        if (average > trial.average * enough && !(plus && average > 1 / 30)) {
           renderScale = trial.scale;
           keepSharp = 60;
           slowAtFloor = 0;
         }
         trial = null;
       }
-      if (keepSharp > 0) {
+      if (plusLevel > 0 && !plusHeld && renderScale <= 1.001) {
+        slowAtFloor = average > (locked ? 1 / 28 : plusLevel > 1 ? 1 / 54 : 1 / 45) ? slowAtFloor + 1 : 0;
+        if (slowAtFloor < 3) return;
+        slowAtFloor = 0;
+        plusFrom ||= average;
+        if (plusLevel === 1 && average > plusFrom * 0.94) {
+          // Dikurangi pun tidak lebih lancar: bebannya di tempat lain, jadi rinciannya dikembalikan.
+          plusHeld = true;
+          setPlus(3);
+        } else setPlus(plusLevel - 1);
+        if (plusLevel === 0 || plusHeld) floor = minScale;
+        return;
+      }
+      if (keepSharp > 0 && !(plus && average > 1 / 30)) {
         slowAtFloor = average > 1 / 32 ? slowAtFloor + 1 : 0;
         if (slowAtFloor >= 3 && extras > 1) dropExtras();
         return;
@@ -2393,7 +2448,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
           if (extras === 4 || floor <= lastFloor) {
             if (extras > 1 || (extras > 0 && average > 1 / 24)) dropExtras();
             // HP yang sangat lemah: tetap bisa dimainkan walau lebih lembut.
-            else if (touchDevice && average > 1 / 24) floor = Math.min(floor, 1.1 / pixelRatio);
+            else if (touchDevice && average > 1 / 24) floor = Math.min(floor, (plus ? 2 : 1.1) / pixelRatio);
           } else {
             floor = lastFloor;
             slowAtFloor = 0;
@@ -2404,6 +2459,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     } else if (locked ? steady : average < 1 / 58) {
       probing = false;
       trial = null;
+      // Sudah lama longgar (mis. setelah kerumunan di garis start): satu tingkat rincian dikembalikan.
+      if (plus && plusLevel < 3 && plusTries > 0 && renderScale >= 1 && ++plusEasy >= 16) {
+        plusTries--;
+        plusFrom = 0;
+        floor = 1;
+        setPlus(plusLevel + 1);
+        return;
+      }
       if (++goodWindows >= (backoff > 2 ? 4 : 2) && upBlock <= 0 && renderScale < maxScale()) {
         goodWindows = 0;
         renderScale = Math.min(maxScale(), renderScale + (renderScale >= 1 ? 0.1 : 0.05));

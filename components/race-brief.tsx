@@ -14,7 +14,11 @@ export default function RaceBrief() {
   const { ready, car, color, track, driver, laps, weather, customWeather, difficulty, graphics, racers, showDriver, update } = useGame();
   const [race, setRace] = useState(false);
   const [savingGpu, setSavingGpu] = useState(false);
-  useEffect(() => setSavingGpu(onSavingGpu()), []);
+  const [touch, setTouch] = useState(false);
+  useEffect(() => {
+    setSavingGpu(onSavingGpu());
+    setTouch(window.matchMedia('(pointer: coarse)').matches);
+  }, []);
   const distance = (parseFloat(track.length) * laps).toFixed(2);
   const weatherName = (id: string) => WEATHERS.find(item => item.id === id)?.label ?? id.toLowerCase();
   const startRace = () => {
@@ -129,7 +133,7 @@ export default function RaceBrief() {
             <button aria-pressed={graphics === 'STANDAR'} onClick={() => update({ graphics: 'STANDAR' })}>Standar</button>
             <button aria-pressed={graphics === 'ULTRA'} onClick={() => update({ graphics: 'ULTRA' })}>Ultra</button>
           </div>
-          <p className="race-option-note">{graphics === 'ULTRA' ? 'Digambar sampai 8K lalu dirapatkan, dengan pantulan lebih tajam. Butuh GPU kuat.' : 'Ringan dan lancar di semua perangkat.'}</p>
+          <p className="race-option-note">{graphics === 'ULTRA' ? (touch ? 'Rincian mendekati laptop RTX. Gambar tetap tajam: bila HP berat, efeknya yang dikurangi otomatis.' : 'Digambar sampai 8K lalu dirapatkan, dengan pantulan lebih tajam. Butuh GPU kuat.') : 'Ringan dan lancar di semua perangkat.'}</p>
         </div>
 
         <div className="race-option">

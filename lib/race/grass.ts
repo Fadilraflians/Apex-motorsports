@@ -201,8 +201,9 @@ export function createGrass(THREE: any, scene: any, track: any, course: Course, 
   geometry.setAttribute('spot', new THREE.InterleavedBufferAttribute(spots, 4, 0));
   geometry.setAttribute('tall', new THREE.InterleavedBufferAttribute(spots, 1, 4));
   geometry.instanceCount = 0;
-  const focus = { value: new THREE.Vector3() }, wind = { value: 0 };
-  const material = surface.patchGrass(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), { grassFocus: focus, grassTime: wind, grassReach: { value: options.reach } });
+  const focus = { value: new THREE.Vector3() }, wind = { value: 0 }, grassReach = { value: options.reach };
+  const material = surface.patchGrass(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), { grassFocus: focus, grassTime: wind, grassReach });
+  material.userData.reach = grassReach;
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
   mesh.matrixAutoUpdate = false;
@@ -210,9 +211,17 @@ export function createGrass(THREE: any, scene: any, track: any, course: Course, 
   scene.add(mesh);
 
   let atX = Infinity, atZ = Infinity;
+  let { most, reach } = options;
   const ring: { key: number; cx: number; cz: number; d: number }[] = [];
   return {
     mesh,
+    /** Bagian rumput yang digambar (0..1), untuk GPU yang kewalahan. */
+    thin(part: number) {
+      most = Math.floor(options.most * part);
+      reach = options.reach * Math.sqrt(part);
+      material.userData.reach.value = reach;
+      atX = Infinity;
+    },
     /** Tanah di titik ini: rumput, kerikil/pasir, atau null (aspal, beton). */
     kindAt(x: number, z: number): 'rumput' | 'kerikil' | null {
       const made = surface.vergeAt(x, z);
@@ -233,22 +242,22 @@ export function createGrass(THREE: any, scene: any, track: any, course: Course, 
       atX = x;
       atZ = z;
       ring.length = 0;
-      const span = Math.ceil((options.reach + 4) / CELL);
+      const span = Math.ceil((reach + 4) / CELL);
       const mx = Math.floor(x / CELL), mz = Math.floor(z / CELL);
       for (let cx = mx - span; cx <= mx + span; cx++) for (let cz = mz - span; cz <= mz + span; cz++) {
         const key = keyOf(cx, cz);
         if (!cells.has(key)) continue;
         const d = Math.hypot((cx + 0.5) * CELL - x, (cz + 0.5) * CELL - z);
-        if (d < options.reach + CELL * 0.9) ring.push({ key, cx, cz, d });
+        if (d < reach + CELL * 0.9) ring.push({ key, cx, cz, d });
       }
       ring.sort((p, q) => p.d - q.d);
       let used = 0;
       for (const { key, cx, cz } of ring) {
         const part = grow(key, cx, cz);
-        const room = Math.min(part.length, options.most * 5 - used);
+        const room = Math.min(part.length, most * 5 - used);
         spots.array.set(room === part.length ? part : part.subarray(0, room - (room % 5)), used);
         used += room - (room % 5);
-        if (used >= options.most * 5) break;
+        if (used >= most * 5) break;
       }
       geometry.instanceCount = used / 5;
       spots.clearUpdateRanges();
