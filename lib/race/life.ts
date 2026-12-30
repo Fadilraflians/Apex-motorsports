@@ -167,6 +167,7 @@ vec3 lifeShirt( float k ) {
 `;
 
 export function createLife(THREE: any, scene: any, course: Course, kit: LifeKit, options: { most: number; reach: number; flags: number; rain: boolean; night: boolean; dusk: boolean; smooth: boolean }) {
+  const parts: any[] = [];
   const time = { value: 0 }, star = { value: new THREE.Vector3(0, -999, 0) };
   let seed = course.trackId * 97 + 5;
   const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
@@ -257,6 +258,7 @@ uniform sampler2D lifePeople; varying vec3 vShirt, vSkin, vCloth; varying vec2 v
     crowd.matrixAutoUpdate = false;
     crowd.renderOrder = 0.4;
     scene.add(crowd);
+    parts.push(crowd);
   }
 
   /* ---------- Bendera pendukung ---------- */
@@ -326,6 +328,7 @@ uniform sampler2D lifeFlags; varying vec3 vFlagAt;`)
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
     scene.add(mesh);
+    parts.push(mesh);
   }
 
   /* ---------- Helikopter siaran TV ---------- */
@@ -371,6 +374,7 @@ uniform sampler2D lifeFlags; varying vec3 vFlagAt;`)
   heli.add(beacon);
   heli.rotation.order = 'YXZ';
   scene.add(heli);
+  parts.push(heli);
 
   /* ---------- Burung ---------- */
   const flock = options.rain || options.night ? 0 : 18;
@@ -403,11 +407,14 @@ uniform sampler2D lifeFlags; varying vec3 vFlagAt;`)
     birds = new THREE.Mesh(geometry, material);
     birds.frustumCulled = false;
     scene.add(birds);
+    parts.push(birds);
   }
 
   let heading = 0, placed = false;
   const goal = new THREE.Vector3();
   return {
+    /** Semua bendanya: penonton, bendera, helikopter, burung. */
+    parts,
     /** Jumlah penonton yang digambar. */
     people,
     /** at = mobil pemain, s = posisinya di lintasan (m), v = lajunya (m/s). */

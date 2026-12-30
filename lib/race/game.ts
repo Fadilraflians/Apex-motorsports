@@ -467,7 +467,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       dashboard = createDashboard(THREE, group, eyes, wheel, rim ?? group.getObjectByName('steering-wheel') ?? null, solid, unit);
       // Kaca spion memperlihatkan jalan dan mobil di belakang.
       mirrors = createMirrors(THREE, renderer, world.scene, group, {
-        file, unit, eye: eyes, solid, width: rich ? 1024 : touchDevice ? 640 : 512, hide: () => [grass?.mesh],
+        file, unit, eye: eyes, solid, width: rich ? 1024 : touchDevice ? 640 : 512, hide: () => [grass?.mesh, ...(rich ? [] : life?.parts ?? [])],
       });
     }
   }

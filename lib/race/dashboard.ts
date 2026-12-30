@@ -83,7 +83,9 @@ export function createDashboard(THREE: any, group: any, eye: any, wheel: Wheel, 
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
-  const ctx = canvas.getContext('2d')!;
+  // Kanvas di memori biasa: kanvas GPU membuat kartu grafis menunggu tiap kali gambarnya dikirim ke tekstur (sentakan 60 ms,
+  // belasan kali per detik, hanya di kamera pengemudi).
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
