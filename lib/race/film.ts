@@ -200,6 +200,7 @@ export type FilmOptions = {
   /** Kuat kontras dan warna foto 0..1. */ grade: number;
   /** Contoh teduh sekitar; 0 = dimatikan. */ shadeTaps: number;
   /** Berkas cahaya matahari di sela pohon dan bangunan (laptop dengan GPU kuat). */ rays?: boolean;
+  /** Ruang supersampling yang disiapkan sejak awal, supaya tidak dialokasikan ulang di tengah balapan. */ room?: number;
   sunDir: any; sunColor: any; sunPower: number;
 };
 
@@ -207,7 +208,7 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
   const needsDepth = options.shadeTaps > 0 || options.sunPower > 0;
   const small = (w: number, h: number) => new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   let main: any = null, mid: any = null, shade: any = null, calm: any = null, glows: any[] = [];
-  let room = 1; // ukuran tekstur adegan terhadap kanvas
+  let room = options.room ?? 1; // ukuran tekstur adegan terhadap kanvas
 
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   quad.frustumCulled = false;

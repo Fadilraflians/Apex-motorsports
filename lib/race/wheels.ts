@@ -186,6 +186,8 @@ export function createWheels(THREE: any, object: any, specs: WheelSpec[] | undef
   }
 
   return {
+    /** Rangka yang bergerak sendiri-sendiri: poros belok tiap roda dan bagian yang berputar di dalamnya. */
+    rigs: pivots.map(({ pivot, hub, spinner }) => ({ pivot, hub, spinner })),
     /** Titik sentuh ban ke aspal pada koordinat `group` (x samping, z maju); perkiraan umum bila datanya tidak ada. */
     contacts(group: any) {
       group.updateMatrixWorld(true);

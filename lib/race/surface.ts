@@ -238,7 +238,7 @@ const MAP = /* glsl */ `
   #if !defined(SURF_LITE) || (defined(OPAQUE) && !defined(USE_ALPHATEST))
   vec2 surfSize = vec2(textureSize(map, 0)), surfAt = vMapUv * surfSize;
   float surfZoom = 1.0 / max(max(length(dFdx(surfAt)), length(dFdy(surfAt))), 1e-4);
-  if (surfZoom > 1.2 && !surfFloor) {
+  if (surfZoom > 1.2) {
     vec2 one = floor(surfAt - 0.5) + 0.5, f = surfAt - one, g = 1.0 - f;
     vec2 w0 = g * g * g / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
     vec2 low = w0 + w1, high = w2 + w3, a = (one - 1.0 + w1 / low) / surfSize, b = (one + 1.0 + w3 / high) / surfSize;
@@ -267,6 +267,7 @@ float surfLeaf = 0.0;
 float surfTar = 0.0;
 vec2 surfBump = vec2(0.0);
 float surfGrain = 0.5;
+float surfLawn = 0.0;
 vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
 {
   float slope = abs(surfFace.y);
@@ -344,6 +345,7 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     vec3 turf = lum * surfTone.y * mix(vec3(0.72, 1.1, 0.34), vec3(1.2, 1.08, 0.52), dry * 0.6);
     turf *= mix(vec3(1.0), blades, 0.8) * (1.0 + (mid.g - 0.5) * 0.5 + (wide.b - 0.5) * 0.35);
     c = mix(c, mix(c, turf, 0.86), grass);
+    surfLawn = grass;
     #ifdef SURF_LITE
     }
     #endif
@@ -375,6 +377,18 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
       #endif
     #endif
   }
+  #ifndef USE_ALPHATEST
+  {
+    // Tekstur bawaan sirkuit hanya 128-512 piksel: dari dekat kerb, beton, dan dinding diberi serat halus supaya tidak
+    // tampak licin dan kabur. Aspal dan rumput sudah punya seratnya sendiri; papan berwarna hanya sedikit.
+    float near2 = 1.0 - smoothstep(12.0, 55.0, length(vSurf - cameraPosition));
+    vec3 side = abs(surfFace);
+    vec2 at2 = side.y > 0.6 ? vSurf.xz : side.x > side.z ? vSurf.zy : vSurf.xy;
+    float grain = texture2D(surfGrit, at2 * 0.83).r * 2.0;
+    float vivid = side.y > 0.6 ? 0.0 : smoothstep(0.2, 0.5, (hi - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b)) / (hi + 0.03));
+    c *= mix(1.0, grain, near2 * mix(0.34, 0.1, vivid) * (1.0 - surfTar) * (1.0 - surfLawn));
+  }
+  #endif
   #ifdef USE_ALPHATEST
     // Dedaunan (kartu bersilang): disinari dari atas seperti tajuk pohon, tidak menghitam di sisi yang membelakangi.
     surfLeaf = max(green, step(surfPaint, -0.5)) * (1.0 - smoothstep(0.8, 0.95, slope));
@@ -719,7 +733,7 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
   const patchCar = (material: any) => {
     if (!material?.isMeshStandardMaterial) return material;
     const copy = material.clone();
-    const { carbon, paint } = material.userData;
+    const { carbon, paint, finish } = material.userData;
     const coat = paint && !(material.clearcoat > 0);
     copy.onBeforeCompile = (shader: any) => {
       Object.assign(shader.uniforms, uniforms);
@@ -730,10 +744,16 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
         .replace('#include <lights_fragment_begin>', `float surfLit = surfSunlight(vSurf);\nif (surfCarShade > 0.0) surfLit *= surfCarLight(vSurf + inverseTransformDirection(normal, viewMatrix) * 0.05 + surfSunDir * 0.09);\n${lightsWithShade(THREE, 'surfLit')}`)
         .replace('#include <opaque_fragment>', COAT);
       if (carbon) weaveCarbon(shader, carbon === 'mapped');
+      // Potongan polos gabungan (lib/race/join-parts.ts): kekasaran dan kelogaman tiap titik.
+      if (finish) {
+        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 finish;\nvarying vec2 vFinish;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFinish = finish.xy;');
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vFinish;')
+          .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vFinish.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vFinish.y;');
+      }
       // Kisi, lampu, emblem, dan stiker mobil di depan tetap tajam dari jauh.
       shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', '#ifdef USE_MAP\n  diffuseColor *= texture2D(map, vMapUv, surfCrisp - 0.4);\n#endif');
     };
-    copy.customProgramCacheKey = () => `surface-car-${carbon ?? ''}-${!!coat}`;
+    copy.customProgramCacheKey = () => `surface-car-${carbon ?? ''}-${!!coat}-${!!finish}`;
     return copy;
   };
 

@@ -24,6 +24,7 @@ import { buildCourse, clamp, loadCourse, speedProfile, wrapAngle } from './cours
 import { createSafetyCar, SAFETY_CAR } from './safety-car';
 import { loadScenery } from './scenery';
 import { createWheels, loadWheelSpecs } from './wheels';
+import { createJoiner } from './join-parts';
 
 export type Stats = { speed: number; acceleration: number; handling: number };
 export type Entrant = { file: string; car: string; driver: string; color: string | null; driverId?: string };
@@ -225,7 +226,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const rainy = lookFor(options.weather).rain;
 
   const ultra = options.graphics === 'ULTRA';
-  const detailFar = ultra ? DETAIL_FAR_ULTRA : DETAIL_FAR;
+  // Layar HP kecil: bagian sekecil itu sudah tidak terbaca lebih dekat lagi.
+  const detailFar = (ultra ? DETAIL_FAR_ULTRA : DETAIL_FAR) * (touchDevice ? 0.75 : 1);
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
   // HP: layarnya 2-3x lebih padat dari piksel CSS. Dulu dirender 1x lalu diperbesar (buram); sekarang sampai
   // 2x (lebih dari itu tidak terlihat bedanya di layar HP). Skala resolusi dinamis di bawah menurunkannya
@@ -275,6 +277,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let raceModels: Awaited<ReturnType<typeof createCar>>[] = [];
   const raceWheels: ReturnType<typeof createWheels>[] = [];
   let clearGlass: any[] = [];
+  let clearJoined = () => {};
   let shadowTexture: any = null;
   let disposeCarMaterials = () => {};
   let disposeRain = () => {};
@@ -293,6 +296,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     raceWheels.forEach(wheels => wheels.dispose());
     disposeCarMaterials();
     clearGlass.forEach(material => material.dispose());
+    clearJoined();
     carShadows?.dispose();
     dashboard?.dispose();
     safety?.dispose();
@@ -500,6 +504,32 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     }
     part.material = cabinGlass.get(m);
   }));
+  // Potongan yang tidak bergerak satu sama lain digabung: jauh lebih sedikit perintah gambar per bingkai.
+  {
+    const joiner = createJoiner(THREE, arena.surface.patchCar);
+    clearJoined = joiner.dispose;
+    const list = (root: any, skip: Set<any>) => {
+      const found: any[] = [];
+      const walk = (node: any) => { if (skip.has(node) || !node.visible) return; if (node.isMesh) found.push(node); node.children.forEach(walk); };
+      walk(root);
+      return found;
+    };
+    const cars = [...bodies.map((body, index) => ({ body, object: models[index].object })), ...(safetyBody && safetyModel ? [{ body: safetyBody, object: safetyModel.object }] : [])];
+    for (const { body, object } of cars) {
+      const moving = new Set<any>(body.wheels.rigs.map(({ pivot }) => pivot));
+      const small = new Set(body.details);
+      const made = joiner.join(object, list(object, moving), part => small.has(part));
+      body.details = [...body.details.filter(part => part.parent), ...made.filter(({ marked }) => marked).map(({ mesh }) => mesh)];
+      // Roda: hanya bagian padatnya; cakram kabur dan bara rem berubah sendiri tiap bingkai.
+      for (const { hub, spinner } of body.wheels.rigs) {
+        const solid = (part: any) => !part.material?.transparent;
+        joiner.join(spinner, list(spinner, new Set()).filter(solid));
+        joiner.join(hub, list(hub, new Set([spinner])).filter(solid));
+      }
+      // Driver lawan duduk diam; driver pemain menggerakkan tangan dan kepalanya.
+      if (body.pilot) joiner.join(body.pilot, list(body.pilot, new Set()));
+    }
+  }
   // Kaca gelap mobil pemain dibuat bening di kamera POV supaya jalan di depan terlihat jelas.
   const povGlass: { part: any; normal: any; clear: any }[] = [];
   bodies[bodies.length - 1].group.traverse((part: any) => {
@@ -2084,7 +2114,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let scalable = true;
   const film = createFilm(THREE, renderer, {
     rainy, night: arena.night, grade: arena.grade,
-    shadeTaps: touchDevice ? (ultra ? 8 : 6) : rich ? 16 : ultra ? 12 : 8, rays: rich,
+    shadeTaps: touchDevice ? (ultra ? 8 : 6) : rich ? 16 : ultra ? 12 : 8, rays: rich, room: rich ? (ultra ? 2 : 1.5) : 1,
     sunDir: arena.glare.dir, sunColor: arena.glare.color, sunPower: arena.glare.power,
   });
   const draw = () => {
@@ -2231,6 +2261,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     upBlock = 0;
     backoff = 2;
   };
+  const beats: number[] = [];
   const adaptResolution = (frameTime: number) => {
     if (document.hidden || paused || !scalable) return;
     upBlock -= frameTime;
@@ -2245,6 +2276,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         nextCheck = locked ? 45 : 240;
         if (locked) restoreExtras();
         perfTime = perfFrames = onBeat = 0;
+        beats.length = 0;
       }
       return;
     }
@@ -2255,9 +2287,14 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     // Satu bingkai yang sangat lama (tab berpindah, GC) tidak mewakili kecepatan biasa.
     perfTime += Math.min(frameTime, 0.05);
     perfFrames++;
+    beats.push(frameTime);
     if (Math.abs(frameTime - 1 / 30) < 0.008) onBeat++;
     if (perfTime < 0.5) return;
-    const average = perfTime / perfFrames;
+    // Di bawah 24 fps potongan tadi menutupi lama bingkai yang sebenarnya: dipakai nilai tengahnya, supaya tetap ketahuan
+    // bila menurunkan resolusi tidak menolong (yang lambat CPU-nya) dan gambarnya tidak buram percuma.
+    let average = perfTime / perfFrames;
+    if (average > 0.042) average = Math.max(average, beats.sort((a, b) => a - b)[beats.length >> 1]);
+    beats.length = 0;
     const steady = onBeat / perfFrames > 0.85 && Math.abs(average - 1 / 30) < 0.002;
     onBeat = 0;
     if (average < 1 / 40) locked = false;
@@ -2277,9 +2314,6 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         upBlock = backoff;
       }
       probing = false;
-      // Lama bingkai dipotong di 0,05 detik (lihat atas), jadi di sekitar itu perbandingannya tidak bisa dipercaya.
-      const crawling = average > 0.042;
-      if (crawling) trial = null;
       if (trial && trial.scale - renderScale > 0.13) {
         if (average > trial.average * 0.92) {
           renderScale = trial.scale;
@@ -2288,12 +2322,12 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         }
         trial = null;
       }
-      if (keepSharp > 0 && !crawling) {
+      if (keepSharp > 0) {
         slowAtFloor = average > 1 / 32 ? slowAtFloor + 1 : 0;
         if (slowAtFloor >= 3 && extras > 1) dropExtras();
         return;
       }
-      if (!crawling) trial ??= { scale: renderScale, average };
+      trial ??= { scale: renderScale, average };
       if (renderScale <= floor + 0.001) {
         // Laptop: sedikit di bawah 60 tidak apa-apa; yang dihindari adalah balapan yang benar-benar tersendat.
         slowAtFloor = average > (locked ? 1 / 28 : slowest()) ? slowAtFloor + 1 : 0;
@@ -2338,7 +2372,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       if (extras > 0) {
         carShadows?.update(player.body.group.position, player.heading);
         // Pantulan tidak perlu tiap bingkai: laptop sepertiganya, HP seperempatnya.
-        if (extras > 1 && ++sinceMirror >= (touchDevice ? 4 : rich ? 2 : 3)) {
+        if (extras > 1 && ++sinceMirror >= (touchDevice ? 4 : 3)) {
           sinceMirror = 0;
           world.reflect(player.body.group.position);
         }
