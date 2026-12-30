@@ -1892,3 +1892,15 @@ html.force-landscape {
 .language-picker button.on { border-color: var(--gold-line); background: rgba(215, 180, 114, .1); color: var(--text); }
 .language-picker button.on b { background: var(--gold-grad); color: #15110a; border-color: transparent; }
 .arena-lang { flex: none; padding: 4px 10px; border-radius: 999px; background: var(--gold-grad); color: #15110a; font: 700 10px var(--mono); font-style: normal; letter-spacing: .12em; }
+
+/* Controller: daftar tombol dan pilihan menu yang sedang disorot. */
+.pad-keys kbd { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; }
+.pad-keys kbd svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.pad-keys kbd.pad-triangle { color: #7fd6b0; }
+.pad-keys kbd.pad-square { color: #e79ac6; }
+.pad-keys kbd.pad-stick { border-radius: 50%; min-width: 20px; padding: 0; }
+.pad-keys i { font-style: normal; }
+.arena-pad { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin: 0 2px 8px; }
+.arena-pad span { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.arena-pad kbd { border-radius: 6px; border: 1px solid var(--line-2); font: 500 10px var(--mono); color: var(--gold-hi); }
+.pad-focus { outline: 2px solid var(--gold) !important; outline-offset: 3px; }

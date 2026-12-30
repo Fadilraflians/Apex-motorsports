@@ -152,6 +152,8 @@ const EN: Record<string, string> = {
   'Dilarang menyalip': 'No overtaking', 'Masuk putaran ini': 'In this lap', 'Bendera hijau': 'Green flag', 'Balapan lanjut': 'Racing resumes', 'Keluar saat tabrakan besar': 'Comes out after a big crash',
   'Arah terbalik': 'Wrong way', 'Kembali ke lintasan': 'Back to track', 'Rem!': 'Brake!', 'GO!': 'GO!', 'Gas': 'Throttle', 'Belok kiri': 'Steer left', 'Belok kanan': 'Steer right',
   'Kamera': 'Camera', 'Kamera / POV': 'Camera / POV', 'Belakang dekat': 'Chase near', 'Belakang jauh': 'Chase far', 'Kap mesin': 'Bonnet', 'Helikopter': 'Helicopter', 'POV driver': 'Driver POV', 'Samping driver': 'Driver side',
+  'Controller tersambung': 'Controller connected', 'Controller': 'Controller', '(tersambung)': '(connected)', '(PS4, PS5, Xbox)': '(PS4, PS5, Xbox)', 'Lihat sekeliling': 'Look around', 'Ganti kamera': 'Change camera',
+  'Sambungkan lewat kabel USB atau Bluetooth, lalu tekan tombol apa saja di controller.': 'Connect by USB cable or Bluetooth, then press any button on the controller.',
   'Ganti sudut kamera': 'Change camera angle', 'Klik-tahan lalu geser layar untuk melihat sekeliling mobil, sampai ke depan.': 'Click, hold and drag to look around the car, all the way to the front.',
   'Cara mengemudi': 'Steering mode', '(layar sentuh)': '(touchscreen)', 'Bantuan': 'Assists', 'Autopilot gas': 'Auto throttle', 'Gas dan rem otomatis': 'Automatic throttle and brakes',
   'Autopilot kemudi': 'Auto steer', 'Belok mengikuti jalur': 'Steers along the racing line', 'Bantuan kemudi': 'Steering assist', 'Menjaga mobil tetap stabil': 'Keeps the car stable',

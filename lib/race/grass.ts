@@ -5,7 +5,6 @@ import type { Course } from './course';
 import type { Surface } from './surface';
 
 const CELL = 12;
-const GAP = 0.4;
 /** Jarak rumput dari tepi aspal yang ikut ditumbuhi (m). */
 const BAND = 15;
 
@@ -35,7 +34,8 @@ function tuft(THREE: any, blades: number) {
   return geometry;
 }
 
-export function createGrass(THREE: any, scene: any, track: any, course: Course, surface: Surface, options: { most: number; reach: number; blades: number }) {
+export function createGrass(THREE: any, scene: any, track: any, course: Course, surface: Surface, options: { most: number; reach: number; blades: number; /** Jarak antar rumpun (m). */ gap: number }) {
+  const GAP = options.gap;
   const keyOf = (cx: number, cz: number) => (cx + 4096) * 8192 + (cz + 4096);
   /* Petak yang dekat lintasan beserta titik lintasan di sekitarnya. */
   const nearby = new Map<number, number[]>();

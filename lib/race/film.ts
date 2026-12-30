@@ -154,6 +154,20 @@ const showFragment = (rainy: boolean) => /* glsl */ `
     vec2 toSun = (at - sunAt.xy) * vec2(span.x / span.y, 1.0);
     float close = length(toSun);
     halo += sunColor * vSun * (exp(-close * 9.0) * 0.5 + exp(-close * 2.6) * 0.16);
+    #ifdef RAYS
+    // Berkas cahaya: seberapa banyak langit terbuka di antara titik ini dan matahari.
+    if (sunAt.z > 0.0 && close < 0.7) {
+      vec2 way = (sunAt.xy - at) * min(1.0, 0.5 / max(close, 0.001)) / 24.0;
+      vec2 q = at + way * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      float open = 0.0;
+      for (int i = 0; i < 24; i++) {
+        q += way;
+        if (q.x > 0.0 && q.y > 0.0 && q.x < 1.0 && q.y < 1.0) open += step(0.99999, textureLod(depthMap, min(q * region, limit), 0.0).r);
+      }
+      open /= 24.0;
+      halo += sunColor * sunAt.z * open * open * exp(-close * 2.4) * smoothstep(0.7, 0.15, close) * 0.34;
+    }
+    #endif
     c = 1.0 - (1.0 - c) * (1.0 - min(halo * glow, 0.85));
 
     // Warna foto: gelap lebih dalam, terang hangat, teduh sejuk.
@@ -185,6 +199,7 @@ export type FilmOptions = {
   rainy: boolean; night: boolean;
   /** Kuat kontras dan warna foto 0..1. */ grade: number;
   /** Contoh teduh sekitar; 0 = dimatikan. */ shadeTaps: number;
+  /** Berkas cahaya matahari di sela pohon dan bangunan (laptop dengan GPU kuat). */ rays?: boolean;
   sunDir: any; sunColor: any; sunPower: number;
 };
 
@@ -217,7 +232,7 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     lens: { value: 0 }, lensTime: { value: 0 }, lensAspect: { value: 1 },
   };
   const calmPass = pass({ source: { value: null }, region: show.aoRegion, limit: show.aoLimit, size: aoPass.uniforms.size }, CALM_FRAGMENT);
-  const showPass = pass(show, showFragment(options.rainy), SHOW_VERTEX, needsDepth ? { DEPTH: 1 } : {});
+  const showPass = pass(show, showFragment(options.rainy), SHOW_VERTEX, needsDepth ? { DEPTH: 1, ...(options.rays && options.sunPower > 0 ? { RAYS: 1 } : {}) } : {});
 
   const upPass = pass({ source: { value: null }, used: { value: new THREE.Vector2(1, 1) }, room: { value: new THREE.Vector2(1, 1) }, screen: { value: new THREE.Vector2(1, 1) } }, SHARP_UP);
 

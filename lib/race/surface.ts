@@ -25,7 +25,9 @@ export type SurfaceOptions = { sunDir: any; sunColor: any; /** Terang matahari d
   /** Garis cat yang nama bahannya tidak menyebut garis. */
   painted?: RegExp;
   /** HP: perhitungan ringkas (SURF_LITE). */
-  lite?: boolean };
+  lite?: boolean;
+  /** Laptop/PC dengan GPU kuat: bayangan lebih rinci dan aspal berbutir halus dari dekat (SURF_RICH). */
+  rich?: boolean };
 
 /** Derau ubin 256x256: R butiran halus, G awan bercak, B bercak besar, A sel (kerikil/helai). */
 export function createNoise(THREE: any) {
@@ -107,6 +109,9 @@ const SHADE_PARS = /* glsl */ `
 #ifdef SURF_LITE
 #define SURF_CAR_TAPS 8
 #define SURF_SUN_NEAR 500.0
+#elif defined(SURF_RICH)
+#define SURF_CAR_TAPS 24
+#define SURF_SUN_NEAR 16900.0
 #else
 #define SURF_CAR_TAPS 14
 #define SURF_SUN_NEAR 3600.0
@@ -167,11 +172,21 @@ float surfSunlight(vec3 p) {
   float t = surfTexel;
   // Jauh: satu contoh saja (sudah dihaluskan perangkat keras), dekat: empat contoh.
   if (dot(p - cameraPosition, p - cameraPosition) > SURF_SUN_NEAR) return mix(1.0, texture(surfSun, vec3(c.xy, c.z)), edge * surfShade);
+  #ifdef SURF_RICH
+    // Peta dua kali lebih rapat: tepi daun dan pagar terbaca, dihaluskan sedikit seperti bayangan sungguhan.
+    float soft = 0.0;
+    for (int i = 0; i < 9; i++) {
+      float a = float(i) * 2.3999632 + 0.4;
+      soft += texture(surfSun, vec3(c.xy + vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / 9.0) * 1.9 * t, c.z));
+    }
+    return mix(1.0, soft / 9.0, edge * surfShade);
+  #else
   float lit = texture(surfSun, vec3(c.xy + vec2(-0.6, -1.1) * t, c.z))
             + texture(surfSun, vec3(c.xy + vec2(1.1, -0.6) * t, c.z))
             + texture(surfSun, vec3(c.xy + vec2(0.6, 1.1) * t, c.z))
             + texture(surfSun, vec3(c.xy + vec2(-1.1, 0.6) * t, c.z));
   return mix(1.0, lit * 0.25, edge * surfShade);
+  #endif
 }
 `;
 
@@ -292,6 +307,12 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
       vec3 grit = texture2D(surfGrit, p * 0.47).rgb;
       vec3 grit2 = texture2D(surfGrit, p2).rgb;
     #endif
+    #ifdef SURF_RICH
+      // Dari dekat batu-batu kecil aspalnya terlihat sendiri-sendiri.
+      vec3 stones = vec3(0.5);
+      float fine = 1.0 - smoothstep(14.0, 34.0, away);
+      if (fine > 0.0) stones = mix(stones, texture2D(surfGrit, vec2(p.x * 0.6 + p.y * 0.8, p.y * 0.6 - p.x * 0.8) * 1.45).rgb, fine);
+    #endif
     float spots = texture2D(surfSpots, p * 0.047).r * 2.0;
     float near = 1.0 - smoothstep(15.0, 80.0, away);
     surfGrain = grit.r * spots;
@@ -299,6 +320,9 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     // Aspal: agregat, noda dan tambalan, bercak besar. Kontras kasar tekstur bawaan diredam.
     float road = surfTone.x * mix(1.0, grit.r * 2.0, 0.62) * mix(1.0, grit2.r * 2.0, 0.34) * mix(1.0, spots, 0.42) * (1.0 + (mid.g - 0.5) * 0.2 + (wide.b - 0.5) * 0.3);
     vec3 tar = mix(vec3(lum), c, 0.5) * mix(1.0, surfTone.z / max(lum, 0.02), 0.3 + 0.35 * near) * road * vec3(1.02, 1.0, 0.965);
+    #ifdef SURF_RICH
+      tar *= mix(1.0, stones.r * 2.0, 0.5);
+    #endif
 
     // Garis cat (batas lintasan): putih atau kuning, sedikit aus, tidak ikut digelapkan seperti aspal.
     if (surfPaint > 0.5) {
@@ -346,6 +370,9 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
       }
     #else
       surfBump = ((grit.gb - 0.5) * 1.1 + (grit2.gb - 0.5) * 0.5) * surfTar;
+      #ifdef SURF_RICH
+        surfBump += (stones.gb - 0.5) * 0.9 * surfTar;
+      #endif
     #endif
   }
   #ifdef USE_ALPHATEST
@@ -480,7 +507,6 @@ vec3 transformed;
 }
 `;
 
-const SIZE = 2048;
 /** Setengah sisi kotak bayangan (m) dan jarak ke depan mobil. */
 const HALF = 150;
 const AHEAD = 95;
@@ -490,7 +516,9 @@ const SLICES = 6;
 
 export function createSurface(THREE: any, renderer: any, options: SurfaceOptions) {
   const noise = createNoise(THREE);
-  const lite = options.lite ? '#define SURF_LITE\n' : '';
+  const lite = options.lite ? '#define SURF_LITE\n' : options.rich ? '#define SURF_RICH\n' : '';
+  /** Sisi peta bayangan sirkuit (piksel). */
+  const SIZE = options.rich ? 4096 : 2048;
   const shading = options.shade > 0;
   const makeTarget = () => {
     const depth = new THREE.DepthTexture(shading ? SIZE : 4, shading ? SIZE : 4, THREE.UnsignedIntType);

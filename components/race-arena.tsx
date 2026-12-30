@@ -9,6 +9,7 @@ import { useGame } from './game-state';
 import PodiumViewer from './podium-viewer';
 import { GyroSteer, ScreenWheel } from './race-steer';
 import SteerPicker from './steer-picker';
+import { PadKeys, usePad, usePadMenu } from './pad-controls';
 
 // Lawan diutamakan dari mobil berkas ringan (cepat dimuat); grid besar memakai mobil lain lalu mengulang.
 const RIVAL_CARS = [
@@ -70,6 +71,20 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
   const [setup] = useState(() => ({ car, color, track, laps, weather, difficulty, graphics, racers, muted: !sound, racingLine, safetyCar, driver, drivers, showDriver, autoGas, autoSteer, camera }));
 
   useEffect(() => setPortalTarget(document.body), []);
+
+  // Controller: tulisan singkat saat tersambung, dan menu jeda serta hasil balapan bisa dijelajahi dengannya.
+  const padConnected = usePad();
+  const [padNote, setPadNote] = useState(false);
+  useEffect(() => {
+    setPadNote(padConnected);
+    if (!padConnected) return;
+    const timer = window.setTimeout(() => setPadNote(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [padConnected]);
+  usePadMenu(frame, Boolean(hud?.paused || hud?.results), () => {
+    if (settingsOpen) setSettingsOpen(false);
+    else if (hud?.paused) race.current?.setPaused(false);
+  });
 
   useEffect(() => {
     setRaceLoaded(false);
@@ -432,6 +447,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
           </p>
         )}
         {cameraName && <p className="hud-camera" key={cameraName}>{cameraName}</p>}
+        {padNote && !cameraName && <p className="hud-camera pad-note">Controller tersambung</p>}
 
         <div className="hud-touch">
           {steerMode === 'setir' ? (
@@ -456,7 +472,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
               <>
                 <div className="arena-progress"><i style={{ width: `${loading.percent}%` }} /></div>
                 <p role="status">{loading.message}… {loading.percent}%</p>
-                <div className="loading-keys" aria-label="Kontrol">
+                {padConnected ? <PadKeys className="loading-keys" /> : <div className="loading-keys" aria-label="Kontrol">
                   <span><kbd>W</kbd><kbd>↑</kbd> Gas</span>
                   <span><kbd>S</kbd><kbd>↓</kbd> Rem</span>
                   <span><kbd>A</kbd><kbd>D</kbd> Kemudi</span>
@@ -464,7 +480,7 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
                   <span><kbd>O</kbd> Autopilot</span>
                   <span><kbd>R</kbd> Kembali ke lintasan</span>
                   <span><kbd>Esc</kbd> Jeda</span>
-                </div>
+                </div>}
               </>
             )}
             <button className="button ghost" onClick={onExit}>Batal</button>
@@ -494,6 +510,9 @@ export default function RaceArena({ onExit }: { onExit: () => void }) {
                     <em>Ganti</em><kbd>C</kbd>
                   </button>
                   <p className="arena-tip">Klik-tahan lalu geser layar untuk melihat sekeliling mobil, sampai ke depan.</p>
+                  <h3>Controller <small>{padConnected ? '(tersambung)' : '(PS4, PS5, Xbox)'}</small></h3>
+                  {!padConnected && <p className="arena-tip">Sambungkan lewat kabel USB atau Bluetooth, lalu tekan tombol apa saja di controller.</p>}
+                  <PadKeys className="arena-pad" />
                   <h3>Cara mengemudi <small>(layar sentuh)</small></h3>
                   <div className="arena-steer">
                     <SteerPicker value={steerMode} onChange={mode => update({ steerMode: mode })} compact />

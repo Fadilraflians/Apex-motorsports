@@ -3,6 +3,8 @@ import { carUrl, createCar } from '@/lib/car-loader';
 import { createDriverModel, loadDriverKit } from '@/lib/driver-model';
 import { detachSteeringWheel, hideSteeringWheel } from './steering-wheel';
 import { driverById, drivers } from '@/lib/drivers';
+import { createPad, rumble } from '@/lib/gamepad';
+import { savingName } from '@/lib/weak-gpu';
 import { layouts } from '@/lib/track-layouts';
 import { loadTrackScene } from '@/lib/load-track';
 import { createArena, createStartLights, installFilm, lookFor, lookName, prepareTrack, type LightColor } from './arena';
@@ -233,6 +235,13 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Ultra di HP: sampai 3x (kepadatan layar HP kelas atas); mulainya lebih rendah, lihat startScale di bawah.
   const pixelRatio = Math.min(window.devicePixelRatio || 1, touchDevice ? 3 : ultra ? 2 : 1.5);
   renderer.setPixelRatio(pixelRatio);
+  // Laptop/PC dengan kartu grafis sungguhan: bayangan, pantulan, rumput, dan benda jauh lebih rinci. HP dan kartu grafis
+  // hemat daya memakai hitungan yang lebih ringan.
+  const rich = !touchDevice && (() => {
+    const context = renderer.getContext();
+    const info = context.getExtension('WEBGL_debug_renderer_info');
+    return !savingName(String(info ? context.getParameter(info.UNMASKED_RENDERER_WEBGL) : context.getParameter(context.RENDERER)));
+  })();
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = installFilm(THREE);
   // Jarak pandang sedikit di balik kabut: bagian sirkuit yang lebih jauh tidak digambar sama sekali.
@@ -241,7 +250,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const farDetail = createFarDetail(THREE, track);
   const scenery = await sceneryPromise;
   const arena = createArena(THREE, renderer, track, options.weather, {
-    scenery, lite: touchDevice, mirror: touchDevice ? (ultra ? 128 : 96) : ultra ? 256 : 128,
+    scenery, lite: touchDevice, rich, mirror: touchDevice ? (ultra ? 128 : 96) : rich ? (ultra ? 512 : 256) : ultra ? 256 : 128,
     // Shanghai: area lepas lintasan beraspal sama dengan jalurnya.
     runoff: options.trackId === 5 ? /^Prato/ : undefined,
     // Barcelona: garis putih tepi lintasannya tidak bernama garis.
@@ -468,7 +477,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   clearContacts = () => contacts.forEach(({ texture }) => texture.dispose());
   if (arena.shade > 0 && silhouettes.some(Boolean)) {
     const shadows = createCarShadows(THREE, renderer, arena.sun.position.clone().normalize(), arena.surface.uniforms, Math.min(0.94, arena.shade + 0.1), {
-      size: ultra && !touchDevice ? 4096 : 2048, cloudy: arena.shade < 0.6,
+      size: rich || (ultra && !touchDevice) ? 4096 : 2048, cloudy: arena.shade < 0.6,
     });
     outlines.forEach(({ body, geometry }) => geometry && shadows.add(body.group, geometry));
     carShadows = shadows;
@@ -521,14 +530,15 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   createRubber(THREE, world.scene, course, lineLane, playerProfile, arena.surface.noise, rainy);
   // Rumput tiga dimensi di sekitar pemain.
   const grass = createGrass(THREE, world.scene, track, course, arena.surface, touchDevice
-    ? { most: ultra ? 8000 : 4200, reach: ultra ? 48 : 36, blades: ultra ? 7 : 5 }
-    : { most: ultra ? 16000 : 9000, reach: ultra ? 62 : 46, blades: 7 });
+    ? { most: ultra ? 8000 : 4200, reach: ultra ? 48 : 36, blades: ultra ? 7 : 5, gap: 0.4 }
+    : rich ? { most: ultra ? 42000 : 24000, reach: ultra ? 92 : 70, blades: 7, gap: 0.33 }
+    : { most: ultra ? 16000 : 9000, reach: ultra ? 62 : 46, blades: 7, gap: 0.4 });
   // Skala gambar terhadap layar (lihat adaptResolution).
   let renderScale = 1;
   const grow = (dt: number) => {
     // Kira-kira 1,3 piksel pada resolusi yang sedang dipakai.
-    farDetail.update(camera.position, dt, Math.max(ultra ? 0.0005 : 0.0008, (touchDevice ? 2.2 : 1.55) / (renderer.domElement.height * Math.min(2, renderScale))));
-    const at = player.body.group.position, reach = touchDevice ? 17 : 24;
+    farDetail.update(camera.position, dt, Math.max(rich ? 0.0004 : ultra ? 0.0005 : 0.0008, (touchDevice ? 2.2 : rich ? 1.05 : 1.55) / (renderer.domElement.height * Math.min(2, renderScale))));
+    const at = player.body.group.position, reach = touchDevice ? 17 : rich ? 36 : 24;
     grass?.update(dt, at.x + Math.sin(player.heading) * reach, at.y, at.z + Math.cos(player.heading) * reach);
   };
   const effects = createEffects(THREE, world.scene);
@@ -605,6 +615,13 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const input: Record<Control, boolean> = { gas: false, brake: false, left: false, right: false };
   /** Kemudi analog dari setir layar atau gyro: -1 (kanan) .. 1 (kiri); null = tidak dipakai. */
   let analog: number | null = null;
+  // Controller (PS4 dan sejenisnya), dibaca tiap bingkai. Kemudi: -1 (kanan) .. 1 (kiri).
+  const pad = createPad();
+  let padGas = 0;
+  let padBrake = 0;
+  let padSteer = 0;
+  let padActive = -1e9; // kapan terakhir dipakai (ms): hanya bergetar bila sedang dipegang
+  let sinceRumble = 0;
   let muted = options.muted;
   let paused = false;
   let assist = true;
@@ -704,9 +721,12 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     if (racer.you || distance < 8) {
       shake = Math.max(shake, s * (racer.you ? 1 : 0.6));
       const now = performance.now();
-      if (s > 0.12 && now - lastBuzz > 160 && 'vibrate' in navigator) {
+      if (s > 0.12 && now - lastBuzz > 160) {
         lastBuzz = now;
-        try { navigator.vibrate(Math.round(18 + s * 70)); } catch {}
+        if (now - padActive < 15000) {
+          rumble(0.25 + s * 0.75, 0.3 + s * 0.5, 120 + s * 220);
+          sinceRumble = -0.3;
+        } else if ('vibrate' in navigator) try { navigator.vibrate(Math.round(18 + s * 70)); } catch {}
       }
     }
   };
@@ -809,7 +829,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
 
     // Kemudi: tombol pemain selalu menang; tanpa tombol, autopilot mengejar titik di garis balap (pure pursuit).
     const buttons = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-    const analogTurn = !buttons && analog !== null && Math.abs(analog) > 0.03 ? analog : 0;
+    const handTurn = padSteer || analog || 0;
+    const analogTurn = !buttons && Math.abs(handTurn) > 0.03 ? handTurn : 0;
     const turning = buttons || analogTurn;
     let wantSteer = turning;
     const steering = autoSteer && !turning && p.v > 0.5;
@@ -827,13 +848,13 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
 
     // Gas/rem: tombol pemain selalu menang; tanpa tombol, autopilot menjaga kecepatan garis balap.
     // Gas autopilot bertahap (seperti kaki sungguhan), bukan hidup-mati, supaya mesin tidak tersendat-sendat.
-    let gas = input.gas ? 1 : 0;
-    let brake = input.brake;
-    let brakeForce = BRAKE;
+    let gas = input.gas ? 1 : padGas;
+    let brake = input.brake || padBrake > 0;
+    let brakeForce = input.brake ? BRAKE : BRAKE * Math.max(0.15, padBrake);
     let autoBraking = false;
     const drag = 0.45 + 0.00045 * p.v * p.v;
     const power = accel * Math.max(0, 1 - (p.v / (top * 1.07)) ** 2) * (surface ? 0.55 : 1);
-    if (autoGas && !input.gas && !input.brake) {
+    if (autoGas && !gas && !brake) {
       const want = autoSpeed(p);
       if (p.v > want + 0.8) {
         brake = true;
@@ -1632,7 +1653,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       // gas berkedip-kedip tiap bingkai dan suara mesin terdengar putus-putus/rusak (paling jelas setelah finis).
       racer.accel += ((racer.v - racer.lastV) / Math.max(dt, 1e-3) - racer.accel) * Math.min(1, dt * 3);
       const pushing = speed > 1 ? clamp((racer.accel + 1.2) / 3.5, 0, 1) : 0;
-      const wanted = driving ? (phase === 'racing' ? playerGas : input.gas && !input.brake ? 1 : 0) : pushing;
+      const wanted = driving ? (phase === 'racing' ? playerGas : revving() && !input.brake && !padBrake ? 1 : 0) : pushing;
       racer.throttle += (wanted - racer.throttle) * Math.min(1, dt * (driving ? 12 : 2.5));
       racer.lastV = racer.v;
       racer.lastHeading = racer.heading;
@@ -1824,7 +1845,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const speed = Math.abs(player.v);
     const gearSize = top / GEARS;
     const gear = Math.min(GEARS, 1 + Math.floor(speed / gearSize));
-    const rpm = phase === 'countdown' ? (input.gas ? 0.75 : 0.12) : Math.min(1, 0.25 + ((speed - (gear - 1) * gearSize) / gearSize) * 0.75);
+    const rpm = phase === 'countdown' ? (revving() ? 0.75 : 0.12) : Math.min(1, 0.25 + ((speed - (gear - 1) * gearSize) / gearSize) * 0.75);
     const aim = playerProfile[course.indexAt(player.s + speed * 0.55).i];
     const position = ordered().indexOf(player) + 1;
     if (pov) {
@@ -1867,7 +1888,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   };
 
   /* ---------- Masukan ---------- */
-  const release = () => { (Object.keys(input) as Control[]).forEach(key => (input[key] = false)); analog = null; };
+  const release = () => { (Object.keys(input) as Control[]).forEach(key => (input[key] = false)); analog = null; padGas = padBrake = padSteer = 0; };
   const setPaused = (value: boolean) => {
     if (phase === 'finished') return;
     paused = value;
@@ -1956,6 +1977,50 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       options.onAutopilot?.({ autoGas: on, autoSteer: on });
     }
   };
+  const pollPad = (dt: number) => {
+    const state = pad.read();
+    padGas = padBrake = padSteer = 0;
+    if (!state) return;
+    const { hits } = state;
+    if (hits.size || state.gas || state.brake || state.steer) padActive = performance.now();
+    if (hits.size) audio.resume();
+    if (hits.has('options')) {
+      setPaused(!paused);
+      return;
+    }
+    if (paused) return;
+    // Tombol apa pun saat tur pembuka: langsung ke grid.
+    if (tour > 0) {
+      if (hits.size) skipTour();
+      return;
+    }
+    padGas = state.gas;
+    padBrake = state.brake;
+    padSteer = state.steer;
+    if (hits.has('triangle')) cycleCamera();
+    if (hits.has('share')) recover();
+    if (hits.has('square')) {
+      const on = toggleAutopilot();
+      options.onAutopilot?.({ autoGas: on, autoSteer: on });
+    }
+    // Stik kanan: melihat ke arah stik (kanan = ke kanan, bawah = ke belakang), dan kembali sendiri setelah dilepas.
+    if (!look360.dragging && (state.lookX || state.lookY)) {
+      const follow = 1 - Math.exp(-dt * 9);
+      const want = cameraMode === POV ? -state.lookX * POV_TURN : -Math.atan2(state.lookX, -state.lookY) * Math.min(1, Math.hypot(state.lookX, state.lookY));
+      look360.yaw = wrapAngle(look360.yaw + wrapAngle(want - look360.yaw) * follow);
+      look360.idle = 0.4;
+    }
+    // Keluar jalur atau ban kehilangan cengkeraman terasa halus di tangan.
+    sinceRumble += dt;
+    if (sinceRumble > 0.11 && phase === 'racing' && Math.abs(player.v) > 8 && performance.now() - padActive < 15000) {
+      const rough = offroad ? 0.35 : tyreSlip > 0.5 ? 0.18 * tyreSlip : 0;
+      if (rough) rumble(offroad ? 0.22 : 0, rough, 140);
+      sinceRumble = 0;
+    }
+  };
+  function revving() { return input.gas || padGas > 0.1; }
+  /** Controller mati atau kabelnya terlepas di tengah balapan: jeda, jangan biarkan mobil melaju sendiri. */
+  const padLost = () => { if (performance.now() - padActive < 15000 && !paused && tour <= 0) setPaused(true); };
   const keyup = (event: KeyboardEvent) => {
     const control = KEYS[event.code];
     if (control) input[control] = false;
@@ -1996,6 +2061,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   window.addEventListener('keydown', keydown);
   window.addEventListener('keyup', keyup);
   window.addEventListener('blur', release);
+  window.addEventListener('gamepaddisconnected', padLost);
   document.addEventListener('visibilitychange', hidden);
 
   host.appendChild(renderer.domElement);
@@ -2018,7 +2084,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let scalable = true;
   const film = createFilm(THREE, renderer, {
     rainy, night: arena.night, grade: arena.grade,
-    shadeTaps: touchDevice ? (ultra ? 8 : 6) : ultra ? 12 : 8,
+    shadeTaps: touchDevice ? (ultra ? 8 : 6) : rich ? 16 : ultra ? 12 : 8, rays: rich,
     sunDir: arena.glare.dir, sunColor: arena.glare.color, sunPower: arena.glare.power,
   });
   const draw = () => {
@@ -2261,6 +2327,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const dt = Math.min(0.05, frameTime);
     previous = now;
     adaptResolution(frameTime);
+    pollPad(dt);
     if (!paused) {
       time += dt;
       // Dua langkah kecil per bingkai agar tabrakan dinding tetap stabil.
@@ -2271,7 +2338,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       if (extras > 0) {
         carShadows?.update(player.body.group.position, player.heading);
         // Pantulan tidak perlu tiap bingkai: laptop sepertiganya, HP seperempatnya.
-        if (extras > 1 && ++sinceMirror >= (touchDevice ? 4 : 3)) {
+        if (extras > 1 && ++sinceMirror >= (touchDevice ? 4 : rich ? 2 : 3)) {
           sinceMirror = 0;
           world.reflect(player.body.group.position);
         }
@@ -2320,6 +2387,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     window.removeEventListener('keydown', keydown);
     window.removeEventListener('keyup', keyup);
     window.removeEventListener('blur', release);
+    window.removeEventListener('gamepaddisconnected', padLost);
     document.removeEventListener('visibilitychange', hidden);
     audio.close();
     film.dispose();

@@ -7,5 +7,8 @@ export function onSavingGpu(): boolean {
   const info = gl.getExtension('WEBGL_debug_renderer_info');
   const name = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
   gl.getExtension('WEBGL_lose_context')?.loseContext();
-  return /Intel.*(HD|Iris)|Radeon\(TM\) Graphics|Vega \d+ Graphics/i.test(name);
+  return savingName(name);
 }
+
+/** Nama kartu grafis bawaan prosesor (atau tanpa kartu grafis sama sekali). */
+export const savingName = (name: string) => /Intel.*(HD|Iris)|Radeon\(TM\) Graphics|Vega \d+ Graphics|SwiftShader|Basic Render/i.test(name);
