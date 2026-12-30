@@ -283,7 +283,7 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     #ifdef SURF_LITE
       // Butiran sudah melebur rata sejauh ini.
       vec3 grit = vec3(0.5), grit2 = vec3(0.5);
-      float seen = 1.0 - smoothstep(38.0, 60.0, away);
+      float seen = 1.0 - smoothstep(70.0, 110.0, away);
       if (seen > 0.0) {
         grit = mix(grit, texture2D(surfGrit, p * 0.47).rgb, seen);
         grit2 = mix(grit2, texture2D(surfGrit, p2).rgb, seen);
@@ -490,7 +490,6 @@ const SLICES = 6;
 
 export function createSurface(THREE: any, renderer: any, options: SurfaceOptions) {
   const noise = createNoise(THREE);
-  if (options.lite) noise.anisotropy = 2;
   const lite = options.lite ? '#define SURF_LITE\n' : '';
   const shading = options.shade > 0;
   const makeTarget = () => {

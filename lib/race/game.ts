@@ -174,7 +174,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const wheelSpecsPromise = loadWheelSpecs(options.signal);
   const touchDevice = window.matchMedia('(pointer: coarse)').matches;
   // Foto langit dan tanah, dan bentuk ringan tiap mobil untuk bayangannya.
-  const sceneryPromise = loadScenery(THREE, lookName(options.weather), touchDevice);
+  const sceneryPromise = loadScenery(THREE, lookName(options.weather));
   const silhouettesPromise = carsPromise.then(() => Promise.all(entrants.map(entrant => loadSilhouette(THREE, entrant.file)))).catch(() => []);
   const safetyShape = loadSilhouette(THREE, SAFETY_CAR).catch(() => null);
   // Model driver pemain selalu dimuat: kamera POV memakai mata dan tangannya di setir.
@@ -231,7 +231,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Laptop/PC: kanvas sama dengan resolusi asli layar. Adegannya boleh digambar lebih besar dari kanvas (sampai 8K) lalu
   // dirapatkan, lihat maxScale di bawah.
   // Ultra di HP: sampai 3x (kepadatan layar HP kelas atas); mulainya lebih rendah, lihat startScale di bawah.
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, touchDevice ? (ultra ? 3 : 2.5) : ultra ? 2 : 1.5);
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, touchDevice ? 3 : ultra ? 2 : 1.5);
   renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = installFilm(THREE);
@@ -2106,15 +2106,17 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Resolusi menyesuaikan beban GPU, dinilai tiap setengah detik. Perubahan skala tidak mengubah ukuran
   // kanvas (lihat draw), jadi bisa sering dan halus tanpa satu bingkai pun tersendat. Naik dicoba pelan;
   // bila percobaan naik ternyata membuat lambat, skala turun lagi dan percobaan berikutnya ditunda lebih lama.
-  // HP: paling buruk tetap 1 piksel per piksel CSS.
-  const minScale = touchDevice ? Math.max(0.55, Math.min(0.8, 1.4 / pixelRatio)) : 0.7;
+  // HP: ketajaman didahulukan. Paling rendah 2 piksel per piksel CSS (Ultra 2,4); bila masih berat, efek kecil yang dikurangi.
+  const minScale = touchDevice ? Math.min(1, (ultra ? 2.4 : 2) / pixelRatio) : 0.7;
   // Di GPU kuat adegan digambar lebih besar dari layar: Standar sampai 1,5x, Ultra sampai 8K (7680 piksel).
   const maxScale = () => {
     const { width } = renderer.domElement;
-    return touchDevice ? 1 : Math.max(1, Math.min(ultra ? 4 : 1.5, (ultra ? 7680 : 3840) / width, renderer.capabilities.maxTextureSize / width));
+    // HP Ultra: sampai 1,5x piksel layarnya (sekitar 4K); lebih dari itu memori Safari tidak cukup.
+    if (touchDevice) return ultra ? Math.max(1, Math.min(1.5, 3840 / width)) : 1;
+    return Math.max(1, Math.min(ultra ? 4 : 1.5, (ultra ? 7680 : 3840) / width, renderer.capabilities.maxTextureSize / width));
   };
   // HP mulai sedikit di bawah penuh lalu naik sendiri bila GPU sanggup: awal balapan tidak tersendat.
-  if (touchDevice && pixelRatio > 1.25) renderScale = Math.max(minScale, Math.min(0.85, 1.9 / pixelRatio));
+  if (touchDevice && pixelRatio > 1.25) renderScale = Math.max(minScale, Math.min(1, 2.6 / pixelRatio));
   // Rem darurat bertahap: bayangan celah, rumput 3D, pantulan dibekukan, bayangan mobil.
   let slowAtFloor = 0;
   let extras = 4;
@@ -2142,11 +2144,15 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let idleBeats = 0;
   let sinceCheck = 0;
   let nextCheck = 0; // detik sampai uji berikutnya boleh dilakukan
-  // HP mengejar 60 bingkai: di bawah 54 sudah dianggap lambat. Urutannya bayangan celah, lalu resolusi terendah yang kedua,
-  // baru rumput 3D dan pantulan.
-  const slowest = touchDevice ? 1 / 54 : 1 / 32;
+  // HP mengejar 60 bingkai: di bawah 54 bayangan celah dimatikan. Resolusi baru turun ke batas kedua di bawah 42, dan rumput 3D
+  // serta pantulan dikurangi di bawah 32: gambar tajam lebih penting daripada 60 bingkai pas.
+  const slowest = () => (!touchDevice ? 1 / 32 : extras === 4 ? 1 / 54 : floor > lastFloor ? 1 / 42 : 1 / 32);
   let floor = minScale;
-  const lastFloor = touchDevice ? Math.min(minScale, Math.max(0.36, 1.1 / pixelRatio)) : minScale;
+  // Bila resolusi sudah diturunkan 0,13 lebih tetapi tidak lebih lancar, hambatannya bukan jumlah piksel (CPU, HP panas):
+  // resolusi dikembalikan dan tidak diturunkan lagi untuk sementara, supaya gambar tidak buram percuma.
+  let trial: { scale: number; average: number } | null = null;
+  let keepSharp = 0;
+  const lastFloor = touchDevice ? Math.min(minScale, 1.6 / pixelRatio) : minScale;
   // Ternyata bukan GPU yang lambat: semua yang sempat dimatikan dinyalakan lagi.
   const restoreExtras = () => {
     if (extras < 4) {
@@ -2162,6 +2168,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const adaptResolution = (frameTime: number) => {
     if (document.hidden || paused || !scalable) return;
     upBlock -= frameTime;
+    keepSharp -= frameTime;
     sinceCheck += frameTime;
     if (idle > 0) {
       // Dua bingkai pertama masih menunggu GPU menyelesaikan gambar sebelumnya.
@@ -2200,16 +2207,35 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       goodWindows = 0;
       if (probing) {
         // HP: tiap percobaan yang gagal terasa sebagai sentakan, jadi cepat berhenti mencoba.
-        backoff = Math.min(touchDevice ? 300 : 30, backoff * (touchDevice ? 5 : 2));
+        backoff = Math.min(touchDevice ? 60 : 30, backoff * (touchDevice ? 3 : 2));
         upBlock = backoff;
       }
       probing = false;
+      // Lama bingkai dipotong di 0,05 detik (lihat atas), jadi di sekitar itu perbandingannya tidak bisa dipercaya.
+      const crawling = average > 0.042;
+      if (crawling) trial = null;
+      if (trial && trial.scale - renderScale > 0.13) {
+        if (average > trial.average * 0.92) {
+          renderScale = trial.scale;
+          keepSharp = 60;
+          slowAtFloor = 0;
+        }
+        trial = null;
+      }
+      if (keepSharp > 0 && !crawling) {
+        slowAtFloor = average > 1 / 32 ? slowAtFloor + 1 : 0;
+        if (slowAtFloor >= 3 && extras > 1) dropExtras();
+        return;
+      }
+      if (!crawling) trial ??= { scale: renderScale, average };
       if (renderScale <= floor + 0.001) {
         // Laptop: sedikit di bawah 60 tidak apa-apa; yang dihindari adalah balapan yang benar-benar tersendat.
-        slowAtFloor = average > (locked ? 1 / 28 : slowest) ? slowAtFloor + 1 : 0;
+        slowAtFloor = average > (locked ? 1 / 28 : slowest()) ? slowAtFloor + 1 : 0;
         if (slowAtFloor >= (touchDevice ? 3 : 8)) {
-          if (extras === 4 || floor === lastFloor) {
+          if (extras === 4 || floor <= lastFloor) {
             if (extras > 1 || (extras > 0 && average > 1 / 24)) dropExtras();
+            // HP yang sangat lemah: tetap bisa dimainkan walau lebih lembut.
+            else if (touchDevice && average > 1 / 24) floor = Math.min(floor, 1.1 / pixelRatio);
           } else {
             floor = lastFloor;
             slowAtFloor = 0;
@@ -2219,6 +2245,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       renderScale = Math.max(floor, renderScale - (renderScale > 1 ? 0.2 : average > 1 / 40 ? 0.1 : 0.05));
     } else if (locked ? steady : average < 1 / 58) {
       probing = false;
+      trial = null;
       if (++goodWindows >= (backoff > 2 ? 4 : 2) && upBlock <= 0 && renderScale < maxScale()) {
         goodWindows = 0;
         renderScale = Math.min(maxScale(), renderScale + (renderScale >= 1 ? 0.1 : 0.05));

@@ -262,8 +262,8 @@ export function createFilm(THREE: any, renderer: any, options: FilmOptions) {
     shading: options.shadeTaps > 0,
     render(scene: any, camera: any, scale: number) {
       const canvas = renderer.domElement;
-      // Ruang supersampling disiapkan sekali jalan per tingkat (1x, 2x, 4x), bukan tiap skala naik sedikit.
-      const need = scale <= 1 ? 1 : scale <= 2 ? 2 : 4;
+      // Ruang supersampling disiapkan sekali jalan per tingkat (1x, 1,5x, 2x, 4x), bukan tiap skala naik sedikit.
+      const need = scale <= 1 ? 1 : scale <= 1.5 ? 1.5 : scale <= 2 ? 2 : 4;
       if (!main || mid.width !== canvas.width || mid.height !== canvas.height || need > room) {
         room = Math.max(room, need);
         make(canvas.width, canvas.height);

@@ -20,8 +20,8 @@ export type Scenery = { sky: Sky | null; tar: any; spots: any; turf: any };
 
 const PHOTOS: Record<string, string> = { CERAH: 'cerah', BERAWAN: 'berawan', SENJA: 'senja', HUJAN: 'hujan' };
 
-/** look = nama cuaca (kunci LOOKS); small = HP: foto langit setengah ukuran. */
-export async function loadScenery(THREE: any, look: string, small: boolean): Promise<Scenery> {
+/** look = nama cuaca (kunci LOOKS). */
+export async function loadScenery(THREE: any, look: string): Promise<Scenery> {
   const loader = new THREE.TextureLoader();
   const image = (name: string) => loader.loadAsync(url(name)).catch(() => null);
   const tile = (name: string) => image(name).then((texture: any) => {
@@ -31,7 +31,7 @@ export async function loadScenery(THREE: any, look: string, small: boolean): Pro
   const photo = PHOTOS[look];
   const [info, picture, tar, spots, turf] = await Promise.all([
     photo ? fetch(url('langit.json')).then(r => r.json() as Promise<SkyInfo>).catch(() => null) : null,
-    photo ? image(`langit-${photo}${small ? '-s' : ''}.webp`) : null,
+    photo ? image(`langit-${photo}.webp`) : null,
     tile('aspal.jpg'), tile('noda.webp'), tile('rumput.webp'),
   ]);
   let sky: Sky | null = null;
