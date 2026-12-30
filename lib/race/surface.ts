@@ -9,6 +9,7 @@
 
 import { weaveCarbon } from '@/lib/carbon-fiber';
 import type { Scenery } from './scenery';
+import type { Verge, VergeMap } from './verge';
 
 type Uniform<T = any> = { value: T };
 
@@ -20,10 +21,9 @@ const FOLIAGE = /tree|pine|bush|leaf|leaves/i;
 export type SurfaceOptions = { sunDir: any; sunColor: any; /** Terang matahari dan warna cakrawala, untuk kilap aspal. */ shine: number; skyColor: any; wet: boolean; night: boolean; /** 0..1: kuat bayangan matahari. */ shade: number;
   /** Foto aspal, noda, rumput, dan cakrawala (lib/race/scenery.ts). */
   photos: Pick<Scenery, 'tar' | 'spots' | 'turf'> & { ring: any; ringTurn: number };
-  /** Bahan tepi lintasan yang beraspal sama dengan jalurnya: dibuat lebih terang supaya batasnya terbaca. */
-  runoff?: RegExp;
-  /** Garis cat yang nama bahannya tidak menyebut garis. */
-  painted?: RegExp;
+  /** Lahan di luar jalur yang seharusnya rumput atau kerikil (lib/race/verge.ts). */
+  verge?: Verge;
+  vergeMap?: VergeMap | null;
   /** HP: perhitungan ringkas (SURF_LITE). */
   lite?: boolean;
   /** Laptop/PC dengan GPU kuat: bayangan lebih rinci dan aspal berbutir halus dari dekat (SURF_RICH). */
@@ -199,6 +199,9 @@ uniform sampler2D surfSpots;   // noda dan bekas ban
 uniform sampler2D surfTurf;    // helai rumput
 uniform sampler2D surfRing;    // warna cakrawala keliling
 uniform float surfRingTurn;
+uniform float surfVerge;       // 1 = kerikil, 2 = bahan jalur yang di luar tepinya rumput dan kerikil
+uniform sampler2D surfEdge;    // jarak dari tepi lintasan (m), dan ruas yang diolah
+uniform vec4 surfEdgeAt;
 uniform float surfPaint;       // 1 = garis cat, 0.4 = lapangan rumput, -1 = pohon
 uniform vec4 surfTone;     // x: penguat aspal, y: penguat rumput, z: cerah rata-rata tekstur, w: penguat dedaunan
 uniform float surfWet;     // 0 kering .. 1 basah kuyup
@@ -291,6 +294,21 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
       surfTar = 0.0;
     }
     vec2 p = vSurf.xz;
+    // Lahan di luar jalur: rumput di tepinya, kerikil di belakangnya (lib/race/verge.ts).
+    float stony = step(0.5, surfVerge) * step(surfVerge, 1.5) * flatness;
+    if (surfVerge > 1.5 && surfTar > 0.0) {
+      vec2 beyond = texture2D(surfEdge, (p - surfEdgeAt.xy) * surfEdgeAt.zw).rg;
+      if (beyond.g > 0.4 && beyond.r > 0.6) {
+        float wave = (texture2D(surfNoise, p * 0.043).g - 0.5) * 1.6 + (texture2D(surfNoise, p * 0.31).g - 0.5) * 0.5;
+        float out1 = smoothstep(0.95, 1.1, beyond.r) * smoothstep(0.45, 0.6, beyond.g) * surfTar;
+        stony = out1 * smoothstep(5.0, 5.35, beyond.r + wave);
+        grass = max(grass, out1 - stony);
+        lum = mix(lum, surfTone.z, 0.82 * out1);
+        c = mix(c, vec3(0.95, 1.06, 0.6) * lum, 0.82 * out1);
+        surfTar *= 1.0 - out1;
+      }
+    }
+    if (stony > 0.0) { surfTar *= 1.0 - stony; grass *= 1.0 - stony; }
     // Butiran, noda, dan helai diambil dari foto aspal dan rumput asli; dari jauh fotonya melebur sendiri jadi rata.
     // Tiap foto dipakai dalam dua skala dan arah supaya pengulangannya tidak terbaca.
     vec4 mid = texture2D(surfNoise, p * 0.061 + 0.37);
@@ -349,6 +367,16 @@ vec3 surfFace = normalize(cross(dFdx(vSurf), dFdy(vSurf)));
     #ifdef SURF_LITE
     }
     #endif
+
+    if (stony > 0.0) {
+      // Kerikil: batu-batu kecil berbayang, dengan alur dan gundukan lebar.
+      float cell = texture2D(surfNoise, p * 0.43).a, cell2 = texture2D(surfNoise, p2 * 1.9 + 0.2).a;
+      float pebble = mix(0.62, 1.22, smoothstep(0.05, 0.55, 1.0 - min(cell, cell2))) * mix(1.0, grit.r * 2.0, 0.5);
+      vec3 stone = vec3(0.37, 0.31, 0.215) * mix(vec3(1.0), vec3(0.88, 0.94, 1.08), mid.b) * (1.0 + (mid.g - 0.5) * 0.36 + (wide.b - 0.5) * 0.3);
+      c = mix(c, stone * mix(1.0, pebble, 0.35 + 0.65 * near), stony);
+      sat = mix(sat, 0.0, stony);
+      surfLawn = max(surfLawn, stony);
+    }
 
     // Tanah dan tebing kemerahan ditarik ke cokelat alami; cat putih lebar (marka, kerb) tidak menyilaukan.
     float soil = (1.0 - field) * step(c.g, c.r) * step(c.b, c.g) * smoothstep(0.12, 0.25, sat) * (1.0 - smoothstep(0.5, 0.68, sat)) * (1.0 - grass);
@@ -555,6 +583,8 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
 
   const uniforms: Record<string, Uniform> = {
     surfCrisp: { value: 0 },
+    surfEdge: { value: options.vergeMap?.texture ?? flat },
+    surfEdgeAt: { value: options.vergeMap?.frame ?? new THREE.Vector4() },
     surfGrit: { value: photos.tar ?? flat },
     surfSpots: { value: photos.spots ?? flat },
     surfTurf: { value: photos.turf ?? flat },
@@ -668,14 +698,16 @@ export function createSurface(THREE: any, renderer: any, options: SurfaceOptions
     const [r, g, b] = meanOf(source);
     const lum = Math.max(0.01, 0.2126 * r + 0.7152 * g + 0.0722 * b);
     // Aspal sungguhan memantulkan ~10% cahaya, rumput ~9%: tekstur yang terlalu terang diturunkan ke sana.
-    const road = Math.min(1.15, Math.max(0.3, (options.night ? 0.105 : 0.128) / lum)) * (options.runoff?.test(source.name) ? 1.75 : 1);
-    const painted = options.painted?.test(source.name) || (PAINTED.test(source.name) && !NOT_PAINTED.test(source.name));
+    const road = Math.min(1.15, Math.max(0.3, (options.night ? 0.105 : 0.128) / lum));
+    const { verge } = options;
+    const painted = verge?.painted?.test(source.name) || (PAINTED.test(source.name) && !NOT_PAINTED.test(source.name));
     const turf = Math.min(1.3, Math.max(0.35, 0.092 / lum));
     const tone = new THREE.Vector4(road, turf, lum, Math.min(2.6, Math.max(0.8, 0.085 / lum)));
     tones.set(material, new THREE.Vector4(road, turf, lum, painted ? 1 : 0));
-    const field = !painted && isLawn(source);
+    const field = !painted && (verge?.lawn?.test(source.name) || isLawn(source));
     if (field) turfs.add(material);
-    const own = { ...uniforms, surfTone: { value: tone }, surfPaint: { value: field ? 0.4 : painted ? 1 : FOLIAGE.test(source.name) ? -1 : 0 } };
+    const own = { ...uniforms, surfTone: { value: tone }, surfPaint: { value: field ? 0.4 : painted ? 1 : FOLIAGE.test(source.name) ? -1 : 0 },
+      surfVerge: { value: verge?.gravel?.test(source.name) ? 1 : options.vergeMap && verge?.shared?.test(source.name) ? 2 : 0 } };
     material.onBeforeCompile = (shader: any) => {
       Object.assign(shader.uniforms, own);
       shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PARS_VERTEX}`).replace('#include <project_vertex>', VERTEX);
@@ -844,6 +876,10 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
     toneOf: (material: any) => tones.get(material) ?? new THREE.Vector4(1, 1, 0.3, 1),
     /** Bahan ini lapangan rumput? */
     isTurf: (material: any) => turfs.has(material),
+    /** Bahan yang digambar sebagai kerikil? */
+    isGravel: (material: any) => Boolean(material.name && options.verge?.gravel?.test(material.name)),
+    /** Lahan aspal yang diolah menjadi rumput/kerikil di titik ini (lib/race/verge.ts). */
+    vergeAt: (x: number, z: number) => options.vergeMap?.kindAt(x, z) ?? null,
     patchCar,
     patchContact,
     patchGrass,
@@ -869,6 +905,7 @@ surfLit *= surfCarLight(vSurf + surfSunDir * 0.03);`)
     dispose() {
       noise.dispose();
       flat.dispose();
+      options.vergeMap?.texture.dispose();
       [photos.tar, photos.spots, photos.turf, photos.ring].forEach(texture => texture?.dispose());
       shown.dispose();
       drawn.dispose();

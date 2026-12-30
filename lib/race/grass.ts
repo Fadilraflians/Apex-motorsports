@@ -55,6 +55,8 @@ export function createGrass(THREE: any, scene: any, track: any, course: Course, 
 
   /* Segitiga rumput per petak: 3 titik (x, y, z) dan terang teksturnya di tiap titik. */
   const cells = new Map<number, number[]>();
+  /* Segitiga tanah berpasir/kerikil per petak (x, z tiga titik), untuk debu yang terlempar ban. */
+  const loose = new Map<number, number[]>();
   const probe = document.createElement('canvas');
   probe.width = probe.height = 48;
   const ctx = probe.getContext('2d', { willReadFrequently: true });
@@ -82,6 +84,20 @@ export function createGrass(THREE: any, scene: any, track: any, course: Course, 
     if (b > g || (g - Math.max(r * 0.93, b)) / (most + 0.03) < 0.085) return 0;
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
+  /** Warna pasir, kerikil, atau tanah. */
+  const sandAt = (pixels: Uint8ClampedArray, u: number, v: number, tint: any) => {
+    const px = Math.min(47, Math.floor((u - Math.floor(u)) * 48)), py = Math.min(47, Math.floor((v - Math.floor(v)) * 48));
+    const o = (py * 48 + px) * 4;
+    const r = linear[pixels[o]] * tint.r, g = linear[pixels[o + 1]] * tint.g, b = linear[pixels[o + 2]] * tint.b;
+    return pixels[o + 3] > 200 && r >= g && g > b && (r - b) / r > 0.22 && (r - b) / r < 0.75 && r > 0.06;
+  };
+  const inside = (x: number, z: number, list: number[], t: number, ys: number) => {
+    const ax = list[t], az = list[t + ys], bx = list[t + 1 + ys], bz = list[t + 1 + ys * 2], qx = list[t + 2 + ys * 2], qz = list[t + 2 + ys * 3];
+    const det = (bz - qz) * (ax - qx) + (qx - bx) * (az - qz);
+    if (Math.abs(det) < 1e-6) return false;
+    const u = ((bz - qz) * (x - qx) + (qx - bx) * (z - qz)) / det, v = ((qz - az) * (x - qx) + (ax - qx) * (z - qz)) / det;
+    return u >= 0 && v >= 0 && u + v <= 1;
+  };
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   track.traverse((mesh: any) => {
     if (!mesh.isMesh || Array.isArray(mesh.material)) return;
@@ -93,7 +109,7 @@ export function createGrass(THREE: any, scene: any, track: any, course: Course, 
     const pixels = picture(image);
     if (!pixels) return;
     const { y: tone, z: usual } = surface.toneOf(material);
-    const turf = surface.isTurf(material);
+    const turf = surface.isTurf(material), gravel = surface.isGravel(material);
     const matrix = mesh.matrixWorld;
     const turn = material.map.matrix;
     material.map.updateMatrix?.();
@@ -102,8 +118,10 @@ export function createGrass(THREE: any, scene: any, track: any, course: Course, 
     for (let t = 0; t < list.length; t += 3) {
       const i = list[t], j = list[t + 1], k = list[t + 2];
       const u0 = (uv.getX(i) + uv.getX(j) + uv.getX(k)) / 3, v0 = (uv.getY(i) + uv.getY(j) + uv.getY(k)) / 3;
-      const lum = turf ? usual : greenAt(pixels, e[0] * u0 + e[3] * v0 + e[6], e[1] * u0 + e[4] * v0 + e[7], material.color);
-      if (!lum) continue;
+      const pu = e[0] * u0 + e[3] * v0 + e[6], pv = e[1] * u0 + e[4] * v0 + e[7];
+      const lum = turf ? usual : gravel ? 0 : greenAt(pixels, pu, pv, material.color);
+      const sand = !lum && (gravel || sandAt(pixels, pu, pv, material.color));
+      if (!lum && !sand) continue;
       a.fromBufferAttribute(at, i).applyMatrix4(matrix);
       b.fromBufferAttribute(at, j).applyMatrix4(matrix);
       c.fromBufferAttribute(at, k).applyMatrix4(matrix);
@@ -116,6 +134,12 @@ export function createGrass(THREE: any, scene: any, track: any, course: Course, 
       for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
         const key = keyOf(cx, cz);
         if (!nearby.has(key)) continue;
+        if (sand) {
+          let patch = loose.get(key);
+          if (!patch) loose.set(key, (patch = []));
+          patch.push(a.x, a.z, b.x, b.z, c.x, c.z);
+          continue;
+        }
         let cell = cells.get(key);
         if (!cell) cells.set(key, (cell = []));
         cell.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, lum * tone);
@@ -189,6 +213,17 @@ export function createGrass(THREE: any, scene: any, track: any, course: Course, 
   const ring: { key: number; cx: number; cz: number; d: number }[] = [];
   return {
     mesh,
+    /** Tanah di titik ini: rumput, kerikil/pasir, atau null (aspal, beton). */
+    kindAt(x: number, z: number): 'rumput' | 'kerikil' | null {
+      const made = surface.vergeAt(x, z);
+      if (made) return made;
+      const key = keyOf(Math.floor(x / CELL), Math.floor(z / CELL));
+      const sand = loose.get(key);
+      if (sand) for (let t = 0; t < sand.length; t += 6) if (inside(x, z, sand, t, 1)) return 'kerikil';
+      const lawn = cells.get(key);
+      if (lawn) for (let t = 0; t < lawn.length; t += 10) if (inside(x, z, lawn, t, 2)) return 'rumput';
+      return null;
+    },
     /** x, z = pusat rumput yang digambar (sedikit di depan mobil). */
     update(dt: number, x: number, y: number, z: number) {
       if (!mesh.visible) return;

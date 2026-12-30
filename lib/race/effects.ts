@@ -226,6 +226,31 @@ export function createEffects(THREE: any, scene: any) {
         );
       }
     },
+    /**
+     * Tanah yang terlempar ban di luar lintasan: debu dan batu kecil di kerikil, tanah dan rumput di rumput.
+     * (x, y, z) titik ban, (vx, vz) kecepatan mobil, wet = tanah basah (lumpur, tanpa debu).
+     */
+    dirt(x: number, y: number, z: number, vx: number, vz: number, gravel: boolean, wet: boolean, amount: number) {
+      if (!wet) {
+        const shade = random(0.82, 1.08), tan = gravel ? [0.62, 0.53, 0.39] : [0.4, 0.36, 0.25];
+        emit(
+          smoke, x + random(-0.25, 0.25), y + 0.12, z + random(-0.25, 0.25),
+          vx * 0.3 + random(-1.1, 1.1), random(0.5, 1.5), vz * 0.3 + random(-1.1, 1.1),
+          random(0.8, 1.7), random(0.7, 1.25) * (0.55 + amount * (gravel ? 0.9 : 0.5)),
+          tan[0] * shade, tan[1] * shade, tan[2] * shade, y,
+        );
+      }
+      const count = Math.round(random(0.6, 2.4) * (0.5 + amount));
+      for (let k = 0; k < count; k++) {
+        const shade = random(0.6, 1.15), blade = !gravel && Math.random() < 0.6;
+        const [r, g, b] = gravel ? [0.4, 0.34, 0.25] : blade ? [0.09, 0.17, 0.035] : [0.13, 0.085, 0.045];
+        emit(
+          debris, x + random(-0.2, 0.2), y + random(0.02, 0.15), z + random(-0.2, 0.2),
+          vx * random(0.35, 0.85) + random(-2.2, 2.2), random(1.2, 5) * (0.5 + amount), vz * random(0.35, 0.85) + random(-2.2, 2.2),
+          random(0.5, 1.1), random(0.035, gravel ? 0.09 : 0.12), r * shade, g * shade, b * shade, y,
+        );
+      }
+    },
     /** Serpihan bodi yang terlempar dan memantul di aspal. color = warna serat karbon/cat. */
     debris(x: number, y: number, z: number, vx: number, vz: number, amount: number, ground = y - 0.4, color?: [number, number, number]) {
       const count = Math.round(amount * 18);

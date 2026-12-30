@@ -3,6 +3,7 @@
 import { createReflections } from './reflections';
 import type { Scenery } from './scenery';
 import { createSurface, type Surface } from './surface';
+import type { Verge, VergeMap } from './verge';
 
 type Look = {
   top: number; horizon: number; fog: [number, number];
@@ -174,7 +175,7 @@ const PHOTO_FRAGMENT = /* glsl */ `
     gl_FragColor = vec4(col, 1.0);
   }`;
 
-export type ArenaOptions = { scenery: Scenery; /** Sisi kubus pantulan (piksel). */ mirror: number; /** Lihat SurfaceOptions. */ runoff?: RegExp; painted?: RegExp; lite?: boolean; rich?: boolean };
+export type ArenaOptions = { scenery: Scenery; /** Sisi kubus pantulan (piksel). */ mirror: number; /** Lihat SurfaceOptions. */ verge?: Verge; vergeMap?: VergeMap | null; lite?: boolean; rich?: boolean };
 
 export function createArena(THREE: any, renderer: any, track: any, weather: string, options: ArenaOptions) {
   const look = lookFor(weather);
@@ -200,7 +201,7 @@ export function createArena(THREE: any, renderer: any, track: any, weather: stri
   const turn = photo ? photo.sun[0] / 360 + 0.5 - Math.atan2(sunDir.z, sunDir.x) / (Math.PI * 2) : 0;
 
   /* Permukaan: aspal, rumput, basah, dan bayangan matahari. */
-  const surface: Surface = createSurface(THREE, renderer, { sunDir, sunColor: new THREE.Color(look.sun), shine: look.sunIntensity * look.glow, skyColor: horizon, wet: look.rain, night, shade: look.shade, runoff: options.runoff, painted: options.painted, lite: options.lite, rich: options.rich,
+  const surface: Surface = createSurface(THREE, renderer, { sunDir, sunColor: new THREE.Color(look.sun), shine: look.sunIntensity * look.glow, skyColor: horizon, wet: look.rain, night, shade: look.shade, verge: options.verge, vergeMap: options.vergeMap, lite: options.lite, rich: options.rich,
     photos: { ...options.scenery, ring: photo?.ring ?? null, ringTurn: turn },
   });
   surface.patchTrack(track);

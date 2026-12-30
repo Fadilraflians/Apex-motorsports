@@ -15,6 +15,7 @@ import { createEffects } from './effects';
 import { createFarDetail } from './far-detail';
 import { createFilm } from './film';
 import { createGrass } from './grass';
+import { createLife, loadLife } from './life';
 import { createRubber } from './rubber';
 import { createFlames, isFormula } from './exhaust';
 import { createRain, type Sprayer } from './rain';
@@ -25,6 +26,7 @@ import { createSafetyCar, SAFETY_CAR } from './safety-car';
 import { loadScenery } from './scenery';
 import { createWheels, loadWheelSpecs } from './wheels';
 import { createJoiner } from './join-parts';
+import { createVergeMap, VERGES } from './verge';
 
 export type Stats = { speed: number; acceleration: number; handling: number };
 export type Entrant = { file: string; car: string; driver: string; color: string | null; driverId?: string };
@@ -121,6 +123,9 @@ const KEYS: Record<string, Control> = {
 };
 const BRAKE = 34;
 const CAR_LENGTH = 4.7;
+/** Mobil Formula 1 sungguhan jauh lebih panjang dan lebar daripada mobil jalan raya: 5,6 x 2 m. */
+const FORMULA_LENGTH = 5.6;
+const lengthOf = (file: string) => (isFormula(file) ? FORMULA_LENGTH : CAR_LENGTH);
 const GEARS = 7;
 const WHEELBASE = 2.75;
 /** Lawan lebih jauh dari ini (meter) tidak terdengar. */
@@ -178,6 +183,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const touchDevice = window.matchMedia('(pointer: coarse)').matches;
   // Foto langit dan tanah, dan bentuk ringan tiap mobil untuk bayangannya.
   const sceneryPromise = loadScenery(THREE, lookName(options.weather));
+  const lifePromise = loadLife(THREE, options.trackId, options.signal);
+  lifePromise.catch(() => {});
   const silhouettesPromise = carsPromise.then(() => Promise.all(entrants.map(entrant => loadSilhouette(THREE, entrant.file)))).catch(() => []);
   const safetyShape = loadSilhouette(THREE, SAFETY_CAR).catch(() => null);
   // Model driver pemain selalu dimuat: kamera POV memakai mata dan tangannya di setir.
@@ -244,6 +251,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const info = context.getExtension('WEBGL_debug_renderer_info');
     return !savingName(String(info ? context.getParameter(info.UNMASKED_RENDERER_WEBGL) : context.getParameter(context.RENDERER)));
   })();
+  // Laptop yang browsernya memakai grafis bawaan prosesor (Intel UHD dan sejenisnya): hitungan seringan HP, supaya lancar.
+  const weak = !touchDevice && !rich;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = installFilm(THREE);
   // Jarak pandang sedikit di balik kabut: bagian sirkuit yang lebih jauh tidak digambar sama sekali.
@@ -251,12 +260,10 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Sirkuit dipecah per petak, dan segitiga yang lebih kecil dari satu piksel di kejauhan tidak digambar.
   const farDetail = createFarDetail(THREE, track);
   const scenery = await sceneryPromise;
+  const verge = VERGES[options.trackId];
   const arena = createArena(THREE, renderer, track, options.weather, {
-    scenery, lite: touchDevice, rich, mirror: touchDevice ? (ultra ? 128 : 96) : rich ? (ultra ? 512 : 256) : ultra ? 256 : 128,
-    // Shanghai: area lepas lintasan beraspal sama dengan jalurnya.
-    runoff: options.trackId === 5 ? /^Prato/ : undefined,
-    // Barcelona: garis putih tepi lintasannya tidak bernama garis.
-    painted: options.trackId === 3 ? /^MOTOROLA_63$/ : undefined,
+    scenery, lite: touchDevice || weak, rich, mirror: touchDevice ? (ultra ? 128 : 96) : rich ? (ultra ? 512 : 256) : 96,
+    verge, vergeMap: verge?.parts ? createVergeMap(THREE, course, verge.parts, touchDevice ? 1024 : 2048) : null,
   });
   // Panel lampu start di gantry model (panel kecil seperti kotak marshal diabaikan).
   const startLights = createStartLights(THREE, arena.scene, (courseData.startLights ?? []).filter(panel => panel.width >= 2.5));
@@ -359,7 +366,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     const bounds = new THREE.Box3().setFromObject(object);
     const size = bounds.getSize(new THREE.Vector3());
     const center = bounds.getCenter(new THREE.Vector3());
-    const scale = CAR_LENGTH / Math.max(size.x, size.z);
+    const length = lengthOf(file);
+    const scale = length / Math.max(size.x, size.z);
     // Bagian kecil (emblem, kisi, sabuk...) dan isi kabin/mesin yang tertutup kaca gelap atau bodi: disembunyikan
     // saat mobil jauh. Hanya beberapa piksel, tapi tiap bagian satu draw call dan interior+mesin ~20% segitiga mobil.
     // Diambil sebelum roda dipisah agar roda tidak ikut.
@@ -392,11 +400,11 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     raceGroups.push(group);
     raceShadows.push(shadow);
     // Setengah lebar dan panjang bodi (tanpa spion; bumper membulat) untuk tabrakan dengan tembok.
-    const half = { x: clamp((size.x * scale) / 2 - 0.08, 0.8, 1.02), z: CAR_LENGTH / 2 - 0.12 };
+    const half = { x: clamp((size.x * scale) / 2 - 0.08, 0.8, 1.02), z: length / 2 - 0.12 };
     // Letak model di dalam grup: dipakai bentuk ringannya untuk bayangan.
     holder.updateMatrix();
     const place = holder.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(-center.x, -bounds.min.y, -center.z));
-    return { group, height: size.y * scale, wheels, scale, details, detailed: true, pilot: null as any, half, place, shadow };
+    return { group, length, height: size.y * scale, wheels, scale, details, detailed: true, pilot: null as any, half, place, shadow };
   };
   const bodies = models.map((model, index) => buildBody(model, entrants[index].file, entrants[index].color));
   const safetyBody = safetyModel ? buildBody(safetyModel, SAFETY_CAR, null) : null;
@@ -424,8 +432,9 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   }
   made.forEach((item, index) => {
     if (!item) return;
-    const place = item.seat(entrants[index].file, CAR_LENGTH / 4);
-    hideSteeringWheel(THREE, bodies[index].group, models[index].object, place.wheel, CAR_LENGTH / 4);
+    const unit = lengthOf(entrants[index].file) / 4;
+    const place = item.seat(entrants[index].file, unit);
+    hideSteeringWheel(THREE, bodies[index].group, models[index].object, place.wheel, unit);
     bodies[index].group.add(item.object);
     // Driver lawan disembunyikan saat mobilnya jauh sekali (driver pemain diatur kamera).
     if (index !== entrants.length - 1) bodies[index].pilot = item.object;
@@ -434,7 +443,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Setir mobil pemain ikut berputar (terlihat jelas di kamera POV); tangan driver mengikutinya.
   const playerWheel = (await loadDriverKit().catch(() => null))?.seats[entrants[entrants.length - 1].file]?.wheel;
   const playerSteering = playerWheel
-    ? detachSteeringWheel(THREE, bodies[bodies.length - 1].group, models[models.length - 1].object, playerWheel, CAR_LENGTH / 4)
+    ? detachSteeringWheel(THREE, bodies[bodies.length - 1].group, models[models.length - 1].object, playerWheel, bodies[bodies.length - 1].length / 4)
     : null;
   const playerSeated = playerDriverModel?.object ?? null;
   // Panel instrumen yang menyala, terlihat di kamera POV.
@@ -451,7 +460,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         });
       }
       const eyes = playerDriverModel.eye(new THREE.Vector3());
-      dashboard = createDashboard(THREE, group, eyes, wheel, rim ?? group.getObjectByName('steering-wheel') ?? null, solid, CAR_LENGTH / 4);
+      dashboard = createDashboard(THREE, group, eyes, wheel, rim ?? group.getObjectByName('steering-wheel') ?? null, solid, bodies[bodies.length - 1].length / 4);
     }
   }
   const silhouettes = await silhouettesPromise;
@@ -481,7 +490,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   clearContacts = () => contacts.forEach(({ texture }) => texture.dispose());
   if (arena.shade > 0 && silhouettes.some(Boolean)) {
     const shadows = createCarShadows(THREE, renderer, arena.sun.position.clone().normalize(), arena.surface.uniforms, Math.min(0.94, arena.shade + 0.1), {
-      size: rich || (ultra && !touchDevice) ? 4096 : 2048, cloudy: arena.shade < 0.6,
+      size: rich ? 4096 : 2048, cloudy: arena.shade < 0.6,
     });
     outlines.forEach(({ body, geometry }) => geometry && shadows.add(body.group, geometry));
     carShadows = shadows;
@@ -562,24 +571,30 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   const grass = createGrass(THREE, world.scene, track, course, arena.surface, touchDevice
     ? { most: ultra ? 8000 : 4200, reach: ultra ? 48 : 36, blades: ultra ? 7 : 5, gap: 0.4 }
     : rich ? { most: ultra ? 42000 : 24000, reach: ultra ? 92 : 70, blades: 7, gap: 0.33 }
-    : { most: ultra ? 16000 : 9000, reach: ultra ? 62 : 46, blades: 7, gap: 0.4 });
+    : { most: ultra ? 9000 : 6000, reach: ultra ? 48 : 38, blades: 5, gap: 0.4 });
+  // Penonton, bendera, helikopter TV, dan burung.
+  const lifeKit = await lifePromise.catch(() => null);
+  const life = lifeKit && createLife(THREE, world.scene, course, lifeKit, {
+    most: touchDevice ? (ultra ? 11000 : 8000) : rich ? 30000 : 13000, reach: rich ? 900 : 380, flags: rich ? 220 : 70,
+    rain: rainy, night: arena.night, dusk: lookName(options.weather) === 'SENJA', smooth: rich,
+  });
   // Skala gambar terhadap layar (lihat adaptResolution).
   let renderScale = 1;
   const grow = (dt: number) => {
     // Kira-kira 1,3 piksel pada resolusi yang sedang dipakai.
-    farDetail.update(camera.position, dt, Math.max(rich ? 0.0004 : ultra ? 0.0005 : 0.0008, (touchDevice ? 2.2 : rich ? 1.05 : 1.55) / (renderer.domElement.height * Math.min(2, renderScale))));
+    farDetail.update(camera.position, dt, Math.max(rich ? 0.0004 : weak ? 0.0011 : ultra ? 0.0005 : 0.0008, (rich ? 1.05 : 2.2) / (renderer.domElement.height * Math.min(2, renderScale))));
     const at = player.body.group.position, reach = touchDevice ? 17 : rich ? 36 : 24;
     grass?.update(dt, at.x + Math.sin(player.heading) * reach, at.y, at.z + Math.cos(player.heading) * reach);
   };
   const effects = createEffects(THREE, world.scene);
   // Setir F1 kecil dan responsif: putarannya lebih sedikit daripada mobil jalan raya.
   const steerLock = isFormula(entrants[entrants.length - 1].file) ? 0.85 : STEER_LOCK;
-  const flames = createFlames(THREE, world.scene, entrants.map(entrant => entrant.file), CAR_LENGTH / 4);
+  const flames = createFlames(THREE, world.scene, entrants.map(entrant => entrant.file), bodies.map(body => body.length / 4));
   const flameBodies = bodies.map(({ group }) => group);
   // Hujan: tetes, cipratan, dan air yang dilempar ban tiap mobil.
   const rain = rainy ? createRain(THREE, world.scene, arena.surface.noise, world.scene.fog.color) : null;
-  const sprayers: Sprayer[] = bodies.map(({ group, wheels, height }) => {
-    rain?.lamp(group, CAR_LENGTH, height);
+  const sprayers: Sprayer[] = bodies.map(({ group, wheels, height, length }) => {
+    rain?.lamp(group, length, height);
     return { contacts: wheels.contacts(group), owed: 0, owedDrops: 0 };
   });
   const roadUp = new THREE.Vector3();
@@ -604,7 +619,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     return {
       ...entrant, you, skill, body: bodies[index],
       profile: you ? playerProfile : speedProfile(course, top * skill, grip * skill, BRAKE * 0.72),
-      x: 0, z: 0, heading: 0, v: 0, s: 0, lane: 0, laneRate: 0, progress: 0, index: 0,
+      dirt: 0, dirtSide: 1, x: 0, z: 0, heading: 0, v: 0, s: 0, lane: 0, laneRate: 0, progress: 0, index: 0,
       laps: 0, lapStart: 0, best: null as number | null, finish: null as number | null, delay: 0,
       // AI: lajur grid saat start, sisi menyalip yang sedang dipakai, dan lama jalan sudah lega
       gridLane: 0, passSide: 0, clearTime: 0,
@@ -695,6 +710,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     | 'joltYaw' | 'joltYawV' | 'joltRoll' | 'joltRollV' | 'joltPitch' | 'joltPitchV'>;
   /** Semua mobil di aspal, termasuk safety car bila sedang di lintasan. */
   const traffic = (): Mover[] => (safety && safety.onRoad() ? [...racers, safety.car] : racers);
+  const spanOf = (a: Mover, b: Mover) => (a.body.length + b.body.length) / 2;
   const neutral = () => safety !== null && (safety.car.state === 'out' || safety.car.state === 'in');
   /** Selama safety car bertugas: laju tertinggi agar tetap berbaris di belakang mobil di depannya (tidak menyalip). */
   const queueSpeed = (racer: Mover) => {
@@ -788,13 +804,15 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         blockGap = gap;
       }
     }
+    // Jarak pusat ke pusat saat bumper bersentuhan.
+    const touch = blocker ? spanOf(racer, blocker) : CAR_LENGTH;
     let limit = slow ? queueSpeed(racer) : Infinity;
     // Menyalip hanya setelah start selesai (iring-iringan sudah merenggang) dan bila memang
     // lebih cepat dari mobil di depan. Selain itu cukup menjaga jarak di belakangnya,
     // supaya mobil tidak banting setir begitu lampu hijau.
     const canPass = !slow && raceTime > 6 && blocker !== null && racer.v > blocker.v + 1.5;
     if (blocker && !canPass && !racer.passSide) {
-      if (blockGap < CAR_LENGTH + 6) limit = Math.min(limit, Math.max(0, blocker.v - (blockGap < CAR_LENGTH + 2 ? 1 : 0)));
+      if (blockGap < touch + 6) limit = Math.min(limit, Math.max(0, blocker.v - (blockGap < touch + 2 ? 1 : 0)));
     } else if (blocker) {
       racer.clearTime = 0;
       if (!racer.passSide) {
@@ -809,7 +827,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         wanted = racer.lane;
         limit = Math.max(0, blocker.v - 0.5);
       }
-      if (blockGap < CAR_LENGTH + 2.5) limit = Math.min(limit, Math.max(0, blocker.v - 0.5));
+      if (blockGap < touch + 2.5) limit = Math.min(limit, Math.max(0, blocker.v - 0.5));
     } else if (racer.passSide) {
       racer.clearTime += dt;
       if (racer.clearTime > 1.5) racer.passSide = 0;
@@ -843,7 +861,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       let gap = other.progress - p.progress;
       gap -= Math.round(gap / course.length) * course.length;
       if (gap > 0 && gap < 10 + p.v * 0.4 && Math.abs(other.lane - p.lane) < 2.3) {
-        want = Math.min(want, Math.max(0, other.v - (gap < CAR_LENGTH + 3 ? 2 : 0)));
+        want = Math.min(want, Math.max(0, other.v - (gap < spanOf(p, other) + 3 ? 2 : 0)));
       }
     }
     if (neutral()) want = Math.min(want, queueSpeed(p));
@@ -1037,7 +1055,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
         let gap = two.progress - one.progress;
         gap -= Math.round(gap / course.length) * course.length;
         const side = two.lane - one.lane;
-        const overlapLong = CAR_LENGTH - Math.abs(gap);
+        const overlapLong = spanOf(one, two) - Math.abs(gap);
         const overlapSide = WIDTH - Math.abs(side);
         if (overlapLong <= 0 || overlapSide <= 0) continue;
         if (overlapSide < overlapLong * 0.7) {
@@ -1067,7 +1085,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       const dz = other.z - player.z;
       const forward = dx * sin + dz * cos;
       const sideways = dx * cos - dz * sin; // positif = kiri pemain
-      const overlapLong = CAR_LENGTH - Math.abs(forward);
+      const overlapLong = spanOf(player, other) - Math.abs(forward);
       const overlapSide = 2.15 - Math.abs(sideways);
       if (overlapLong <= 0 || overlapSide <= 0) continue;
       // Normal kontak (dari pemain ke lawan) di sumbu yang tumpang-tindihnya paling kecil.
@@ -1397,6 +1415,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
     eye.z += camShift.z;
   };
 
+  // Kamera dekat: jarak ke bumper belakang sama untuk semua mobil.
+  const chase = 5.2 + (player.body.length - CAR_LENGTH) / 2;
   const moveCamera = (dt: number) => {
     const car = player.body.group.position;
     const speed = Math.min(1, Math.abs(player.v) / top);
@@ -1460,7 +1480,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       }
       const t = countdown / 3.2;
       const ease = t * t * t * (t * (t * 6 - 15) + 10);
-      chaseEye.set(car.x - sin * 5.2, car.y + 1.9 - slope * 3, car.z - cos * 5.2);
+      chaseEye.set(car.x - sin * chase, car.y + 1.9 - slope * 3, car.z - cos * chase);
       chaseLook.set(car.x + sin * 6, car.y + 0.85 + slope * 6, car.z + cos * 6);
       eye.lerpVectors(introEye, chaseEye, ease);
       look.lerpVectors(introLook, chaseLook, ease);
@@ -1499,7 +1519,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       group.localToWorld(look.set(side * 0.3, h * 0.66, 1.45));
       fov = 64 + speed * 5;
     } else {
-      const distance = cameraMode === 1 ? 13 : 5.2;
+      const distance = cameraMode === 1 ? 13 : chase;
       const height = cameraMode === 1 ? 5 : 1.9;
       eye.set(car.x - sin * distance, car.y + height - slope * distance * 0.6, car.z - cos * distance);
       look.set(car.x + sin * 6, car.y + 0.85 + slope * 6, car.z + cos * 6);
@@ -1636,8 +1656,26 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       if (count > 0) {
         racer.skid -= count;
         const sin = Math.sin(racer.heading), cos = Math.cos(racer.heading);
-        effects.skid(at.x - sin * 1.15, at.y, at.z - cos * 1.15, sin, cos, racer.v, Math.min(count, 24));
+        effects.skid(at.x - sin * 1.35, at.y, at.z - cos * 1.35, sin, cos, racer.v, Math.min(count, 24));
       }
+    }
+  };
+
+  /* ---------- Debu, kerikil, dan rumput yang terlempar ban di luar lintasan ---------- */
+  const throwDirt = (racer: (typeof racers)[number], slot: number, speed: number, dt: number) => {
+    const { i } = course.indexAt(racer.s);
+    if (speed < 4 || !grass || (racer.lane < 0 ? -racer.lane < course.roadLeft[i] - 1.4 : racer.lane < course.roadRight[i] - 1.4)) return;
+    const at = racer.body.group.position;
+    if (Math.hypot(at.x - camera.position.x, at.z - camera.position.z) > 120) return;
+    racer.dirt += dt * clamp(speed / 22, 0.3, 1) * (touchDevice ? 26 : 46);
+    const sin = Math.sin(racer.heading), cos = Math.cos(racer.heading);
+    while (racer.dirt >= 1) {
+      racer.dirt--;
+      // Kedua ban belakang bergantian; masing-masing melihat tanah di bawahnya sendiri.
+      const side = (racer.dirtSide = -racer.dirtSide) * 0.85;
+      const x = at.x - sin * 1.3 + cos * side, z = at.z - cos * 1.3 - sin * side;
+      const ground = grass.kindAt(x, z);
+      if (ground) effects.dirt(x, at.y, z, sin * racer.v, cos * racer.v, ground === 'kerikil', rainy, clamp(speed / 40, 0.2, 1));
     }
   };
 
@@ -1715,6 +1753,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       }
 
       brakeEffects(racer, slot, speed, rpm, downshift, driving, dt);
+      if (phase === 'racing' || phase === 'finished') throwDirt(racer, slot, speed, dt);
       if (racer.you) {
         racer.voice.set(rpm, voiceGas);
         const racing = phase === 'racing';
@@ -2114,7 +2153,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   let scalable = true;
   const film = createFilm(THREE, renderer, {
     rainy, night: arena.night, grade: arena.grade,
-    shadeTaps: touchDevice ? (ultra ? 8 : 6) : rich ? 16 : ultra ? 12 : 8, rays: rich, room: rich ? (ultra ? 2 : 1.5) : 1,
+    shadeTaps: touchDevice ? (ultra ? 8 : 6) : rich ? 16 : 0, rays: rich, room: rich ? (ultra ? 2 : 1.5) : 1,
     // Grafis bawaan laptop: terlalu berat. HP: pikselnya sudah sangat rapat dan memorinya terbatas.
     samples: rich ? 4 : 0,
     sunDir: arena.glare.dir, sunColor: arena.glare.color, sunPower: arena.glare.power,
@@ -2138,7 +2177,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // Unggah semua tekstur dan kompilasi shader sekarang, bukan saat pertama terlihat di tengah balapan (penyebab tersendat).
   options.onProgress('Menyiapkan grafis', 94);
   // Filter anisotropik: aspal, kerb, dan marka di kejauhan tetap tajam dari sudut pandang rendah kamera balap.
-  const anisotropy = Math.min(touchDevice ? 8 : 16, renderer.capabilities.getMaxAnisotropy());
+  const anisotropy = Math.min(rich ? 16 : touchDevice ? 8 : 4, renderer.capabilities.getMaxAnisotropy());
   world.scene.traverse((object: any) => {
     for (const material of [object.material].flat()) {
       if (!material) continue;
@@ -2159,6 +2198,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       if (material?.transparent && material.side === THREE.DoubleSide) material.forceSinglePass = true;
     }
   });
+  farDetail.bundle(renderer);
   await renderer.compileAsync(world.scene, camera).catch(() => {});
   // Satu render "pemanasan" dengan semua objek dianggap terlihat: geometri dan tekstur seluruh sirkuit,
   // kokpit, driver, dan efek langsung diunggah ke GPU sekarang (di balik layar memuat). Tanpa ini, bagian
@@ -2205,7 +2245,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   // kanvas (lihat draw), jadi bisa sering dan halus tanpa satu bingkai pun tersendat. Naik dicoba pelan;
   // bila percobaan naik ternyata membuat lambat, skala turun lagi dan percobaan berikutnya ditunda lebih lama.
   // HP: ketajaman didahulukan. Paling rendah 2 piksel per piksel CSS (Ultra 2,4); bila masih berat, efek kecil yang dikurangi.
-  const minScale = touchDevice ? Math.min(1, (ultra ? 2.4 : 2) / pixelRatio) : rich ? 1 : 0.7;
+  const minScale = touchDevice ? Math.min(1, (ultra ? 2.4 : 2) / pixelRatio) : rich ? 1 : 0.6;
   // Di GPU kuat adegan digambar lebih besar dari layar: Standar sampai 1,5x, Ultra sampai 8K (7680 piksel).
   const maxScale = () => {
     const { width } = renderer.domElement;
@@ -2217,6 +2257,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
   if (touchDevice && pixelRatio > 1.25) renderScale = Math.max(minScale, Math.min(1, 2.6 / pixelRatio));
   // GPU kuat langsung digambar lebih besar dari layar: mobil di depan yang hanya puluhan piksel ikut tajam sejak awal.
   if (rich) renderScale = Math.min(1.5, maxScale());
+  if (weak) renderScale = 0.75;
   // Rem darurat bertahap: bayangan celah, rumput 3D, pantulan dibekukan, bayangan mobil.
   let slowAtFloor = 0;
   let extras = 4;
@@ -2335,7 +2376,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       if (renderScale <= floor + 0.001) {
         // Laptop: sedikit di bawah 60 tidak apa-apa; yang dihindari adalah balapan yang benar-benar tersendat.
         slowAtFloor = average > (locked ? 1 / 28 : slowest()) ? slowAtFloor + 1 : 0;
-        if (slowAtFloor >= (touchDevice ? 3 : 8)) {
+        if (slowAtFloor >= (rich ? 8 : 3)) {
           if (extras === 4 || floor <= lastFloor) {
             if (extras > 1 || (extras > 0 && average > 1 / 24)) dropExtras();
             // HP yang sangat lemah: tetap bisa dimainkan walau lebih lembut.
@@ -2375,8 +2416,8 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       world.update(camera, dt, player.body.group.position, player.heading);
       if (extras > 0) {
         carShadows?.update(player.body.group.position, player.heading);
-        // Pantulan tidak perlu tiap bingkai: laptop sepertiganya, HP seperempatnya.
-        if (extras > 1 && ++sinceMirror >= (touchDevice ? 4 : 3)) {
+        // Pantulan tidak perlu tiap bingkai: laptop sepertiganya, HP seperempatnya, grafis hemat daya seperenamnya.
+        if (extras > 1 && ++sinceMirror >= (touchDevice ? 4 : rich ? 3 : 6)) {
           sinceMirror = 0;
           world.reflect(player.body.group.position);
         }
@@ -2389,6 +2430,7 @@ export async function createRace(host: HTMLElement, map: HTMLCanvasElement, opti
       const drawnHeight = renderer.domElement.height * (scalable ? renderScale : 1);
       effects.update(dt, camera, drawnHeight);
       flames.update(dt, flameBodies);
+      life?.update(dt, player.body.group.position, player.s, player.v);
       if (rain) {
         racers.forEach((racer, slot) => {
           const at = racer.body.group.position;

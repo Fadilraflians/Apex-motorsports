@@ -105,8 +105,8 @@ const FRAGMENT = /* glsl */ `
 
 type Body = { position: { x: number; y: number; z: number }; rotation: any; visible: boolean };
 
-/** `cars` = jumlah mobil di grid; `unit` = meter per satuan ruang mobil. */
-export function createFlames(THREE: any, scene: any, files: string[], unit: number) {
+/** `units` = meter per satuan ruang mobil, untuk tiap mobil. */
+export function createFlames(THREE: any, scene: any, files: string[], units: number[]) {
   const found = files.map(exhaustFor);
   const capacity = Math.max(1, found.reduce((sum, item) => sum + (item?.pipes.length ?? 0), 0));
   const geometry = new THREE.InstancedBufferGeometry();
@@ -171,6 +171,7 @@ export function createFlames(THREE: any, scene: any, files: string[], unit: numb
         car.life -= dt;
         burning = true;
         const body = bodies[slot];
+        const unit = units[slot];
         if (!body.visible) continue;
         turn.makeRotationFromEuler(body.rotation).setPosition(body.position.x, body.position.y, body.position.z);
         for (let k = 0; k < item.pipes.length; k++) {
